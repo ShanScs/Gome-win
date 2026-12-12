@@ -17,6 +17,8 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,19 +32,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TileMode
-import androidx.compose.ui.graphics.BlurEffect
-import androidx.compose.ui.graphics.drawscope.translate
-import androidx.compose.ui.graphics.layer.GraphicsLayer
-import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.key.Key
@@ -51,15 +48,19 @@ import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 
 /**
  * 磨砂玻璃弹窗卡片（主窗口内 overlay 版）。
  *
  * Compose Desktop 的 Dialog 是独立窗口，做不了靠左、顶栏下方、透出底下海报；
  * 设置卡/服务器卡改成主窗口 Box 叠加层：真 backdrop 模糊磨砂玻璃——
- * Main 把主内容捕获进 [LocalBackdropLayer] 图形层，卡片表面把该层按卡片位置
- * 偏移对齐、经 BlurEffect 模糊后裁剪到卡片圆角内绘制，再压半透明 tint。
+ * Compose 1.6.11 无 GraphicsLayer 捕获 API，复用 TrueBlurDock 的双渲染路线：
+ * Main 经 [LocalBackdrop] 把主内容 lambda + 窗口尺寸下发，卡片表面在卡内
+ * 再渲染一遍主内容、按卡片位置偏移对齐、Modifier.blur(24dp) 模糊后
+ * 裁剪到卡片圆角内，再压半透明 tint。
  * 二级弹窗（Dialog 独立窗口）拿不到主窗口 backdrop，共用同一表面但只有 tint，
  * 无真模糊（窗口外内容不可捕获）。
  */
@@ -67,19 +68,27 @@ import androidx.compose.ui.unit.dp
 /** 当前是否在磨砂玻璃卡片内（设置行/卡片等据此切换玻璃配色，全屏页不受影响） */
 val LocalGlassCard = staticCompositionLocalOf { false }
 
-/** 主内容捕获层（Main 在卡片打开期间把背景内容 record 进来）；null=无 backdrop（Dialog 窗口） */
-val LocalBackdropLayer = staticCompositionLocalOf<GraphicsLayer?> { null }
+/** backdrop 双渲染规格：主内容 lambda + 窗口尺寸（Main 下发）；null=无 backdrop（Dialog 窗口） */
+class BackdropSpec(
+    val width: Dp,
+    val height: Dp,
+    val content: @Composable () -> Unit
+)
+
+val LocalBackdrop = staticCompositionLocalOf<BackdropSpec?> { null }
 
 /** 磨砂玻璃表面：阴影 + 圆角裁剪 + 半透明底 + 顶部高光 + 描边，吞掉点击防穿透到遮罩 */
 @Composable
 fun FrostedCardSurface(
     modifier: Modifier = Modifier,
     corner: Dp = 20.dp,
+    // 只有主窗口 overlay 卡片（设置/服务器/排序）开真模糊；Dialog 独立窗口内的表面保持 tint，
+    // 避免继承 LocalBackdrop 后在 Dialog 窗口里错位渲染整屏副本
+    useBackdrop: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(corner)
-    val backdrop = LocalBackdropLayer.current
-    val blurLayer = rememberGraphicsLayer()
+    val backdrop = if (useBackdrop) LocalBackdrop.current else null
     var cardPos by remember { mutableStateOf(Offset.Zero) }
     CompositionLocalProvider(LocalGlassCard provides true) {
         Box(
@@ -100,19 +109,29 @@ fun FrostedCardSurface(
                 }
         ) {
             if (backdrop != null) {
-                // 真磨砂底：背景捕获层按卡片位置偏移对齐 + 24dp 模糊，裁剪在卡片圆角内
-                Box(
-                    Modifier.matchParentSize().drawWithContent {
-                        val r = 24.dp.toPx()
-                        blurLayer.renderEffect = BlurEffect(r, r, TileMode.Clamp)
-                        blurLayer.record {
-                            translate(-cardPos.x, -cardPos.y) {
-                                drawLayer(backdrop)
+                // 真磨砂底：主内容再渲染一遍（双渲染，同 TrueBlurDock），requiredSize 撑到窗口尺寸
+                // （普通 size 会被卡片约束钳制），按卡片位置反向偏移与背后真实内容像素对齐，
+                // blur 24dp 后被外层 clip(shape) 裁到卡片圆角内
+                Box(Modifier.matchParentSize()) {
+                    Box(
+                        Modifier
+                            .requiredSize(backdrop.width, backdrop.height)
+                            .offset { IntOffset(-cardPos.x.roundToInt(), -cardPos.y.roundToInt()) }
+                            .blur(24.dp)
+                            // Initial pass 先于子控件消费全部指针：模糊副本不接收点击/滚轮，
+                            // 否则点卡内空白会穿到副本的海报 clickable 上
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent(PointerEventPass.Initial)
+                                            .changes.forEach { it.consume() }
+                                    }
+                                }
                             }
-                        }
-                        drawLayer(blurLayer)
+                    ) {
+                        backdrop.content()
                     }
-                )
+                }
                 // 模糊层上压 tint（透，保文字可读）
                 Box(Modifier.matchParentSize().background(GomeTheme.GlassTint))
             } else {
@@ -190,6 +209,7 @@ fun FrostedOverlayCard(
                 }
         ) {
             FrostedCardSurface(
+                useBackdrop = true,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .width(cardWidth)

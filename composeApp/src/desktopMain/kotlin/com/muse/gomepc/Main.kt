@@ -42,7 +42,8 @@ import com.muse.gomepc.ui.ResumeListScreen
 import com.muse.gomepc.ui.Screen
 import com.muse.gomepc.ui.SearchScreen
 import com.muse.gomepc.ui.FrostedOverlayCard
-import com.muse.gomepc.ui.LocalBackdropLayer
+import com.muse.gomepc.ui.BackdropSpec
+import com.muse.gomepc.ui.LocalBackdrop
 import com.muse.gomepc.ui.LibSortContent
 import com.muse.gomepc.ui.ServerPopupContent
 import com.muse.gomepc.ui.SettingsScreen
@@ -476,23 +477,18 @@ fun GomeApp(
     if (GomeTheme.gradient && screen !is Screen.Home && screen !is Screen.Detail) {
         androidx.compose.runtime.SideEffect { GomeTheme.updateGradientLight(true) }
     }
-    // 真磨砂 backdrop：卡片打开期间把主内容捕获进图形层，卡片表面模糊绘制（关闭后停捕获，省性能）
-    val backdropLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
-    androidx.compose.runtime.CompositionLocalProvider(LocalBackdropLayer provides backdropLayer) {
     BoxWithConstraints(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
-        Box(
-            Modifier.fillMaxSize().androidx.compose.ui.draw.drawWithContent {
-                if (overlayCard != null) {
-                    backdropLayer.record { this@drawWithContent.drawContent() }
-                    drawLayer(backdropLayer)
-                } else {
-                    drawContent()
-                }
-            }
-        ) {
+        Box(Modifier.fillMaxSize()) {
             backgroundContent()
         }
         // 磨砂玻璃弹窗卡片层：在内容之上、标题栏之下（顶栏不被遮、始终可点，设置/服务器可直接互换）
+        // 真磨砂 backdrop：Compose 1.6.11 无 GraphicsLayer 捕获 API，走双渲染——
+        // 把主内容 lambda + 窗口尺寸下发，卡片表面在卡内再渲染一遍并 blur 对齐（同 TrueBlurDock）。
+        // 只在卡片打开（含关闭动画）期间提供，关卡后副本随表面一起销毁，不常驻双渲染。
+        androidx.compose.runtime.CompositionLocalProvider(
+            // 表面只在卡片可见/关闭动画期间组合，关卡后副本随之销毁，不会常驻双渲染
+            LocalBackdrop provides BackdropSpec(maxWidth, maxHeight, backgroundContent)
+        ) {
         FrostedOverlayCard(
             visible = overlayCard != null,
             onDismiss = { overlayCard = null },
@@ -527,6 +523,7 @@ fun GomeApp(
                 )
             }
         }
+        }
         // 统一透明标题栏：悬浮在内容上（内容延伸到窗口边框）
         CustomTitleBar(
             window = owner,
@@ -538,6 +535,5 @@ fun GomeApp(
             modifier = Modifier.align(Alignment.TopCenter)
         )
         // Dock已删除（用户要求）
-    }
     }
 }
