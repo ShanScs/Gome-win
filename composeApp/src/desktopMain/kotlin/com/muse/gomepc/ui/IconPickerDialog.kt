@@ -35,7 +35,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
 import com.muse.gomepc.emby.Prefs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -76,13 +75,8 @@ fun IconPickerDialog(
         else allIcons.filter { it.first.lowercase().contains(q) }
     }
 
-    Dialog(onDismissRequest = onDismiss) {
-        MGlassBox(
-            modifier = Modifier.size(width = 480.dp, height = 560.dp),
-            corner = 20.dp,
-            tint = GomeTheme.DialogBg
-        ) {
-            Column(modifier = Modifier.padding(16.dp)) {
+    GlassDialog(onDismiss = onDismiss, width = 420.dp) {
+            Column(modifier = Modifier.padding(16.dp).height(520.dp)) {
                 Text(
                     "选择服务器图标",
                     fontSize = 17.sp,
@@ -170,7 +164,6 @@ fun IconPickerDialog(
                         }
                 )
             }
-        }
     }
 }
 

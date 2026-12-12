@@ -202,36 +202,31 @@ class AwtToolbarPanel(
             else -> "API（${srcs.count { it.enabled }} / ${srcs.size} 已启用）"
         }
         val rows = listOf(
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = "搜索弹幕",
-                iconName = "ic_pl_search",
                 action = { showDanmakuSearch() }
             ),
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = "本地导入",
-                iconName = "ic_pl_import",
                 action = { importDanmakuFile() }
             ),
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = "＞ $apiLabel",
-                iconName = "ic_pl_api",
                 action = { showDanmakuApiList() }
             ),
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = if (enabled) "禁用弹幕" else "启用弹幕",
-                iconName = "ic_pl_danmaku",
                 action = {
                     onToggleDanmakuCb?.invoke()
                     updateDanmakuBtnState()
                 }
             ),
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = "弹幕设置",
-                iconName = "ic_pl_setting",
                 action = { showDanmakuSettings() }
             )
         )
-        FrostedPopup(owner, anchor).show(rows, width = 260)
+        PlayerGlassCard.showRows(owner, "弹幕", rows, width = 520)
     }
 
     /** API 选择子菜单（1:1 Android：多源，每条可开关） */
@@ -239,11 +234,11 @@ class AwtToolbarPanel(
         val prefs = com.muse.gomepc.emby.Prefs
         val owner = SwingUtilities.getWindowAncestor(this) ?: return
         val anchor = danmakuBtn
-        val rows = mutableListOf<FrostedPopup.Row>()
+        val rows = mutableListOf<PlayerGlassCard.Row>()
         prefs.danmakuSources.forEach { s ->
             val label = (if (s.enabled) "✓ " else "✕ ") + s.url.take(38)
             rows.add(
-                FrostedPopup.Row(
+                PlayerGlassCard.Row(
                     label = label,
                     checked = s.enabled,
                     action = {
@@ -255,17 +250,15 @@ class AwtToolbarPanel(
             )
         }
         rows.add(
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = "＋ 添加弹幕源",
-                iconName = "ic_pl_api",
                 action = { showDanmakuApiInput() }
             )
         )
         if (prefs.danmakuSources.isNotEmpty()) {
             rows.add(
-                FrostedPopup.Row(
+                PlayerGlassCard.Row(
                     label = "清空全部",
-                    iconName = "ic_pl_delete",
                     action = {
                         prefs.danmakuSources = emptyList()
                         showTip("API已清空")
@@ -273,24 +266,71 @@ class AwtToolbarPanel(
                 )
             )
         }
-        FrostedPopup(owner, anchor).show(rows, width = 300)
+        PlayerGlassCard.showRows(owner, "弹幕 API", rows, width = 620)
+    }
+
+    /** 玻璃卡输入框（替代 JOptionPane 系统白框） */
+    private fun showGlassInput(title: String, hint: String, onOk: (String) -> Unit) {
+        val owner = SwingUtilities.getWindowAncestor(this) ?: return
+        val panel = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            isOpaque = false
+            border = EmptyBorder(8, 24, 16, 24)
+        }
+        if (hint.isNotEmpty()) {
+            panel.add(JLabel(hint).apply {
+                font = Font(Font.SANS_SERIF, Font.PLAIN, 20)
+                foreground = PlayerGlassCard.subColor()
+                alignmentX = Component.LEFT_ALIGNMENT
+            })
+            panel.add(Box.createVerticalStrut(12))
+        }
+        val input = JTextField().apply {
+            font = Font(Font.SANS_SERIF, Font.PLAIN, 22)
+            foreground = PlayerGlassCard.textColor()
+            background = if (PlayerGlassCard.dark) Color(255, 255, 255, 28) else Color(255, 255, 255, 140)
+            caretColor = PlayerGlassCard.accentColor()
+            border = EmptyBorder(10, 12, 10, 12)
+            maximumSize = Dimension(Int.MAX_VALUE, 56)
+            alignmentX = Component.LEFT_ALIGNMENT
+        }
+        panel.add(input)
+        panel.add(Box.createVerticalStrut(18))
+        val btnRow = JPanel(FlowLayout(FlowLayout.RIGHT, 12, 0)).apply {
+            isOpaque = false
+            alignmentX = Component.LEFT_ALIGNMENT
+            maximumSize = Dimension(Int.MAX_VALUE, 56)
+        }
+        fun glassBtn(txt: String, primary: Boolean, act: () -> Unit) = JButton(txt).apply {
+            font = Font(Font.SANS_SERIF, Font.PLAIN, 21)
+            foreground = if (primary) Color.WHITE else PlayerGlassCard.textColor()
+            background = if (primary) PlayerGlassCard.accentColor()
+                else if (PlayerGlassCard.dark) Color(255, 255, 255, 28) else Color(0, 0, 0, 16)
+            isFocusPainted = false
+            preferredSize = Dimension(120, 48)
+            addActionListener { act() }
+        }
+        btnRow.add(glassBtn("取消", false) { PlayerGlassCard.dismiss() })
+        btnRow.add(glassBtn("确定", true) {
+            val v = input.text
+            PlayerGlassCard.dismiss()
+            onOk(v)
+        })
+        panel.add(btnRow)
+        input.addActionListener {
+            val v = input.text
+            PlayerGlassCard.dismiss()
+            onOk(v)
+        }
+        PlayerGlassCard.show(owner, title, panel, width = 620)
+        SwingUtilities.invokeLater { input.requestFocusInWindow() }
     }
 
     /** 添加弹幕源（1:1 Android） */
     private fun showDanmakuApiInput() {
         val prefs = com.muse.gomepc.emby.Prefs
-        val panel = JPanel(BorderLayout(8, 8)).apply {
-            border = EmptyBorder(8, 8, 8, 8)
-            add(JLabel("dandanplay 兼容的 API 地址（如自建 danmu_api）"), BorderLayout.NORTH)
-        }
-        val input = JTextField(30)
-        panel.add(input, BorderLayout.CENTER)
-        val result = JOptionPane.showConfirmDialog(
-            this, panel, "添加弹幕源",
-            JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE
-        )
-        if (result == JOptionPane.OK_OPTION) {
-            val ok = prefs.addDanmakuSource(input.text)
+        showGlassInput("添加弹幕源", "dandanplay 兼容的 API 地址（如自建 danmu_api）") { text ->
+            val ok = prefs.addDanmakuSource(text)
             showTip(if (ok) "已添加" else "地址为空或已存在")
             if (ok) showDanmakuApiList()
         }
@@ -305,13 +345,8 @@ class AwtToolbarPanel(
             showDanmakuApiInput()
             return
         }
-        val input = JTextField(30)
-        val result = JOptionPane.showConfirmDialog(
-            this, input, "搜索弹幕（输入关键词）",
-            JOptionPane.OK_CANCEL_OPTION, JOptionPane.PLAIN_MESSAGE
-        )
-        if (result == JOptionPane.OK_OPTION) {
-            val kw = input.text.trim()
+        showGlassInput("搜索弹幕", "输入关键词") { text ->
+            val kw = text.trim()
             if (kw.isNotEmpty()) {
                 onDanmakuSearchCb?.invoke(kw)
                 showTip("正在搜索「$kw」…")
@@ -344,7 +379,8 @@ class AwtToolbarPanel(
         val owner = SwingUtilities.getWindowAncestor(this) ?: return
         val panel = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
-            border = EmptyBorder(12, 16, 12, 16)
+            isOpaque = false
+            border = EmptyBorder(8, 24, 16, 24)
         }
         fun fmtDelay(v: Float) = "${if (v % 1f == 0f) v.toInt().toString() else v.toString()} s"
         fun addStepper(
@@ -354,15 +390,27 @@ class AwtToolbarPanel(
             onPlus: () -> Unit
         ) {
             val row = JPanel(BorderLayout(8, 0)).apply {
-                border = EmptyBorder(8, 0, 8, 0)
-                maximumSize = Dimension(Int.MAX_VALUE, 48)
+                isOpaque = false
+                border = EmptyBorder(10, 0, 10, 0)
+                maximumSize = Dimension(Int.MAX_VALUE, 68)
             }
-            val tvLabel = JLabel(label)
-            val tvValue = JLabel(getValue()).apply { horizontalAlignment = SwingConstants.CENTER }
-            tvValue.preferredSize = Dimension(76, 28)
+            val tvLabel = JLabel(label).apply {
+                font = Font(Font.SANS_SERIF, Font.PLAIN, 22)
+                foreground = PlayerGlassCard.textColor()
+            }
+            val tvValue = JLabel(getValue()).apply {
+                horizontalAlignment = SwingConstants.CENTER
+                font = Font(Font.SANS_SERIF, Font.PLAIN, 21)
+                foreground = PlayerGlassCard.subColor()
+            }
+            tvValue.preferredSize = Dimension(110, 40)
             fun stepperBtn(txt: String, act: () -> Unit): JButton {
                 return JButton(txt).apply {
-                    preferredSize = Dimension(40, 36)
+                    font = Font(Font.SANS_SERIF, Font.PLAIN, 24)
+                    foreground = PlayerGlassCard.textColor()
+                    background = if (PlayerGlassCard.dark) Color(255, 255, 255, 28) else Color(0, 0, 0, 16)
+                    isFocusPainted = false
+                    preferredSize = Dimension(56, 48)
                     addActionListener {
                         act()
                         tvValue.text = getValue()
@@ -370,7 +418,8 @@ class AwtToolbarPanel(
                     }
                 }
             }
-            val btnBox = JPanel(FlowLayout(FlowLayout.RIGHT, 6, 0)).apply {
+            val btnBox = JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply {
+                isOpaque = false
                 add(tvValue); add(stepperBtn("−", onMinus)); add(stepperBtn("+", onPlus))
             }
             row.add(tvLabel, BorderLayout.WEST)
@@ -403,7 +452,7 @@ class AwtToolbarPanel(
             { prefs.danmakuLineSpacing = (prefs.danmakuLineSpacing - 10).coerceAtLeast(50) },
             { prefs.danmakuLineSpacing = (prefs.danmakuLineSpacing + 10).coerceAtMost(200) })
         if (panel.componentCount > 0) panel.remove(panel.componentCount - 1)
-        JOptionPane.showMessageDialog(owner, panel, "弹幕设置", JOptionPane.PLAIN_MESSAGE)
+        PlayerGlassCard.show(owner, "弹幕设置", panel, width = 600)
     }
 
 
@@ -644,7 +693,7 @@ class AwtToolbarPanel(
         val currentAid = player.getPropertyString("aid")
         val rows = tracks.map { t ->
             val label = "> ${t.title}${if (t.lang.isNotEmpty()) " (${t.lang})" else ""}"
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = label,
                 checked = currentAid == t.id.toString(),
                 action = {
@@ -653,7 +702,7 @@ class AwtToolbarPanel(
                 }
             )
         }
-        FrostedPopup(owner, anchor).show(rows, width = 260)
+        PlayerGlassCard.showRows(owner, "音频", rows, width = 520)
     }
 
     /** 字幕弹窗（1:1 安卓：关闭字幕 + 字幕大小） */
@@ -662,11 +711,11 @@ class AwtToolbarPanel(
         val owner = SwingUtilities.getWindowAncestor(this) ?: return
         val anchor = findButtonByTooltip("字幕") ?: this
         val currentSid = player.getPropertyString("sid")
-        val rows = mutableListOf<FrostedPopup.Row>()
+        val rows = mutableListOf<PlayerGlassCard.Row>()
 
         // 关闭字幕
         rows.add(
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = "关闭字幕",
                 checked = currentSid == "no" || currentSid == null,
                 action = {
@@ -679,7 +728,7 @@ class AwtToolbarPanel(
         tracks.forEach { t ->
             val label = "${t.title}${if (t.lang.isNotEmpty()) " (${t.lang})" else ""}"
             rows.add(
-                FrostedPopup.Row(
+                PlayerGlassCard.Row(
                     label = label,
                     checked = currentSid == t.id.toString(),
                     action = {
@@ -694,7 +743,7 @@ class AwtToolbarPanel(
         val currentSize = player.getPropertyDouble("sub-font-size")?.toInt() ?: 48
         sizes.forEach { (label, size) ->
             rows.add(
-                FrostedPopup.Row(
+                PlayerGlassCard.Row(
                     label = label,
                     checked = currentSize == size,
                     action = {
@@ -704,7 +753,7 @@ class AwtToolbarPanel(
                 )
             )
         }
-        FrostedPopup(owner, anchor).show(rows, width = 260)
+        PlayerGlassCard.showRows(owner, "字幕", rows, width = 520)
     }
 
     private fun findButtonByTooltip(tooltip: String): PlButton? {
@@ -733,7 +782,7 @@ class AwtToolbarPanel(
             tipTimer = null
             val anchor = anchorTooltip?.let { findButtonByTooltip(it) } ?: this
             val popup = FrostedPopup(owner, anchor)
-            popup.show(listOf(FrostedPopup.Row(label = msg, enabled = false)), width = 160)
+            popup.show(listOf(PlayerGlassCard.Row(label = msg, enabled = false)), width = 160)
             tipPopup = popup
             tipTimer = Timer(1500) {
                 try {
@@ -754,38 +803,33 @@ class AwtToolbarPanel(
         val owner = SwingUtilities.getWindowAncestor(this) ?: return
         val anchor = findButtonByTooltip("更多") ?: this
         val rows = listOf(
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = "视频信息",
-                iconName = "ic_pl_info",
                 action = { showMediaInfo() }
             ),
             // 倍速 / 画面比例 / 旋转 / 投屏 / 锁定：之前只有实现没有入口，是死代码，现接入更多菜单
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = "倍速：${speedOptions[speedIndex]}x",
-                iconName = "ic_pl_speed",
                 action = { cycleSpeed() }
             ),
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = "画面比例：${aspectModes[aspectIndex].second}",
-                iconName = "ic_pl_aspect",
                 action = { cycleAspect() }
             ),
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = "旋转：${rotateModes[rotateIndex]}°",
                 action = { cycleRotate() }
             ),
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = "投屏",
                 action = { showCastDialog() }
             ),
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = if (isLocked) "解锁" else "锁定",
-                iconName = "ic_pl_lock",
                 action = { toggleLock() }
             ),
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(
                 label = "打开日志目录",
-                iconName = "ic_pl_info",
                 action = {
                     try {
                         java.awt.Desktop.getDesktop().open(java.io.File(System.getProperty("user.home"), ".gome"))
@@ -795,7 +839,7 @@ class AwtToolbarPanel(
                 }
             )
         )
-        FrostedPopup(owner, anchor).show(rows)
+        PlayerGlassCard.showRows(owner, "更多", rows, width = 520)
     }
 
     /** 视频信息弹窗 */
@@ -813,7 +857,21 @@ class AwtToolbarPanel(
                 info.append("分辨率: ${w.toInt()}x${h.toInt()}\n")
             }
         }
-        JOptionPane.showMessageDialog(this, info.toString(), "视频信息", JOptionPane.INFORMATION_MESSAGE)
+        val owner = SwingUtilities.getWindowAncestor(this) ?: return
+        val panel = JPanel().apply {
+            layout = BoxLayout(this, BoxLayout.Y_AXIS)
+            isOpaque = false
+            border = EmptyBorder(8, 24, 16, 24)
+        }
+        info.toString().trim().lines().forEach { line ->
+            panel.add(JLabel(line).apply {
+                font = Font(Font.SANS_SERIF, Font.PLAIN, 21)
+                foreground = PlayerGlassCard.textColor()
+                alignmentX = Component.LEFT_ALIGNMENT
+                border = EmptyBorder(5, 0, 5, 0)
+            })
+        }
+        PlayerGlassCard.show(owner, "视频信息", panel, width = 600)
     }
 
     override fun paintComponent(g: Graphics) {
@@ -1131,13 +1189,12 @@ class AwtToolbarPanel(
         val owner = SwingUtilities.getWindowAncestor(this) ?: return
         val anchor = findButtonByTooltip("投屏") ?: this
         val rows = listOf(
-            FrostedPopup.Row(label = "正在搜索设备…", enabled = false),
-            FrostedPopup.Row(
+            PlayerGlassCard.Row(label = "正在搜索设备…", enabled = false),
+            PlayerGlassCard.Row(
                 label = "重新搜索",
-                iconName = "ic_pl_search",
                 action = { showTip("正在搜索投屏设备…", "投屏") }
             )
         )
-        FrostedPopup(owner, anchor).show(rows, width = 250)
+        PlayerGlassCard.showRows(owner, "投屏", rows, width = 520)
     }
 }

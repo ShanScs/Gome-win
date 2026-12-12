@@ -1122,12 +1122,8 @@ fun LibraryScreen(
 
     // 排序弹窗：3 列 chip 网格（对齐 Android dialog_sort_chips）
     if (showSortDialog) {
-        androidx.compose.material3.AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { showSortDialog = false },
-            containerColor = GomeTheme.DialogBg,
-            titleContentColor = GomeTheme.DialogText,
-            textContentColor = GomeTheme.DialogText,
-            shape = RoundedCornerShape(20.dp),
             title = { Text("排序", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
             text = {
                 LazyVerticalGrid(
@@ -1447,12 +1443,8 @@ private fun ServerCardsGrid(
 
     // 应用锁管理弹窗（验证通过后）
     if (showLockManage) {
-        androidx.compose.material3.AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { showLockManage = false },
-            containerColor = GomeTheme.DialogBg,
-            titleContentColor = GomeTheme.DialogText,
-            textContentColor = GomeTheme.DialogText,
-            shape = RoundedCornerShape(20.dp),
             title = { Text("应用锁已开启") },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
@@ -1481,12 +1473,8 @@ private fun ServerCardsGrid(
     // 二次确认删除
     val delTarget = serverToDelete
     if (delTarget != null) {
-        androidx.compose.material3.AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { serverToDelete = null },
-            containerColor = GomeTheme.DialogBg,
-            titleContentColor = GomeTheme.DialogText,
-            textContentColor = GomeTheme.DialogText,
-            shape = RoundedCornerShape(20.dp),
             title = { Text("删除服务器") },
             text = { Text("删除「${delTarget.name.ifEmpty { delTarget.host }}」？") },
             confirmButton = {
@@ -1970,12 +1958,8 @@ private fun AddServerDialog(
         }
     }
 
-    androidx.compose.material3.AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GomeTheme.DialogBg,
-        titleContentColor = GomeTheme.DialogText,
-        textContentColor = GomeTheme.DialogText,
-        shape = RoundedCornerShape(20.dp),
         title = { Text(if (isEdit) "编辑服务器" else "添加服务器") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2203,12 +2187,8 @@ private fun AddServerDialog(
 
     // 删除二次确认
     if (showDeleteConfirm && existing != null) {
-        androidx.compose.material3.AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            containerColor = GomeTheme.DialogBg,
-            titleContentColor = GomeTheme.DialogText,
-            textContentColor = GomeTheme.DialogText,
-            shape = RoundedCornerShape(20.dp),
             title = { Text("删除服务器") },
             text = { Text("删除「${existing.name.ifEmpty { existing.host }}」？该操作不可撤销。") },
             confirmButton = {
@@ -2249,12 +2229,8 @@ private fun BackupLineDialog(
     var bPath by remember { mutableStateOf(initial?.backupPath ?: "") }
     var protoExpanded by remember { mutableStateOf(false) }
 
-    androidx.compose.material3.AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GomeTheme.DialogBg,
-        titleContentColor = GomeTheme.DialogText,
-        textContentColor = GomeTheme.DialogText,
-        shape = RoundedCornerShape(20.dp),
         title = { Text("备用线路") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2344,12 +2320,8 @@ private fun ChangePasswordDialog(
     var p2 by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
-    androidx.compose.material3.AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GomeTheme.DialogBg,
-        titleContentColor = GomeTheme.DialogText,
-        textContentColor = GomeTheme.DialogText,
-        shape = RoundedCornerShape(20.dp),
         title = { Text("更换密码") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2389,12 +2361,8 @@ private fun SetPinDialog(
     var pin2 by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
-    androidx.compose.material3.AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GomeTheme.DialogBg,
-        titleContentColor = GomeTheme.DialogText,
-        textContentColor = GomeTheme.DialogText,
-        shape = RoundedCornerShape(20.dp),
         title = { Text("设置应用锁") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2434,12 +2402,8 @@ private fun VerifyPinDialog(
     var pin by remember { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
 
-    androidx.compose.material3.AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GomeTheme.DialogBg,
-        titleContentColor = GomeTheme.DialogText,
-        textContentColor = GomeTheme.DialogText,
-        shape = RoundedCornerShape(20.dp),
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2503,12 +2467,8 @@ private fun ServerSelectorDialog(
     val servers = Prefs.getServers()
     val currentKey = Prefs.searchServerKey
 
-    androidx.compose.material3.AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GomeTheme.DialogBg,
-        titleContentColor = GomeTheme.DialogText,
-        textContentColor = GomeTheme.DialogText,
-        shape = RoundedCornerShape(20.dp),
         title = { Text("选择服务器") },
         text = {
             Column {
@@ -2575,12 +2535,8 @@ private fun DeleteServerDialog(
     onDismiss: () -> Unit,
     onDelete: (ServerEntry) -> Unit
 ) {
-    androidx.compose.material3.AlertDialog(
+    GlassAlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = GomeTheme.DialogBg,
-        titleContentColor = GomeTheme.DialogText,
-        textContentColor = GomeTheme.DialogText,
-        shape = RoundedCornerShape(20.dp),
         title = { Text("删除服务器") },
         text = {
             if (servers.isEmpty()) {
@@ -3753,12 +3709,8 @@ private fun CompactServerTab(
         )
     }
     if (showLockManage) {
-        androidx.compose.material3.AlertDialog(
+        GlassAlertDialog(
             onDismissRequest = { showLockManage = false },
-            containerColor = GomeTheme.DialogBg,
-            titleContentColor = GomeTheme.DialogText,
-            textContentColor = GomeTheme.DialogText,
-            shape = RoundedCornerShape(20.dp),
             title = { Text("应用锁已开启") },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
@@ -3869,11 +3821,9 @@ private fun MaoDiDialog(
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
 ) {
-    androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        FrostedCardSurface {
-            Box(Modifier.padding(20.dp), contentAlignment = Alignment.Center) {
-                content()
-            }
+    GlassDialog(onDismiss = onDismiss) {
+        Box(Modifier.padding(20.dp), contentAlignment = Alignment.Center) {
+            content()
         }
     }
 }
@@ -4430,12 +4380,8 @@ private fun DetailSingleChoiceDialog(
 ) {
     // checkedIndex=-1 表示"未选择"，不预勾任何一项（旧代码 coerceIn(0..) 会把未选择显示成选中第一项）
     var selected by remember { mutableStateOf(checkedIndex) }
-    Box(
-        Modifier.fillMaxSize().background(Color(0x66000000)).clickable(onClick = onDismiss),
-        contentAlignment = Alignment.Center
-    ) {
-        FrostedCardSurface(modifier = Modifier.fillMaxWidth(0.7f)) {
-            Column(Modifier.padding(vertical = 8.dp)) {
+    GlassDialog(onDismiss = onDismiss) {
+        Column(Modifier.padding(vertical = 8.dp)) {
                 Text(
                     title,
                     fontSize = 17.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText,
@@ -4460,7 +4406,6 @@ private fun DetailSingleChoiceDialog(
                         Box(Modifier.fillMaxWidth().padding(horizontal = 20.dp).height(1.dp).background(GomeTheme.Divider))
                     }
                 }
-            }
         }
     }
 }
@@ -5194,8 +5139,7 @@ fun DetailScreen(
                 // 顶部按钮已统一为透明悬浮标题栏（Main.GomeApp 叠加）：返回走标题栏返回箭头
                 // 简介全文弹窗
                 if (showFullOverview) {
-                    androidx.compose.ui.window.Dialog(onDismissRequest = { showFullOverview = false }) {
-                        FrostedCardSurface {
+                    GlassDialog(onDismiss = { showFullOverview = false }) {
                             Text(
                                 it.overview,
                                 fontSize = 14.sp,
@@ -5203,7 +5147,6 @@ fun DetailScreen(
                                 lineHeight = 20.sp,
                                 modifier = Modifier.padding(20.dp)
                             )
-                        }
                     }
                 }
                 // 版本选择弹窗（1:1 安卓 showVersionDialog）

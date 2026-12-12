@@ -15,6 +15,11 @@ import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -22,6 +27,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -91,6 +99,7 @@ fun FrostedCardSurface(
     // 只有主窗口 overlay 卡片（设置/服务器/排序）开真模糊；Dialog 独立窗口内的表面保持 tint，
     // 避免继承 LocalBackdrop 后在 Dialog 窗口里错位渲染整屏副本
     useBackdrop: Boolean = false,
+    dimmed: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(corner)
@@ -178,6 +187,10 @@ fun FrostedCardSurface(
                 )
             )
             content()
+            // 叠卡时父卡后退变暗（只暗卡片本身，不压暗整个背景）
+            if (dimmed) {
+                Box(Modifier.matchParentSize().background(Color(0x33000000)))
+            }
         }
     }
 }
@@ -199,6 +212,7 @@ fun FrostedOverlayCard(
     modifier: Modifier = Modifier,
     cardWidth: Dp = 380.dp,
     topBarHeight: Dp = 64.dp,
+    dimmed: Boolean = false,
     content: @Composable () -> Unit
 ) {
     // 透明点击层：顶栏下方整片，点空白关闭；不压暗背景（压暗会在顶栏下方形成横贯接缝线），磨砂只在卡片本身
@@ -239,12 +253,175 @@ fun FrostedOverlayCard(
         ) {
             FrostedCardSurface(
                 useBackdrop = true,
+                dimmed = dimmed,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .width(cardWidth)
                     .heightIn(max = maxCardHeight)
             ) {
                 content()
+            }
+        }
+    }
+}
+
+/**
+ * 二级弹窗 overlay 叠卡宿主：弹窗在调用点只注册，内容由宿主层在主窗口内
+ * 靠左、顶栏下方渲染为真磨砂叠卡（复用 FrostedCardSurface useBackdrop）。
+ * 无宿主（播放器页等）时 GlassDialog 回退原 Dialog 窗口。
+ */
+class GlassDialogEntry internal constructor(val id: Long) {
+    var onDismiss by mutableStateOf<() -> Unit>({})
+    var content by mutableStateOf<@Composable () -> Unit>({})
+    var width by mutableStateOf(380.dp)
+    var closing by mutableStateOf(false)
+}
+
+class GlassDialogHostState {
+    val entries = mutableStateListOf<GlassDialogEntry>()
+    private var nextId = 1L
+    internal fun newId(): Long = nextId++
+    val hasOpen: Boolean get() = entries.any { !it.closing }
+    fun clearAll() { entries.forEach { it.closing = true } }
+}
+
+val LocalGlassDialogHost = staticCompositionLocalOf<GlassDialogHostState?> { null }
+
+/** 二级弹窗：有宿主走真磨砂叠卡，无宿主回退居中 Dialog 窗口（tint 表面） */
+@Composable
+fun GlassDialog(
+    onDismiss: () -> Unit,
+    width: Dp = 380.dp,
+    content: @Composable () -> Unit
+) {
+    val host = LocalGlassDialogHost.current
+    if (host == null) {
+        androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
+            FrostedCardSurface {
+                Box(Modifier.width(width)) { content() }
+            }
+        }
+        return
+    }
+    val entry = remember { GlassDialogEntry(host.newId()) }
+    SideEffect {
+        entry.onDismiss = onDismiss
+        entry.content = content
+        entry.width = width
+    }
+    DisposableEffect(entry) {
+        host.entries.add(entry)
+        onDispose {
+            // 标记 closing 播滑出动画，宿主延时移除；内容 lambda 保留在 entry 里
+            entry.closing = true
+        }
+    }
+}
+
+/** AlertDialog 语义映射到叠卡：标题 + 内容 + 按钮行（右对齐） */
+@Composable
+fun GlassAlertDialog(
+    onDismissRequest: () -> Unit,
+    title: (@Composable () -> Unit)? = null,
+    text: (@Composable () -> Unit)? = null,
+    confirmButton: (@Composable () -> Unit)? = null,
+    dismissButton: (@Composable () -> Unit)? = null
+) {
+    GlassDialog(onDismiss = onDismissRequest) {
+        CompositionLocalProvider(
+            androidx.compose.material3.LocalContentColor provides GomeTheme.DialogText
+        ) {
+        Column(Modifier.padding(20.dp)) {
+            if (title != null) {
+                Box(Modifier.padding(bottom = 12.dp)) { title() }
+            }
+            if (text != null) {
+                Box(Modifier.fillMaxWidth()) { text() }
+            }
+            if (confirmButton != null || dismissButton != null) {
+                Spacer(Modifier.height(16.dp))
+                Row(Modifier.fillMaxWidth()) {
+                    Spacer(Modifier.weight(1f))
+                    if (dismissButton != null) dismissButton()
+                    if (confirmButton != null) confirmButton()
+                }
+            }
+        }
+        }
+    }
+}
+
+/**
+ * 叠卡宿主层：渲染在设置/服务器卡之上、标题栏之下。
+ * 每层靠左、顶栏下方；只有最上层响应点空白/Esc，逐级返回；
+ * 下层卡片变暗（父卡后退），背景不压暗、无接缝。
+ */
+@Composable
+fun GlassDialogHostLayer(
+    host: GlassDialogHostState,
+    maxCardHeight: Dp,
+    topBarHeight: Dp = 64.dp
+) {
+    val entries = host.entries.toList()
+    if (entries.isEmpty()) return
+    val topId = entries.lastOrNull { !it.closing }?.id
+    entries.forEachIndexed { index, entry ->
+        val isTop = entry.id == topId
+        // 透明点击层（顶栏下方）：只有最上层可点空白关闭
+        if (isTop && !entry.closing) {
+            Box(
+                Modifier.fillMaxSize()
+                    .padding(top = topBarHeight)
+                    .clickable(
+                        interactionSource = remember(entry.id) { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { entry.onDismiss() }
+                    )
+            )
+        }
+        if (entry.closing) {
+            LaunchedEffect(entry.id) {
+                kotlinx.coroutines.delay(240)
+                host.entries.remove(entry)
+            }
+        }
+        val focusRequester = remember(entry.id) { FocusRequester() }
+        LaunchedEffect(isTop, entry.closing) {
+            if (isTop && !entry.closing) {
+                try { focusRequester.requestFocus() } catch (_: Exception) { }
+            }
+        }
+        AnimatedVisibility(
+            visible = !entry.closing,
+            modifier = Modifier.fillMaxSize(),
+            enter = slideInHorizontally(animationSpec = tween(260)) { -it / 3 } + fadeIn(tween(200)),
+            exit = slideOutHorizontally(animationSpec = tween(220)) { -it / 3 } + fadeOut(tween(180))
+        ) {
+            Box(
+                Modifier.fillMaxSize()
+                    .padding(start = 16.dp, top = topBarHeight + 8.dp, bottom = 16.dp, end = 16.dp)
+                    .focusRequester(focusRequester)
+                    .focusable()
+                    .onPreviewKeyEvent { event ->
+                        if (isTop && event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                            entry.onDismiss()
+                            true
+                        } else false
+                    }
+            ) {
+                FrostedCardSurface(
+                    useBackdrop = true,
+                    dimmed = !isTop,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .width(entry.width)
+                        .heightIn(max = maxCardHeight)
+                ) {
+                    // 宿主内再下发宿主：叠卡里打开的弹窗继续往上叠
+                    CompositionLocalProvider(LocalGlassDialogHost provides host) {
+                        entry.content()
+                    }
+                }
             }
         }
     }

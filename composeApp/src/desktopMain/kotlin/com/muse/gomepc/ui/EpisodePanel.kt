@@ -84,9 +84,17 @@ class EpisodePanel(
             override fun paintComponent(g: Graphics) {
                 val g2 = g as Graphics2D
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                // 不透明背景 #FFFFFF 16dp圆角（现代主题：深灰面）
-                g2.color = if (GomeTheme.modern) Color(0x1C, 0x20, 0x27) else Color(255, 255, 255)
-                g2.fillRoundRect(0, 0, width, height, 36, 36)
+                // 磨砂玻璃表面：半透明 tint + 顶部高光 + 描边（透明窗口透出视频）
+                val shape = java.awt.geom.RoundRectangle2D.Float(1f, 1f, (width - 2).toFloat(), (height - 2).toFloat(), 40f, 40f)
+                g2.color = if (PlayerGlassCard.dark) Color(24, 30, 38, 165) else Color(255, 255, 255, 185)
+                g2.fill(shape)
+                g2.paint = GradientPaint(0f, 0f,
+                    if (PlayerGlassCard.dark) Color(255, 255, 255, 36) else Color(255, 255, 255, 110),
+                    0f, height * 0.4f, Color(255, 255, 255, 0))
+                g2.fill(shape)
+                g2.color = if (PlayerGlassCard.dark) Color(255, 255, 255, 60) else Color(255, 255, 255, 170)
+                g2.stroke = BasicStroke(1.5f)
+                g2.draw(shape)
                 super.paintComponent(g)
             }
         }
@@ -95,7 +103,7 @@ class EpisodePanel(
         // 标题
         val titleLabel = JLabel("剧集").apply {
             font = Font(Font.SANS_SERIF, Font.BOLD, 17)
-            foreground = if (GomeTheme.modern) Color.WHITE else Color(0x1A, 0x1A, 0x1A)
+            foreground = PlayerGlassCard.textColor()
             border = EmptyBorder(4, 20, 4, 20)
             alignmentX = Component.LEFT_ALIGNMENT
         }
@@ -196,12 +204,10 @@ class EpisodePanel(
         // 先算好高度再显示，避免显示后resize导致卡死
         try {
             val ownerH = owner.height
-            // 背板上下到窗口边框都是 80px
-            val topBottomMargin = 80
-            val panelH = (ownerH - topBottomMargin * 2).coerceAtLeast(300)
+            val panelH = (ownerH - 144 - 32).coerceAtLeast(300)
             val ownerLoc = owner.locationOnScreen
-            val x = ownerLoc.x + owner.width - PANEL_W - 12
-            val y = ownerLoc.y + topBottomMargin
+            val x = ownerLoc.x + 32
+            val y = ownerLoc.y + 144
             dlg.setSize(PANEL_W, panelH)
             dlg.setLocation(x, y)
         } catch (_: Throwable) {
@@ -229,7 +235,7 @@ class EpisodePanel(
         // 主题强调色：原版蓝（原值不变），现代朱砂红；现代下普通标题转白
         val accentColor = if (GomeTheme.modern) Color(0xE5, 0x48, 0x4D) else Color(0x2F, 0x7C, 0xF6)
         val bgColor = if (isCurrent) accentColor else Color.WHITE
-        val titleColor = if (isCurrent) accentColor else (if (GomeTheme.modern) Color.WHITE else Color(0x1A, 0x1A, 0x1A))
+        val titleColor = if (isCurrent) accentColor else PlayerGlassCard.textColor()
         val row = object : JPanel() {
             init {
                 isOpaque = false

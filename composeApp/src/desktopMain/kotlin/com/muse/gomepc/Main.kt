@@ -47,6 +47,9 @@ import com.muse.gomepc.ui.SearchScreen
 import com.muse.gomepc.ui.FrostedOverlayCard
 import com.muse.gomepc.ui.BackdropBitmap
 import com.muse.gomepc.ui.LocalBackdrop
+import com.muse.gomepc.ui.GlassDialogHostLayer
+import com.muse.gomepc.ui.GlassDialogHostState
+import com.muse.gomepc.ui.LocalGlassDialogHost
 import com.muse.gomepc.ui.LibSortContent
 import com.muse.gomepc.ui.ServerPopupContent
 import com.muse.gomepc.ui.SettingsScreen
@@ -266,7 +269,10 @@ fun GomeApp(
     // Main 组合不读值，捕获更新只重组卡片表面）
     val backdropState = remember { mutableStateOf<BackdropBitmap?>(null) }
     val lastBackdropCapture = remember { longArrayOf(0L) }
+    // 二级弹窗叠卡宿主（真磨砂、靠左、顶栏下方，叠在设置/服务器卡上逐级返回）
+    val glassDialogHost = remember { GlassDialogHostState() }
     fun openCard(card: String) {
+        glassDialogHost.clearAll()
         overlayCard = if (overlayCard == card) null else card
         if (overlayCard != null) lastOverlayCard = card
     }
@@ -484,11 +490,17 @@ fun GomeApp(
     if (GomeTheme.gradient && screen !is Screen.Home && screen !is Screen.Detail) {
         androidx.compose.runtime.SideEffect { GomeTheme.updateGradientLight(true) }
     }
+    // 导航切页时关掉残留叠卡（详情弹窗开着点返回等）
+    androidx.compose.runtime.LaunchedEffect(screen) { glassDialogHost.clearAll() }
     BoxWithConstraints(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
+        androidx.compose.runtime.CompositionLocalProvider(
+            LocalBackdrop provides backdropState,
+            LocalGlassDialogHost provides glassDialogHost
+        ) {
         // 背景层：drawWithContent 节流捕获真实绘制进降采样位图供磨砂卡片模糊对齐。
         // 卡片打开时约 80ms 一帧（轮播/滚动实时跟随），关闭时 600ms 保鲜，
         // 关闭动画期间最后一帧保留在 backdropState 里不塌。
-        val captureIntervalMs = if (overlayCard != null) 80L else 600L
+        val captureIntervalMs = if (overlayCard != null || glassDialogHost.hasOpen) 80L else 600L
         Box(
             Modifier.fillMaxSize()
                 .drawWithContent {
@@ -522,13 +534,11 @@ fun GomeApp(
         }
         // 磨砂玻璃弹窗卡片层：在内容之上、标题栏之下（顶栏不被遮、始终可点，设置/服务器可直接互换）
         // 真磨砂 backdrop：真实背景捕获帧 State 下发，卡片表面模糊对齐绘制
-        androidx.compose.runtime.CompositionLocalProvider(
-            LocalBackdrop provides backdropState
-        ) {
         FrostedOverlayCard(
             visible = overlayCard != null,
             onDismiss = { overlayCard = null },
-            maxCardHeight = (maxHeight - 88.dp).coerceAtLeast(200.dp)
+            maxCardHeight = (maxHeight - 88.dp).coerceAtLeast(200.dp),
+            dimmed = glassDialogHost.hasOpen
         ) {
             when (overlayCard ?: lastOverlayCard) {
                 "server" -> ServerPopupContent(
@@ -559,6 +569,11 @@ fun GomeApp(
                 )
             }
         }
+        // 二级弹窗叠卡层：设置/服务器卡之上、标题栏之下
+        GlassDialogHostLayer(
+            host = glassDialogHost,
+            maxCardHeight = (maxHeight - 88.dp).coerceAtLeast(200.dp)
+        )
         }
         // 统一透明标题栏：悬浮在内容上（内容延伸到窗口边框）
         CustomTitleBar(
