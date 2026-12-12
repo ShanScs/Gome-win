@@ -135,7 +135,12 @@ private fun VideoCanvasArea(
     SwingPanel(
         background = Color.Black,
         factory = {
-            java.awt.Canvas().apply {
+            // paint/update 空实现：视频由 mpv wid 或 GPU swapchain 直接呈现，
+            // AWT 重画背景会闪黑/盖住 swapchain 内容。
+            object : java.awt.Canvas() {
+                override fun paint(g: java.awt.Graphics?) { }
+                override fun update(g: java.awt.Graphics?) { }
+            }.apply {
                 background = java.awt.Color.BLACK
                 val canvas = this
                 com.muse.gomepc.player.DebugLog.d("UI", "Canvas 已创建: ${width}x${height}")
@@ -190,9 +195,18 @@ private fun VideoCanvasArea(
                     override fun mouseClicked(e: java.awt.event.MouseEvent?) {
                         wakeUpControls()
                     }
+
+                    override fun mousePressed(e: java.awt.event.MouseEvent?) {
+                        wakeUpControls()
+                    }
+
+                    override fun mouseWheelMoved(e: java.awt.event.MouseWheelEvent?) {
+                        wakeUpControls()
+                    }
                 }
                 addMouseListener(playerMouseListener)
                 addMouseMotionListener(playerMouseListener)
+                addMouseWheelListener(playerMouseListener)
             }
         },
         update = { /* init 由外部 LaunchedEffect(canvasReady) 触发 */ },
@@ -506,17 +520,119 @@ fun PlayerScreen(
     var danmakuWindowRef by remember { mutableStateOf<javax.swing.JWindow?>(null) }
     // 弹幕位置同步 Timer：保存引用，退出/切集时 stop，避免每个 Canvas 建一个永不停的 Timer
     var danmakuPosTimer by remember { mutableStateOf<javax.swing.Timer?>(null) }
-    // 退出播放器时关闭弹幕窗口
+    // GPU 弹幕层状态：Windows + gpu-next 时先试 libmpv D3D11 render API 同帧合成，
+    // 失败回退 wid + AWT 透明覆盖层。player 按集更换，renderer 随 player 一起换。
+    val playerRef = remember { java.util.concurrent.atomic.AtomicReference<MpvPlayer?>(null) }
+    val gpuActiveRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val gpuRendererRef = remember {
+        java.util.concurrent.atomic.AtomicReference<com.muse.gomepc.danmaku.GpuDanmakuRenderer?>(null)
+    }
+    val canvasRootRef = remember { java.util.concurrent.atomic.AtomicReference<javax.swing.JFrame?>(null) }
+    // 是否走 GPU 路径尝试：只有 Windows 默认 gpu-next 才试（用户显式改 vo 时尊重其选择走 wid）
+    val gpuEligible = isWindows() && vo == "gpu-next"
+
+    /** 销毁 AWT 弹幕覆盖层（窗口/面板/Timer 全停），切集/退出/GPU 接管时调用。 */
+    fun disposeAwtOverlay() {
+        try { danmakuPosTimer?.stop() } catch (_: Throwable) { }
+        danmakuPosTimer = null
+        try { danmakuPanelRef?.stop() } catch (_: Throwable) { }
+        danmakuPanelRef = null
+        try {
+            danmakuWindowRef?.isVisible = false
+            danmakuWindowRef?.dispose()
+        } catch (_: Throwable) { }
+        danmakuWindowRef = null
+    }
+
+    /**
+     * 同步弹幕显隐到当前渲染路径：GPU 接管时 AWT 覆盖层保持隐藏/暂停；
+     * 回退 AWT 时按开关恢复。GPU 路径本身每帧读 engine.enabled，无需额外通知。
+     */
+    fun syncDanmakuVisibility() {
+        val on = engine.isDanmakuOn()
+        val gpu = gpuActiveRef.get()
+        javax.swing.SwingUtilities.invokeLater {
+            try {
+                if (gpu) {
+                    danmakuPanelRef?.pauseRendering()
+                    danmakuPanelRef?.isVisible = false
+                    danmakuWindowRef?.isVisible = false
+                } else {
+                    danmakuPanelRef?.resumeRendering()
+                    danmakuPanelRef?.isVisible = on
+                    if (!on) danmakuWindowRef?.isVisible = false
+                    // on 时窗口显隐由 posTimer 按面板 wantVisible 驱动
+                }
+            } catch (_: Throwable) { }
+        }
+    }
+    /**
+     * 创建 AWT 弹幕覆盖层（透明 JWindow + 面板 + 位置同步 Timer）。
+     * GPU 路径成功时不创建；GPU 初始化失败回退 wid 后、或非 Windows 时才创建，
+     * 避免 AWT 面板与 GPU 渲染线程同时 step 同一引擎（双倍速度）。
+     * 必须在 EDT 调用。
+     */
+    fun createAwtOverlay(canvas: java.awt.Canvas) {
+        if (danmakuPanelRef != null) return
+        val root = canvasRootRef.get() ?: return
+        try {
+            disposeAwtOverlay()
+            val danmakuWindow = javax.swing.JWindow(root)
+            danmakuWindow.background = java.awt.Color(0, 0, 0, 0)
+            val danmakuPanel = com.muse.gomepc.danmaku.AwtDanmakuPanel(engine, null, { player.timePos }) {
+                lastInteraction.set(System.currentTimeMillis())
+                javax.swing.SwingUtilities.invokeLater {
+                    if (!controlsVisibleState.value) {
+                        controlsVisibleState.value = true
+                    }
+                }
+            }
+            danmakuWindow.contentPane.add(danmakuPanel)
+            // 跟随视频 Canvas 位置（尊重面板的可见性意愿，无弹幕时不强制显示）
+            val updatePos = {
+                try {
+                    if (canvas.width > 0 && canvas.height > 0) {
+                        if (canvas.isShowing) {
+                            val p = canvas.locationOnScreen
+                            val nb = java.awt.Rectangle(p.x, p.y, canvas.width, canvas.height)
+                            if (danmakuWindow.bounds != nb) danmakuWindow.setBounds(nb)
+                        } else {
+                            danmakuWindow.setSize(canvas.width, canvas.height)
+                        }
+                        if (gpuActiveRef.get()) {
+                            if (danmakuWindow.isVisible) danmakuWindow.isVisible = false
+                        } else if (danmakuPanel.wantVisible && !danmakuWindow.isVisible) {
+                            danmakuWindow.isVisible = true
+                        }
+                    }
+                } catch (_: Throwable) { }
+            }
+            updatePos()
+            val posTimer = javax.swing.Timer(500) { updatePos() }
+            posTimer.start()
+            danmakuPosTimer = posTimer
+            danmakuPanelRef = danmakuPanel
+            danmakuWindowRef = danmakuWindow
+            com.muse.gomepc.player.DebugLog.d("Danmaku", "弹幕渲染路径：AWT CPU 覆盖层（回退）")
+            syncDanmakuVisibility()
+        } catch (e: Throwable) {
+            com.muse.gomepc.player.DebugLog.d("Danmaku", "AWT 弹幕覆盖层创建失败: ${e.message}")
+        }
+    }
+
+    // 退出播放器时关闭弹幕窗口与 GPU 渲染层
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
-            try { danmakuPosTimer?.stop() } catch (_: Throwable) { }
-            danmakuPosTimer = null
-            try {
-                danmakuWindowRef?.isVisible = false
-                danmakuWindowRef?.dispose()
-            } catch (_: Throwable) { }
-            danmakuWindowRef = null
+            try { engine.onPoolChanged = null } catch (_: Throwable) { }
+            disposeAwtOverlay()
+            try { gpuRendererRef.getAndSet(null)?.detach() } catch (_: Throwable) { }
+            gpuActiveRef.set(false)
         }
+    }
+
+    // player 按集更换：更新 ref（GPU renderer 在 tryInitPlayer 里随新 player 创建）
+    LaunchedEffect(player) {
+        playerRef.set(player)
     }
     /** 切换弹幕：永久禁用后再次启用=解除；否则翻转引擎开关 */
     fun toggleDanmaku() {
@@ -537,13 +653,13 @@ fun PlayerScreen(
                 engineLoadFromApiMulti(urls, itemName, episodeIndex)
             }
         }
-        javax.swing.SwingUtilities.invokeLater {
-            danmakuPanelRef?.isVisible = danmakuUiOn
-        }
+        // 显隐同步到当前渲染路径（GPU 每帧读 engine.enabled，AWT 面板按开关显隐）
+        syncDanmakuVisibility()
     }
-    /** 弹幕样式变化后重新应用（工具栏弹幕设置面板调用） */
+    /** 弹幕样式变化后重新应用（工具栏弹幕设置面板调用）；GPU/AWT 每帧读引擎设置，立即生效 */
     fun refreshDanmakuStyle() {
         applyDanmakuStyleToEngine(engine)
+        syncDanmakuVisibility()
     }
     var mpvInitDone by remember(episodeId) { mutableStateOf(false) }
 
@@ -776,6 +892,7 @@ fun PlayerScreen(
             // 失败只在 3 次都耗尽后才报 initError（错误层"重试"仍可手动再试）。
             var lastErr: String? = null
             var initOk = false
+            var gpuFailed = false
             // 当前画布：等待期间若 pendingCanvas 换成新 Canvas（切集/重建），跟随新 Canvas，
             // 而不是拿旧 Canvas（peer 已销毁）空等——旧写法在此等 15 秒后报错（1.0.337 切集黑屏）。
             var cur = c
@@ -811,7 +928,43 @@ fun PlayerScreen(
                     if (wid > 0) {
                         val err = try {
                             val prefs = com.muse.gomepc.emby.Prefs
-                            player.init(wid, vo = vo, hwdec = hwdec, cacheEnabled = prefs.cacheEnabled, cacheSizeGb = prefs.cacheSizeGb)
+                            var initErr: String? = null
+                            if (gpuEligible && !gpuFailed && !player.isRenderApiMode) {
+                                // GPU 弹幕层：libmpv D3D11 render API 同帧合成（gpu-next，不降画质）。
+                                // 失败（旧 libmpv/D3D 不可用等）回退 wid + AWT 覆盖层，不静默降级。
+                                val renderer = com.muse.gomepc.danmaku.GpuDanmakuRenderer(
+                                    engine,
+                                    { pendingCanvas },
+                                    { player.timePos },
+                                    { player.isPaused }
+                                )
+                                gpuRendererRef.set(renderer)
+                                initErr = player.initRenderApi(
+                                    renderer, hwdec = hwdec,
+                                    cacheEnabled = prefs.cacheEnabled, cacheSizeGb = prefs.cacheSizeGb
+                                )
+                                if (initErr == null) {
+                                    gpuActiveRef.set(true)
+                                    com.muse.gomepc.player.DebugLog.d("Danmaku", "GPU 弹幕层已接管（render API 同帧合成）")
+                                } else {
+                                    gpuFailed = true
+                                    gpuActiveRef.set(false)
+                                    gpuRendererRef.set(null)
+                                    com.muse.gomepc.player.DebugLog.d("Danmaku", "GPU 弹幕层不可用，回退 wid + AWT 覆盖层: $initErr")
+                                    initErr = player.init(wid, vo = vo, hwdec = hwdec, cacheEnabled = prefs.cacheEnabled, cacheSizeGb = prefs.cacheSizeGb)
+                                    if (initErr == null) {
+                                        val c2 = cur
+                                        javax.swing.SwingUtilities.invokeLater { createAwtOverlay(c2) }
+                                    }
+                                }
+                            } else {
+                                initErr = player.init(wid, vo = vo, hwdec = hwdec, cacheEnabled = prefs.cacheEnabled, cacheSizeGb = prefs.cacheSizeGb)
+                                if (initErr == null && gpuFailed) {
+                                    val c2 = cur
+                                    javax.swing.SwingUtilities.invokeLater { createAwtOverlay(c2) }
+                                }
+                            }
+                            initErr
                         } catch (e: Throwable) {
                             "init异常: ${e.message}"
                         }
@@ -1094,10 +1247,8 @@ fun PlayerScreen(
                     prefs.danmakuDisabled = false
                     engine.setEnabled(true)
                     danmakuUiOn = true
-                    javax.swing.SwingUtilities.invokeLater {
-                        danmakuPanelRef?.isVisible = true
-                    }
                 }
+                syncDanmakuVisibility()
             }
         },
         onDanmakuImport = { text ->
@@ -1106,10 +1257,8 @@ fun PlayerScreen(
                 prefs.danmakuDisabled = false
                 engine.setEnabled(true)
                 danmakuUiOn = true
-                javax.swing.SwingUtilities.invokeLater {
-                    danmakuPanelRef?.isVisible = true
-                }
             }
+            if (n > 0) syncDanmakuVisibility()
             n
         },
         onDanmakuStyleChanged = { refreshDanmakuStyle() },
@@ -1168,48 +1317,16 @@ fun PlayerScreen(
                 val root = javax.swing.SwingUtilities.getRoot(owner) as? javax.swing.JFrame
                     ?: owner as? javax.swing.JFrame
                 if (root != null) {
-                    // 弹幕用独立透明 JWindow（GlassPane 在某些窗口结构下不绘制）
-                    val danmakuWindow = javax.swing.JWindow(root)
-                    danmakuWindow.background = java.awt.Color(0, 0, 0, 0)
-                    val danmakuPanel = com.muse.gomepc.danmaku.AwtDanmakuPanel(engine, null, { player.timePos }) {
-                        lastInteraction.set(System.currentTimeMillis())
-                        javax.swing.SwingUtilities.invokeLater {
-                            if (!controlsVisibleState.value) {
-                                controlsVisibleState.value = true
-                            }
-                        }
+                    canvasRootRef.set(root)
+                    // 切集：旧 AWT 覆盖层与旧 GPU 渲染层先停，避免与新集同时 step 同一引擎
+                    disposeAwtOverlay()
+                    try { gpuRendererRef.getAndSet(null)?.detach() } catch (_: Throwable) { }
+                    gpuActiveRef.set(false)
+                    // 非 GPU 路径（非 Windows / 用户改了 vo）立即建 AWT 覆盖层；
+                    // GPU 路径等 tryInitPlayer 结果：成功不建，失败回退时再建。
+                    if (!gpuEligible) {
+                        createAwtOverlay(canvas)
                     }
-                    danmakuWindow.contentPane.add(danmakuPanel)
-                    // 跟随视频 Canvas 位置（尊重面板的可见性意愿，无弹幕时不强制显示）
-                    val updatePos = {
-                        try {
-                            if (canvas.width > 0 && canvas.height > 0) {
-                                if (canvas.isShowing) {
-                                    val p = canvas.locationOnScreen
-                                    val nb = java.awt.Rectangle(p.x, p.y, canvas.width, canvas.height)
-                                    if (danmakuWindow.bounds != nb) danmakuWindow.setBounds(nb)
-                                } else {
-                                    // 还没 showing 时先给尺寸（位置暂 0,0），面板能拿到非 0 尺寸、
-                                    // step 才能跑；showing 后下一轮 posTimer 会修正位置。
-                                    danmakuWindow.setSize(canvas.width, canvas.height)
-                                }
-                                if (danmakuPanel.wantVisible && !danmakuWindow.isVisible) danmakuWindow.isVisible = true
-                            }
-                        } catch (_: Throwable) { }
-                    }
-                    updatePos()
-                    // 切集时旧 JWindow 必须 dispose（只停 Timer 会漏一个透明窗口一直悬着）
-                    try { danmakuWindowRef?.isVisible = false; danmakuWindowRef?.dispose() } catch (_: Throwable) { }
-                    danmakuWindowRef = null
-                    // 定时同步位置（窗口移动时）：先停旧 Timer，避免切集后多个 Timer 并存
-                    danmakuPosTimer?.stop()
-                    val posTimer = javax.swing.Timer(500) { updatePos() }
-                    posTimer.start()
-                    danmakuPosTimer = posTimer
-                    danmakuPanelRef = danmakuPanel
-                    danmakuWindowRef = danmakuWindow
-                    com.muse.gomepc.player.DebugLog.d("UI", "弹幕 JWindow 已设置")
-
                     // 工具栏：单例复用，首建/切集都走 refreshToolbar 刷新回调
                     toolbarRoot = root
                     refreshToolbar()

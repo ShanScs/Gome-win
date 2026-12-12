@@ -116,12 +116,14 @@ poolSnapshotDirty = true
 windowCursor = 0
 if (pool.isEmpty()) {
 com.muse.gomepc.player.DebugLog.d("Danmaku", "池已清空，当前进度: $currentTimeSec 秒")
+try { onPoolChanged?.invoke() } catch (_: Throwable) {}
 return
 }
 val times = pool.mapNotNull { if (it.timeSec >= 0f) it.timeSec else null }
 val min = times.minOrNull()
 val max = times.maxOrNull()
 com.muse.gomepc.player.DebugLog.d("Danmaku", "池已填充: ${pool.size} 条，带时间 ${times.size} 条，时间范围: ${min}~${max} 秒，当前进度: $currentTimeSec 秒，前5条时间: ${times.take(5)}，带颜色 ${pool.count { it.color != 0xFFFFFF }} 条，含表情 ${pool.count { DanmakuEmotes.hasEmote(it.text) }} 条（engine#${System.identityHashCode(this)}）")
+try { onPoolChanged?.invoke() } catch (_: Throwable) {}
 }
 
 /** P0-D?/Bug 5：加载代次，只接受最新一次加载的结果，旧集慢请求直接丢弃。 */
@@ -145,6 +147,12 @@ val alpha: Float get() = (opacityPct / 100f).coerceIn(0.1f, 1f)
 
 /** 错误回调（UI 线程） */
 var onError: ((String) -> Unit)? = null
+
+/**
+ * 池填充/清空回调（ASS 弹幕路径用）：onPoolFilled 末尾触发，
+ * 可能在加载线程或 UI 线程调用，回调方自行切线程/防抖。
+ */
+@Volatile var onPoolChanged: (() -> Unit)? = null
 
 companion object {
 /** P1-D7：共享单例 OkHttpClient，不设 proxy，走 OkHttp 默认系统代理。 */

@@ -20,31 +20,9 @@ private val timePosProvider: (() -> Double)? = null,
 private val onMouseActivity: () -> Unit
 ): JPanel() {
 
-// 弹幕文本渲染缓存：同一文本只渲染一次，避免每帧9遍描边绘制卡顿
-// P2-D7：LRU 缓存（accessOrder），超限只淘汰最久未用，不再全清。
-private val textCache = object: LinkedHashMap<String, java.awt.image.BufferedImage>(128, 0.75f, true) {
-override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, java.awt.image.BufferedImage>?): Boolean {
-return size > 500
-}
-}
-private var cachedFontSize = -1
-private var cachedAlpha = -1
-private var cachedStrokePx = -1f
-private var cachedScale = -1f
-// 后台光栅化：paint 只做缓存位图 blit，新文本的光栅化（描边多遍 drawString）移到专用线程，
-// 避免在 EDT 上光栅化造成帧间隔尖峰（日志实测：在屏弹幕越多帧耗时越高，20+ 条时平均 45-84ms）。
-private val rasterExecutor = java.util.concurrent.Executors.newSingleThreadExecutor { r ->
-Thread(r, "DanmakuRasterizer").apply { isDaemon = true }
-}
-private val rasterPending = java.util.Collections.synchronizedSet(HashSet<String>())
-@Volatile private var rasterGeneration = 0
-private val rasterTextWidths = java.util.concurrent.ConcurrentHashMap<String, Float>()
-// 诊断：本会话第一条带颜色弹幕实际完成光栅化时记一行，证明颜色走到了绘制（排查颜色不显示用）。
-@Volatile private var loggedColorRaster = false
-// 后台光栅线程自己的字体/度量（与 paint 侧同字体同字号，stringWidth 一致），只在光栅线程内访问。
-private var rasterFontSize = -1
-private var rasterFont: Font? = null
-private var rasterFontMetrics: FontMetrics? = null
+// 弹幕位图缓存（与 GPU 弹幕层共用 DanmakuBitmapCache：同一光栅化、同一度量）。
+// paint 只 blit 已光栅化的位图，新文本的光栅化在后台线程做。
+private val bitmapCache = DanmakuBitmapCache()
 // 上一帧是否有弹幕：用于弹幕清空时隐藏窗口
 private var hadItems = false
 // 连续无弹幕帧数：弹幕间隙短暂为空时不立即隐藏窗口（防时隐时现闪烁），
@@ -128,6 +106,7 @@ waitableHandle = null
 if (th != null && th !== Thread.currentThread()) {
 try { th.join(500) } catch (_: Throwable) {}
 }
+bitmapCache.close()
 if (wasDriving) com.muse.gomepc.player.DebugLog.d("Danmaku", "面板 Timer 已停止")
 try { timer?.stop()} catch (_: Throwable) {}
 timer = null
@@ -137,6 +116,12 @@ override fun removeNotify() {
 stop()
 super.removeNotify()
 }
+
+/** ASS 弹幕接管时暂停 CPU 覆盖层驱动（停 tick/step/光栅预取，不再空耗）。 */
+fun pauseRendering() = stop()
+
+/** 回退 AWT 覆盖层时恢复驱动。 */
+fun resumeRendering() = startTimer()
 
 /** 面板被重新挂上时重建 Timer（removeNotify 停掉后若不重建，step 再也不跑、弹幕永远不显示）。 */
 override fun addNotify() {
@@ -352,131 +337,14 @@ for (r in cur) repaint(r)
 prevDirtyRects = cur
 }
 
-/** 当前描边半径（与 paint 侧同一公式）。 */
-private fun currentStrokeRadius(): Int = if (engine.strokePx <= 0f) 0
-else kotlin.math.ceil(engine.strokePx.toDouble()).toInt().coerceIn(1, 4)
+/** 当前描边半径（与 GPU 路径同一公式）。 */
+private fun currentStrokeRadius(): Int = DanmakuBitmapCache.strokeRadiusOf(engine.strokePx)
 
-/**
-* 请求后台光栅化一条文本（去重）。参数为请求时刻的渲染参数；
-* 参数代次变化（字号/透明度/描边/缩放变了）后完成的结果会被丢弃。
-*/
 /** 弹幕位图缓存键：同一文本不同颜色是不同的图，必须分开缓存。 */
-private fun cacheKey(text: String, color: Int): String = color.toString() + "\u0001" + text
+private fun cacheKey(text: String, color: Int): String = bitmapCache.key(text, color)
 
 private fun enqueueRaster(key: String, text: String, color: Int, fontSize: Int, alphaInt: Int, strokeRadius: Int, devScale: Float) {
-if (synchronized(textCache) { textCache.containsKey(key) }) return
-if (!rasterPending.add(key)) return
-if (rasterPending.size > 300) { rasterPending.remove(key); return }
-val gen = rasterGeneration
-rasterExecutor.execute {
-try {
-val img = rasterizeText(text, color, fontSize, alphaInt, strokeRadius, devScale)
-if (img != null && gen == rasterGeneration) {
-synchronized(textCache) { textCache.put(key, img) }
-}
-} catch (_: Throwable) {
-} finally {
-rasterPending.remove(key)
-}
-}
-}
-
-/**
-* 光栅化一条弹幕文本到位图（与旧 paint 内联光栅化同一套绘制：描边多遍 + 白字）。
-* 只在后台光栅线程调用。测宽用本线程的 FontMetrics（同字体同字号，与面板度量一致），
-* 宽度经 rasterTextWidths 回传，paint 侧据此回填 item.textWidth。
-*/
-private fun rasterizeText(text: String, color: Int, fontSize: Int, alphaInt: Int, strokeRadius: Int, devScale: Float): java.awt.image.BufferedImage? {
-if (rasterFontSize != fontSize || rasterFont == null) {
-rasterFont = try {
-Font("Noto Sans CJK SC", Font.BOLD, fontSize)
-} catch (_: Throwable) {
-Font("SansSerif", Font.BOLD, fontSize)
-}
-val scratch = java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB)
-val sg = scratch.createGraphics()
-sg.font = rasterFont
-rasterFontMetrics = sg.fontMetrics
-sg.dispose()
-rasterFontSize = fontSize
-}
-val baseFont = rasterFont ?: return null
-val fm0 = rasterFontMetrics ?: return null
-// 分段：命中的 B 站表情标记画成图片，其余按文字、取弹幕自带颜色。
-val segs = DanmakuEmotes.split(text)
-val segWidths = FloatArray(segs.size)
-var totalW = 0f
-for (i2 in segs.indices) {
-val wpx = when (val s = segs[i2]) {
-is DanmakuEmotes.Seg.Txt -> fm0.stringWidth(s.s).toFloat()
-is DanmakuEmotes.Seg.Emo -> DanmakuEmotes.boxPx(fm0)
-}
-segWidths[i2] = wpx
-totalW += wpx
-}
-val tw = totalW.toInt().coerceAtLeast(1)
-val th = fm0.height.coerceAtLeast(1)
-val bi = java.awt.image.BufferedImage(
-kotlin.math.ceil((tw + 8) * devScale).toInt().coerceAtLeast(1),
-kotlin.math.ceil((th + 8) * devScale).toInt().coerceAtLeast(1),
-java.awt.image.BufferedImage.TYPE_INT_ARGB)
-val ig = bi.createGraphics()
-ig.scale(devScale.toDouble(), devScale.toDouble())
-ig.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING,
-RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
-ig.setRenderingHint(RenderingHints.KEY_RENDERING,
-RenderingHints.VALUE_RENDER_QUALITY)
-ig.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS,
-RenderingHints.VALUE_FRACTIONALMETRICS_ON)
-ig.setRenderingHint(RenderingHints.KEY_INTERPOLATION,
-RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-ig.font = baseFont
-val ifm = ig.fontMetrics
-val bx = 4
-val by = ifm.ascent + 4
-if (strokeRadius > 0) {
-// 描边只描文字段（表情图自带轮廓，不描边）
-ig.color = Color(0, 0, 0, 230)
-var sx = bx.toFloat()
-for (i2 in segs.indices) {
-val s = segs[i2]
-if (s is DanmakuEmotes.Seg.Txt) {
-for (ox in -strokeRadius..strokeRadius) {
-for (oy in -strokeRadius..strokeRadius) {
-if (ox == 0 && oy == 0) continue
-if (ox * ox + oy * oy > strokeRadius * strokeRadius + strokeRadius) continue
-ig.drawString(s.s, sx + ox, (by + oy).toFloat())
-}
-}
-}
-sx += segWidths[i2]
-}
-}
-// 正文：文字段用弹幕自带颜色（白色即与旧版完全一致），表情段贴图；取不到图时回退画原标记文字，不丢内容。
-ig.color = Color((color shr 16) and 0xFF, (color shr 8) and 0xFF, color and 0xFF, alphaInt)
-var cx = bx.toFloat()
-for (i2 in segs.indices) {
-when (val s = segs[i2]) {
-is DanmakuEmotes.Seg.Txt -> ig.drawString(s.s, cx, by.toFloat())
-is DanmakuEmotes.Seg.Emo -> {
-val img = DanmakuEmotes.imageFor(s.url)
-if (img != null) {
-val box = DanmakuEmotes.boxPx(fm0).toInt().coerceAtLeast(1)
-ig.drawImage(img, cx.toInt(), by - ifm.ascent, box, box, null)
-} else {
-ig.drawString(s.shown, cx, by.toFloat())
-}
-}
-}
-cx += segWidths[i2]
-}
-ig.dispose()
-if (color != 0xFFFFFF && !loggedColorRaster) {
-loggedColorRaster = true
-com.muse.gomepc.player.DebugLog.d("Danmaku", "已绘制带颜色弹幕：颜色=#${Integer.toHexString(color)} 文本=${text.take(24)}")
-}
-rasterTextWidths[cacheKey(text, color)] = tw.toFloat()
-return bi
+bitmapCache.request(text, color, fontSize, alphaInt, strokeRadius, devScale)
 }
 
 /** 启动驱动 Timer（timer == null 时才建，避免重复）。removeNotify 停掉后若面板被重新挂上，addNotify 会调它重建，避免 Timer 停了就再也不动、弹幕永远不显示。 */
@@ -797,16 +665,8 @@ val dx = vr?.x?: 0
 val dy = vr?.y?: 0
 // 字号/透明度/描边/设备像素比变了清缓存
 val alphaInt = (255 * engine.alpha).toInt().coerceIn(26, 255)
-if (fontSize!= cachedFontSize || alphaInt!= cachedAlpha || engine.strokePx!= cachedStrokePx || devScale != cachedScale) {
-synchronized(textCache) { textCache.clear() }
-rasterPending.clear()
-rasterTextWidths.clear()
-rasterGeneration++
-cachedFontSize = fontSize
-cachedAlpha = alphaInt
-cachedStrokePx = engine.strokePx
-cachedScale = devScale
-}
+// 字号/透明度/描边/设备像素比变了清缓存（共享缓存内部按参数代次失效）
+bitmapCache.configure(fontSize, alphaInt, DanmakuBitmapCache.strokeRadiusOf(engine.strokePx), devScale)
 // ascent 每帧只算一次，别在循环里调 getFontMetrics（字号不变时复用缓存）。
 val ascent = paintAscent
 // P2-D7：绘制用快照，避免遍历实时列表时并发修改；延迟未到可见时间的跳过。
@@ -825,12 +685,13 @@ val y = (baselineY + dy).toInt()
 try {
 // paint 只 blit 已光栅化的位图；未就绪的入队后台光栅化，本帧跳过（下一帧补上，不丢弹幕）。
 val key = cacheKey(d.text, d.color)
-val img = synchronized(textCache) { textCache[key] }
-if (img == null) {
+val entry = bitmapCache.get(key)
+if (entry == null) {
 enqueueRaster(key, d.text, d.color, fontSize, alphaInt, strokeRadius, devScale)
 continue
 }
-if (d.textWidth < 0) rasterTextWidths[key]?.let { d.textWidth = it }
+val img = entry.image
+if (d.textWidth < 0) d.textWidth = entry.textWidth
 // devScale=1 时目标尺寸就是原尺寸，走无缩放 blit 快路径，避免每项每帧进缩放绘制管线。
 if (devScale == 1f) {
 g2.drawImage(img, x, y - ascent - 4, null)

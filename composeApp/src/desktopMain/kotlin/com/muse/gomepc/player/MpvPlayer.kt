@@ -116,9 +116,35 @@ class MpvPlayer : Closeable {
     /** 轨道信息（listTracks 返回）。 */
     data class TrackInfo(val id: Int, val type: String, val lang: String, val title: String)
 
+    /**
+     * libmpv render API 宿主（GPU 弹幕层实现）：mpv 以 vo=libmpv 渲染视频帧，
+     * 宿主在同一 GPU 上下文里把弹幕纹理四边形合成进同一帧再 Present，
+     * 与 mpv 自己渲染字幕/OSD 同路，不再有独立透明覆盖窗。
+     * 实现在 danmaku 包（GpuDanmakuRenderer），接口放 player 包避免包循环依赖。
+     */
+    interface RenderHost {
+        /**
+         * mpv_initialize 之后调用：创建 GPU 设备/swapchain 与 mpv render context，
+         * 启动渲染线程。返回 null=成功；非 null=失败原因（实现必须已清理自身资源，
+         * 调用方随后释放 mpv ctx 并可回退 wid 路径重新 init）。
+         */
+        fun attach(mpv: Pointer): String?
+
+        /**
+         * 停止渲染线程并释放 render context 与 GPU 资源。
+         * 必须在 mpv_terminate_destroy 之前完成；幂等。
+         * 返回 false 表示渲染线程未能停下（调用方不应释放 render context，
+         * 以免与在途 render 竞态——宁可泄漏也不能 use-after-free）。
+         */
+        fun detach(): Boolean
+    }
+
     @Volatile var listener: Listener? = null
 
     @Volatile private var handle: Pointer? = null
+    /** render API 模式的宿主（wid 模式为 null）。 */
+    @Volatile private var renderHost: RenderHost? = null
+    val isRenderApiMode: Boolean get() = renderHost != null
     @Volatile private var running = false
     @Volatile private var eventThread: Thread? = null
     /** 串行化 init/destroy，避免重初始化与释放竞态。 */
@@ -155,9 +181,18 @@ class MpvPlayer : Closeable {
      * @return null=成功，否则为错误信息
      */
     fun init(wid: Long, vo: String = "gpu-next", hwdec: String = "auto", cacheEnabled: Boolean = true, cacheSizeGb: Int = 1): String? =
-        synchronized(initLock) { initLocked(wid, vo, hwdec, cacheEnabled, cacheSizeGb) }
+        synchronized(initLock) { initLocked(wid, vo, hwdec, cacheEnabled, cacheSizeGb, null) }
 
-    private fun initLocked(wid: Long, vo: String, hwdec: String, cacheEnabled: Boolean, cacheSizeGb: Int): String? {
+    /**
+     * render API 初始化：vo=libmpv（renderer 由宿主在 render context 创建时选 gpu-next），
+     * 不设 wid、不建 mpv 自己的窗口；视频帧由宿主渲染线程取走合成呈现。
+     * 其余选项（hwdec/HDR tone mapping/缓存/UA）与 wid 路径完全一致，不降画质。
+     * @return null=成功，否则为错误信息（失败后可回退 init(wid=...) 重试）
+     */
+    fun initRenderApi(host: RenderHost, hwdec: String = "d3d11va", cacheEnabled: Boolean = true, cacheSizeGb: Int = 1): String? =
+        synchronized(initLock) { initLocked(0L, "libmpv", hwdec, cacheEnabled, cacheSizeGb, host) }
+
+    private fun initLocked(wid: Long, vo: String, hwdec: String, cacheEnabled: Boolean, cacheSizeGb: Int, host: RenderHost?): String? {
         if (handle != null) return "already initialized"
         val lib = try {
             LibMpv.INSTANCE
@@ -204,10 +239,13 @@ class MpvPlayer : Closeable {
         }
 
         requireOpt("config", "no")?.let { return it }          // 不读用户配置文件
-        // vo 降级：首选失败时依次尝试 gpu / x11
+        // vo 降级：wid 模式首选失败时依次尝试 gpu / x11；
+        // render API 模式 vo 必须是 libmpv，失败直接报错由调用方回退 wid 路径，
+        // 不能悄悄换成别的 vo（那会绕过宿主合成、弹幕层失效）。
         run {
             var voOk = false
-            for (cand in listOf(vo, "gpu", "x11").distinct()) {
+            val voCandidates = if (host != null) listOf("libmpv") else listOf(vo, "gpu", "x11").distinct()
+            for (cand in voCandidates) {
                 val r = opt("vo", cand)
                 if (r >= 0) {
                     voOk = true
@@ -248,6 +286,12 @@ class MpvPlayer : Closeable {
         optChecked("idle", "yes")
         optChecked("keep-open", "yes")
         if (wid > 0) optChecked("force-window", "yes")
+        if (host != null) {
+            optChecked("force-window", "no")
+            // render API 且宿主自己按 target_time 调度帧时（BLOCK_FOR_TARGET_TIME=0），
+            // render.h 要求 video-timing-offset=0，否则 A/V 同步会被默认偏移带偏。
+            optChecked("video-timing-offset", "0")
+        }
 
         // HDR / Dolby Vision 默认：色调映射 + 色彩空间提示 + 峰值计算
         optChecked("tone-mapping", "hable")
@@ -291,6 +335,22 @@ class MpvPlayer : Closeable {
             if (rr < 0) DebugLog.d("MPV", "observe_property $name 失败: ${libErrorString(lib, rr)}（对应回调可能收不到）")
         }
 
+        // render API：宿主创建 GPU 设备/swapchain + render context 并启动渲染线程。
+        // 失败则释放本次 ctx 返回错误，调用方回退 wid 路径（同一 player 实例可重新 init）。
+        if (host != null) {
+            val attachErr = try {
+                host.attach(ctx)
+            } catch (e: Throwable) {
+                "render host attach 异常: ${e.message}"
+            }
+            if (attachErr != null) {
+                DebugLog.d("MPV", "render API 初始化失败，回退 wid 路径: $attachErr")
+                return releaseAndFail("render API: $attachErr")
+            }
+            renderHost = host
+            DebugLog.d("MPV", "render API 初始化成功（vo=libmpv，宿主合成呈现）")
+        }
+
         running = true
         eventThread = Thread(::eventLoop, "mpv-event").apply {
             isDaemon = true
@@ -313,6 +373,17 @@ class MpvPlayer : Closeable {
         val r = synchronized(initLock) {
             val ctx = handle ?: return false
             try { LibMpv.INSTANCE.mpv_command_string(ctx, cmd) } catch (_: Throwable) { -1 }
+        }
+        return r >= 0
+    }
+
+    /** 数组形式命令（参数含路径/空格时不用拼引号，与 play() 的 loadfile 同路）。 */
+    private fun runCommandArray(vararg args: String): Boolean {
+        val r = synchronized(initLock) {
+            val ctx = handle ?: return false
+            try {
+                LibMpv.INSTANCE.mpv_command(ctx, arrayOf(*args, null))
+            } catch (_: Throwable) { -1 }
         }
         return r >= 0
     }
@@ -776,20 +847,30 @@ class MpvPlayer : Closeable {
      * 释放后清理播放状态并解绑 listener；之后可重新 init。
      */
     fun destroy() {
-        val state: Pair<Pointer, Thread?>? = synchronized(initLock) {
+        val state: Triple<Pointer, Thread?, RenderHost?>? = synchronized(initLock) {
             val cur = handle ?: return@synchronized null
             handle = null
             running = false
             val t = eventThread
             eventThread = null
+            val host = renderHost
+            renderHost = null
             listener = null
             synchronized(snapshotLock) { lastTimePos = 0.0; lastDuration = 0.0 }
             lastPaused = false
             autoSubSelectedForFile = false
             fileGeneration.incrementAndGet()
-            Pair(cur, t)
+            Triple(cur, t, host)
         }
-        val (ctx, thread) = state ?: return
+        val (ctx, thread, host) = state ?: return
+        // render API 释放顺序：先停渲染线程、释放 render context，再 terminate mpv。
+        // detach 返回 false（渲染线程没停下）时仍继续 terminate：mpv 核心关闭会
+        // 让在途 render 返回错误，宿主线程随后自行退出；render context 宁可泄漏
+        // 也不在 render 在途时 free（use-after-free 会直接崩进程）。
+        if (host != null) {
+            val detached = try { host.detach() } catch (_: Throwable) { false }
+            if (!detached) DebugLog.d("MPV", "render host detach 未完成，继续 terminate（render context 可能泄漏）")
+        }
         try {
             LibMpv.INSTANCE.mpv_terminate_destroy(ctx)
         } catch (_: Throwable) { }
