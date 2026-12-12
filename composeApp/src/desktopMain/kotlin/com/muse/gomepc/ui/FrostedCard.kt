@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +42,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.key.Key
@@ -57,10 +61,10 @@ import kotlin.math.roundToInt
  *
  * Compose Desktop 的 Dialog 是独立窗口，做不了靠左、顶栏下方、透出底下海报；
  * 设置卡/服务器卡改成主窗口 Box 叠加层：真 backdrop 模糊磨砂玻璃——
- * Compose 1.6.11 无 GraphicsLayer 捕获 API，复用 TrueBlurDock 的双渲染路线：
- * Main 经 [LocalBackdrop] 把主内容 lambda + 窗口尺寸下发，卡片表面在卡内
- * 再渲染一遍主内容、按卡片位置偏移对齐、Modifier.blur(24dp) 模糊后
- * 裁剪到卡片圆角内，再压半透明 tint。
+ * Main 用 drawWithContent 把真实背景绘制降采样捕获进 ImageBitmap（节流更新），
+ * 经 [LocalBackdrop] 下发；卡片表面把位图按卡片位置偏移对齐、
+ * Modifier.blur(24dp) 模糊后裁剪到卡片圆角内，再压半透明 tint。
+ * 捕获的是真实画面（轮播/滚动实时跟随），不是再渲染一遍副本。
  * 二级弹窗（Dialog 独立窗口）拿不到主窗口 backdrop，共用同一表面但只有 tint，
  * 无真模糊（窗口外内容不可捕获）。
  */
@@ -68,14 +72,15 @@ import kotlin.math.roundToInt
 /** 当前是否在磨砂玻璃卡片内（设置行/卡片等据此切换玻璃配色，全屏页不受影响） */
 val LocalGlassCard = staticCompositionLocalOf { false }
 
-/** backdrop 双渲染规格：主内容 lambda + 窗口尺寸（Main 下发）；null=无 backdrop（Dialog 窗口） */
-class BackdropSpec(
+/** backdrop 实时捕获帧：真实背景降采样位图 + 窗口尺寸（Main 节流更新下发） */
+class BackdropBitmap(
+    val bitmap: ImageBitmap,
     val width: Dp,
-    val height: Dp,
-    val content: @Composable () -> Unit
+    val height: Dp
 )
 
-val LocalBackdrop = staticCompositionLocalOf<BackdropSpec?> { null }
+// 下发 State 本身而非值：Main 组合不读值，捕获更新只重组卡片表面，不整树重组
+val LocalBackdrop = staticCompositionLocalOf<MutableState<BackdropBitmap?>?> { null }
 
 /** 磨砂玻璃表面：阴影 + 圆角裁剪 + 半透明底 + 顶部高光 + 描边，吞掉点击防穿透到遮罩 */
 @Composable
@@ -88,7 +93,7 @@ fun FrostedCardSurface(
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(corner)
-    val backdrop = if (useBackdrop) LocalBackdrop.current else null
+    val backdrop = if (useBackdrop) LocalBackdrop.current?.value else null
     var cardPos by remember { mutableStateOf(Offset.Zero) }
     CompositionLocalProvider(LocalGlassCard provides true) {
         Box(
@@ -109,28 +114,19 @@ fun FrostedCardSurface(
                 }
         ) {
             if (backdrop != null) {
-                // 真磨砂底：主内容再渲染一遍（双渲染，同 TrueBlurDock），requiredSize 撑到窗口尺寸
-                // （普通 size 会被卡片约束钳制），按卡片位置反向偏移与背后真实内容像素对齐，
+                // 真磨砂底：真实背景捕获位图，requiredSize 撑到窗口尺寸（普通 size 会被
+                // 卡片约束钳制），按卡片位置反向偏移与背后真实画面像素对齐，
                 // blur 24dp 后被外层 clip(shape) 裁到卡片圆角内
                 Box(Modifier.matchParentSize()) {
-                    Box(
-                        Modifier
+                    Image(
+                        bitmap = backdrop.bitmap,
+                        contentDescription = null,
+                        modifier = Modifier
                             .requiredSize(backdrop.width, backdrop.height)
                             .offset { IntOffset(-cardPos.x.roundToInt(), -cardPos.y.roundToInt()) }
-                            .blur(24.dp)
-                            // Initial pass 先于子控件消费全部指针：模糊副本不接收点击/滚轮，
-                            // 否则点卡内空白会穿到副本的海报 clickable 上
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        awaitPointerEvent(PointerEventPass.Initial)
-                                            .changes.forEach { it.consume() }
-                                    }
-                                }
-                            }
-                    ) {
-                        backdrop.content()
-                    }
+                            .blur(24.dp),
+                        contentScale = ContentScale.FillBounds
+                    )
                 }
                 // 模糊层上压 tint（透，保文字可读）
                 Box(Modifier.matchParentSize().background(GomeTheme.GlassTint))

@@ -14,6 +14,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.Canvas
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
@@ -42,7 +45,7 @@ import com.muse.gomepc.ui.ResumeListScreen
 import com.muse.gomepc.ui.Screen
 import com.muse.gomepc.ui.SearchScreen
 import com.muse.gomepc.ui.FrostedOverlayCard
-import com.muse.gomepc.ui.BackdropSpec
+import com.muse.gomepc.ui.BackdropBitmap
 import com.muse.gomepc.ui.LocalBackdrop
 import com.muse.gomepc.ui.LibSortContent
 import com.muse.gomepc.ui.ServerPopupContent
@@ -259,6 +262,10 @@ fun GomeApp(
     var overlayCard by remember { mutableStateOf<String?>(null) }
     // 关闭动画期间保留上一张卡内容，避免卡片先塌陷再滑出
     var lastOverlayCard by remember { mutableStateOf("settings") }
+    // 磨砂 backdrop 实时捕获帧（真实背景降采样位图，节流更新；下发 State 本身，
+    // Main 组合不读值，捕获更新只重组卡片表面）
+    val backdropState = remember { mutableStateOf<BackdropBitmap?>(null) }
+    val lastBackdropCapture = remember { longArrayOf(0L) }
     fun openCard(card: String) {
         overlayCard = if (overlayCard == card) null else card
         if (overlayCard != null) lastOverlayCard = card
@@ -478,16 +485,45 @@ fun GomeApp(
         androidx.compose.runtime.SideEffect { GomeTheme.updateGradientLight(true) }
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
-        Box(Modifier.fillMaxSize()) {
+        // 背景层：drawWithContent 节流捕获真实绘制进降采样位图供磨砂卡片模糊对齐。
+        // 卡片打开时约 80ms 一帧（轮播/滚动实时跟随），关闭时 600ms 保鲜，
+        // 关闭动画期间最后一帧保留在 backdropState 里不塌。
+        val captureIntervalMs = if (overlayCard != null) 80L else 600L
+        Box(
+            Modifier.fillMaxSize()
+                .drawWithContent {
+                    val now = System.currentTimeMillis()
+                    if (now - lastBackdropCapture[0] >= captureIntervalMs &&
+                        size.width > 0f && size.height > 0f
+                    ) {
+                        lastBackdropCapture[0] = now
+                        try {
+                            val scale = 0.5f
+                            val bmp = ImageBitmap(
+                                (size.width * scale).toInt().coerceAtLeast(1),
+                                (size.height * scale).toInt().coerceAtLeast(1)
+                            )
+                            val captureCanvas = Canvas(bmp)
+                            captureCanvas.scale(scale, scale)
+                            val oldCanvas = drawContext.canvas
+                            drawContext.canvas = captureCanvas
+                            drawContent()
+                            drawContext.canvas = oldCanvas
+                            backdropState.value = BackdropBitmap(bmp, maxWidth, maxHeight)
+                        } catch (_: Exception) {
+                            // 捕获失败不影响正常绘制，卡片退回 tint 底
+                        }
+                    }
+                    drawContent()
+                }
+                .background(GomeTheme.Bg)
+        ) {
             backgroundContent()
         }
         // 磨砂玻璃弹窗卡片层：在内容之上、标题栏之下（顶栏不被遮、始终可点，设置/服务器可直接互换）
-        // 真磨砂 backdrop：Compose 1.6.11 无 GraphicsLayer 捕获 API，走双渲染——
-        // 把主内容 lambda + 窗口尺寸下发，卡片表面在卡内再渲染一遍并 blur 对齐（同 TrueBlurDock）。
-        // 只在卡片打开（含关闭动画）期间提供，关卡后副本随表面一起销毁，不常驻双渲染。
+        // 真磨砂 backdrop：真实背景捕获帧 State 下发，卡片表面模糊对齐绘制
         androidx.compose.runtime.CompositionLocalProvider(
-            // 表面只在卡片可见/关闭动画期间组合，关卡后副本随之销毁，不会常驻双渲染
-            LocalBackdrop provides BackdropSpec(maxWidth, maxHeight, backgroundContent)
+            LocalBackdrop provides backdropState
         ) {
         FrostedOverlayCard(
             visible = overlayCard != null,
