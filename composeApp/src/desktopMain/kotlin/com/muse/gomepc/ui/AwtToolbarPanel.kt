@@ -782,7 +782,7 @@ class AwtToolbarPanel(
             tipTimer = null
             val anchor = anchorTooltip?.let { findButtonByTooltip(it) } ?: this
             val popup = FrostedPopup(owner, anchor)
-            popup.show(listOf(PlayerGlassCard.Row(label = msg, enabled = false)), width = 160)
+            popup.show(listOf(FrostedPopup.Row(label = msg, enabled = false)), width = 160)
             tipPopup = popup
             tipTimer = Timer(1500) {
                 try {
