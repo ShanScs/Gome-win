@@ -509,7 +509,7 @@ fun GomeApp(
                             drawContext.canvas = captureCanvas
                             drawContent()
                             drawContext.canvas = oldCanvas
-                            backdropState.value = BackdropBitmap(bmp, maxWidth, maxHeight)
+                            backdropState.value = BackdropBitmap(bmp, maxWidth, maxHeight, scale)
                         } catch (_: Exception) {
                             // 捕获失败不影响正常绘制，卡片退回 tint 底
                         }

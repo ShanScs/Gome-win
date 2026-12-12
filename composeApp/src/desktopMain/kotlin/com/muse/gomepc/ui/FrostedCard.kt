@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -18,8 +17,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
-import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,14 +33,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.key.Key
@@ -53,6 +51,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 
@@ -76,7 +75,9 @@ val LocalGlassCard = staticCompositionLocalOf { false }
 class BackdropBitmap(
     val bitmap: ImageBitmap,
     val width: Dp,
-    val height: Dp
+    val height: Dp,
+    /** 捕获降采样倍率：位图像素 = 窗口物理像素 × scale */
+    val scale: Float = 0.5f
 )
 
 // 下发 State 本身而非值：Main 组合不读值，捕获更新只重组卡片表面，不整树重组
@@ -114,20 +115,52 @@ fun FrostedCardSurface(
                 }
         ) {
             if (backdrop != null) {
-                // 真磨砂底：真实背景捕获位图，requiredSize 撑到窗口尺寸（普通 size 会被
-                // 卡片约束钳制），按卡片位置反向偏移与背后真实画面像素对齐，
-                // blur 24dp 后被外层 clip(shape) 裁到卡片圆角内
-                Box(Modifier.matchParentSize()) {
-                    Image(
-                        bitmap = backdrop.bitmap,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .requiredSize(backdrop.width, backdrop.height)
-                            .offset { IntOffset(-cardPos.x.roundToInt(), -cardPos.y.roundToInt()) }
-                            .blur(24.dp),
-                        contentScale = ContentScale.FillBounds
-                    )
-                }
+                // 真磨砂底：真实背景捕获位图按卡片位置采样、blur 24dp 后
+                // 被外层 clip(shape) 裁到卡片圆角内
+                // 显式 srcRect/dstRect 绘制，不走 Image+requiredSize 布局：
+                // requiredSize 在尺寸超出父约束时会把内容居中放置，超大位图被
+                // 自动偏移约 (窗口宽-卡宽)/2，采到的就是旁边画面（420 实测错位真因）。
+                // 这里按卡片在窗口中的物理像素位置直接算采样矩形，像素对齐；
+                // 四周多画一圈模糊半径，避免 blur 边缘在卡内淡出。
+                Box(
+                    Modifier.matchParentSize()
+                        .blur(24.dp)
+                        .drawBehind {
+                            val bmp = backdrop.bitmap
+                            val expand = 24.dp.toPx()
+                            // 目标矩形（卡片本地物理像素，四周扩张 expand）
+                            var dstLeft = -expand
+                            var dstTop = -expand
+                            var dstRight = size.width + expand
+                            var dstBottom = size.height + expand
+                            // 源矩形（捕获位图像素 = 窗口物理像素 × scale）
+                            var srcLeft = (cardPos.x + dstLeft) * backdrop.scale
+                            var srcTop = (cardPos.y + dstTop) * backdrop.scale
+                            var srcRight = (cardPos.x + dstRight) * backdrop.scale
+                            var srcBottom = (cardPos.y + dstBottom) * backdrop.scale
+                            // 源矩形钳到位图内，目标矩形同步收缩，保持对齐
+                            if (srcLeft < 0f) { dstLeft -= srcLeft / backdrop.scale; srcLeft = 0f }
+                            if (srcTop < 0f) { dstTop -= srcTop / backdrop.scale; srcTop = 0f }
+                            if (srcRight > bmp.width) { dstRight -= (srcRight - bmp.width) / backdrop.scale; srcRight = bmp.width.toFloat() }
+                            if (srcBottom > bmp.height) { dstBottom -= (srcBottom - bmp.height) / backdrop.scale; srcBottom = bmp.height.toFloat() }
+                            if (srcRight > srcLeft && srcBottom > srcTop && dstRight > dstLeft && dstBottom > dstTop) {
+                                drawImage(
+                                    image = bmp,
+                                    srcOffset = IntOffset(srcLeft.roundToInt(), srcTop.roundToInt()),
+                                    srcSize = IntSize(
+                                        (srcRight - srcLeft).roundToInt().coerceAtLeast(1),
+                                        (srcBottom - srcTop).roundToInt().coerceAtLeast(1)
+                                    ),
+                                    dstOffset = IntOffset(dstLeft.roundToInt(), dstTop.roundToInt()),
+                                    dstSize = IntSize(
+                                        (dstRight - dstLeft).roundToInt().coerceAtLeast(1),
+                                        (dstBottom - dstTop).roundToInt().coerceAtLeast(1)
+                                    ),
+                                    filterQuality = FilterQuality.Low
+                                )
+                            }
+                        }
+                )
                 // 模糊层上压 tint（透，保文字可读）
                 Box(Modifier.matchParentSize().background(GomeTheme.GlassTint))
             } else {
