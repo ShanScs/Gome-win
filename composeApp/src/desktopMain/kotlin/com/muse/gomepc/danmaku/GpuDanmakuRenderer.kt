@@ -722,7 +722,10 @@ class GpuDanmakuRenderer(
                     val updateFlags = lib.mpv_render_context_update(ctx)
                     val info = frameInfo(lib, ctx)
                     val flags = info.first
-                    nextTargetUs = info.second
+                    // target_time 实测为纳秒（与 mpv_get_time_us 的微秒差 1000 倍，
+                    // 日志 targetDelta 以 1000 倍速增长证实），换算成微秒再比较；
+                    // 之前直接比导致永远未到点、视频帧不渲染、画面冻住。
+                    nextTargetUs = info.second / 1000
                     diagUpdateFlags = updateFlags
                     diagInfoFlags = flags
                     diagInfoRc = info.third
