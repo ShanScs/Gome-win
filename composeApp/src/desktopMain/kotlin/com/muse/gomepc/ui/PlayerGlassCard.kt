@@ -11,7 +11,8 @@ import javax.swing.*
 import javax.swing.border.EmptyBorder
 
 /**
- * 播放器磨砂玻璃卡片（Swing 版）：靠左、顶栏下方叠在播放器画面上。
+ * 播放器磨砂玻璃卡片（Swing 版）：位置与 421 前一致——行菜单锚在工具栏按钮上方
+ * （原 FrostedPopup 位置），自定义面板居中（原 JOptionPane 位置），只换磨砂外观。
  * 工具栏是独立透明 JWindow、mpv 画面在主窗口，Compose overlay 盖不住，
  * 故用 undecorated 透明 JDialog 自绘玻璃表面（半透明 tint + 顶部高光 + 描边）。
  * 打开前用 Robot 抓卡片区域画面降采样模糊作底（抓到黑帧/失败则只用 tint，
@@ -47,7 +48,7 @@ object PlayerGlassCard {
     }
 
     /** 行列表卡片（音频/字幕/投屏/菜单同款） */
-    fun showRows(owner: Window, title: String, rows: List<Row>, width: Int = 520) {
+    fun showRows(owner: Window, title: String, rows: List<Row>, width: Int = 260, anchor: Component? = null) {
         val panel = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
             isOpaque = false
@@ -55,22 +56,22 @@ object PlayerGlassCard {
         rows.forEachIndexed { index, row ->
             val rowPanel = JPanel(BorderLayout()).apply {
                 isOpaque = false
-                border = EmptyBorder(0, 20, 0, 20)
-                preferredSize = Dimension(width, 64)
-                maximumSize = Dimension(Int.MAX_VALUE, 64)
+                border = EmptyBorder(0, 16, 0, 16)
+                preferredSize = Dimension(width, 48)
+                maximumSize = Dimension(Int.MAX_VALUE, 48)
                 alignmentX = Component.LEFT_ALIGNMENT
                 cursor = Cursor.getPredefinedCursor(
                     if (row.enabled) Cursor.HAND_CURSOR else Cursor.DEFAULT_CURSOR
                 )
             }
             val label = JLabel(row.label).apply {
-                font = Font(Font.SANS_SERIF, Font.PLAIN, 22)
+                font = Font(Font.SANS_SERIF, Font.PLAIN, 16)
                 foreground = if (row.enabled) textColor() else subColor()
             }
             rowPanel.add(label, BorderLayout.WEST)
             if (row.checked) {
                 val check = JLabel("✓").apply {
-                    font = Font(Font.SANS_SERIF, Font.BOLD, 24)
+                    font = Font(Font.SANS_SERIF, Font.BOLD, 18)
                     foreground = accentColor()
                 }
                 rowPanel.add(check, BorderLayout.EAST)
@@ -104,38 +105,52 @@ object PlayerGlassCard {
                 val divider = JPanel().apply {
                     isOpaque = true
                     background = if (dark) Color(255, 255, 255, 30) else Color(0, 0, 0, 18)
-                    preferredSize = Dimension(width - 40, 1)
+                    preferredSize = Dimension(width - 32, 1)
                     maximumSize = Dimension(Int.MAX_VALUE, 1)
                     alignmentX = Component.LEFT_ALIGNMENT
                 }
                 val wrap = JPanel(BorderLayout()).apply {
                     isOpaque = false
-                    border = EmptyBorder(0, 20, 0, 20)
+                    border = EmptyBorder(0, 16, 0, 16)
                     alignmentX = Component.LEFT_ALIGNMENT
                     add(divider, BorderLayout.CENTER)
                 }
                 panel.add(wrap)
             }
         }
-        show(owner, title, panel, width)
+        show(owner, "", panel, width, anchor)
     }
 
     /** 自定义内容卡片（弹幕设置步进器/输入框/视频信息） */
-    fun show(owner: Window, title: String, content: JComponent, width: Int = 560) {
+    fun show(owner: Window, title: String, content: JComponent, width: Int = 380, anchor: Component? = null) {
         if (!SwingUtilities.isEventDispatchThread()) {
-            SwingUtilities.invokeLater { show(owner, title, content, width) }
+            SwingUtilities.invokeLater { show(owner, title, content, width, anchor) }
             return
         }
         dismiss()
         val ownerLoc = try { owner.locationOnScreen } catch (_: Exception) { Point(0, 0) }
-        val cardW = width.coerceAtMost((owner.width - 64).coerceAtLeast(320))
+        val cardW = width.coerceAtMost(380).coerceAtMost((owner.width - 64).coerceAtLeast(320))
         // 先按内容算高度（上限窗口高减顶栏边距，超出滚动）
-        val titleBarH = 72
-        val prefH = content.preferredSize.height + titleBarH + 24
-        val maxH = (owner.height - 180).coerceAtLeast(240)
-        val cardH = prefH.coerceIn(160, maxH)
-        val targetX = ownerLoc.x + 32
-        val targetY = ownerLoc.y + 144
+        val titleBarH = if (title.isEmpty()) 12 else 56
+        val prefH = content.preferredSize.height + titleBarH + 16
+        val maxH = minOf(owner.height - 180, 620).coerceAtLeast(240)
+        val cardH = prefH.coerceIn(140, maxH)
+        // 位置恢复 421 前：有锚点=按钮上方右对齐（原 FrostedPopup），无锚点=居中（原 JOptionPane）
+        var targetX = ownerLoc.x + (owner.width - cardW) / 2
+        var targetY = ownerLoc.y + (owner.height - cardH) / 2
+        if (anchor != null) {
+            try {
+                val gc = anchor.graphicsConfiguration
+                    ?: GraphicsEnvironment.getLocalGraphicsEnvironment().defaultScreenDevice.defaultConfiguration
+                val bounds = gc.bounds
+                val anchorLoc = anchor.locationOnScreen
+                targetX = (anchorLoc.x + anchor.width - cardW)
+                    .coerceIn(bounds.x, (bounds.x + bounds.width - cardW).coerceAtLeast(bounds.x))
+                targetY = anchorLoc.y - cardH - 8
+                if (targetY < bounds.y) targetY = anchorLoc.y + anchor.height + 8
+                targetY = targetY.coerceAtMost((bounds.y + bounds.height - cardH).coerceAtLeast(bounds.y))
+            } catch (_: Exception) { }
+        }
 
         // 打开前抓卡片区域画面做模糊底（失败/黑帧退回纯 tint）
         val backdrop = captureBlur(Rectangle(targetX, targetY, cardW, cardH))
@@ -151,11 +166,12 @@ object PlayerGlassCard {
                 val g2 = g as Graphics2D
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
                 val shape = java.awt.geom.RoundRectangle2D.Float(
-                    1f, 1f, (width - 2).toFloat(), (height - 2).toFloat(), 40f, 40f
+                    1f, 1f, (width - 2).toFloat(), (height - 2).toFloat(), 32f, 32f
                 )
                 val oldClip = g2.clip
                 g2.clip(shape)
                 if (backdrop != null) {
+                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
                     g2.drawImage(backdrop, 0, 0, width, height, null)
                 }
                 // tint
@@ -179,15 +195,15 @@ object PlayerGlassCard {
         // 标题行 + 关闭
         val header = JPanel(BorderLayout()).apply {
             isOpaque = false
-            border = EmptyBorder(18, 24, 6, 16)
+            border = EmptyBorder(14, 20, 4, 14)
             preferredSize = Dimension(cardW, titleBarH)
         }
         header.add(JLabel(title).apply {
-            font = Font(Font.SANS_SERIF, Font.BOLD, 26)
+            font = Font(Font.SANS_SERIF, Font.BOLD, 20)
             foreground = textColor()
         }, BorderLayout.WEST)
         val closeBtn = JButton("✕").apply {
-            font = Font(Font.SANS_SERIF, Font.PLAIN, 22)
+            font = Font(Font.SANS_SERIF, Font.PLAIN, 18)
             foreground = subColor()
             isContentAreaFilled = false
             isBorderPainted = false
@@ -196,12 +212,12 @@ object PlayerGlassCard {
             addActionListener { dismiss() }
         }
         header.add(closeBtn, BorderLayout.EAST)
-        root.add(header, BorderLayout.NORTH)
+        if (title.isNotEmpty()) root.add(header, BorderLayout.NORTH)
 
         val scroll = JScrollPane(content).apply {
             isOpaque = false
             viewport.isOpaque = false
-            border = EmptyBorder(0, 4, 12, 4)
+            border = EmptyBorder(0, 4, 10, 4)
             horizontalScrollBarPolicy = JScrollPane.HORIZONTAL_SCROLLBAR_NEVER
             verticalScrollBar.preferredSize = Dimension(0, 0)
             verticalScrollBar.unitIncrement = 40
@@ -233,9 +249,9 @@ object PlayerGlassCard {
         Toolkit.getDefaultToolkit().addAWTEventListener(listener, AWTEvent.MOUSE_EVENT_MASK)
 
         dialog = dlg
-        // 左侧滑入动画
-        val startX = targetX - cardW / 3
-        dlg.setLocation(startX, targetY)
+        // 上浮入场动画（位置不变，只做 12px 上浮）
+        val startY = targetY + 12
+        dlg.setLocation(targetX, startY)
         dlg.isVisible = true
         try { dlg.requestFocus() } catch (_: Exception) { }
         val t0 = System.currentTimeMillis()
@@ -246,14 +262,20 @@ object PlayerGlassCard {
             } else {
                 val p = ((System.currentTimeMillis() - t0) / 240f).coerceIn(0f, 1f)
                 val eased = 1f - (1f - p) * (1f - p)
-                d.setLocation(startX + ((targetX - startX) * eased).toInt(), targetY)
+                d.setLocation(targetX, startY + ((targetY - startY) * eased).toInt())
                 if (p >= 1f) slideTimer?.stop()
             }
         }.apply { start() }
     }
 
-    /** 抓区域画面降采样模糊；黑帧（mpv 硬件层抓不到）或失败返回 null */
-    private fun captureBlur(rect: Rectangle): BufferedImage? {
+    /**
+     * 抓区域画面做真平滑磨砂模糊底；黑帧（mpv 硬件层抓不到）或失败返回 null。
+     * 旧版只降采样到 1/10 再放大，放大无平滑 = 粗马赛克、人脸五官可辨。
+     * 新版：双线性逐步降采样到 1/4 → 三遍可分离盒式模糊（半径 8，等效全尺寸约 24dp）
+     * → 双线性放大回卡片尺寸预渲染，paint 时不再放大。模糊后只剩色块渐变。
+     * 选集面板共用同一套。
+     */
+    fun captureBlur(rect: Rectangle): BufferedImage? {
         return try {
             val shot = Robot().createScreenCapture(rect)
             // 黑帧检测：采样平均亮度过低视为抓不到视频
@@ -271,16 +293,78 @@ object PlayerGlassCard {
                 y += 16
             }
             if (n == 0 || sum / (n * 3) < 6) return null
-            val sw = (rect.width / 10).coerceAtLeast(1)
-            val sh = (rect.height / 10).coerceAtLeast(1)
-            val small = BufferedImage(sw, sh, BufferedImage.TYPE_INT_ARGB)
-            val sg = small.createGraphics()
-            sg.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-            sg.drawImage(shot, 0, 0, sw, sh, null)
-            sg.dispose()
-            small
+            // 双线性逐步降采样（每次至多减半，避免大倍率直缩丢细节出块）
+            val targetW = (rect.width / 4).coerceAtLeast(1)
+            val targetH = (rect.height / 4).coerceAtLeast(1)
+            var cur: BufferedImage = shot
+            while (cur.width > targetW * 2 || cur.height > targetH * 2) {
+                cur = scaleBilinear(cur, maxOf(targetW, cur.width / 2), maxOf(targetH, cur.height / 2))
+            }
+            var small = scaleBilinear(cur, targetW, targetH)
+            // 三遍盒式模糊 ≈ 高斯，半径 8（1/4 尺寸）等效全尺寸 32px
+            repeat(3) { small = boxBlur(small, 8) }
+            // 双线性放大回卡片尺寸
+            scaleBilinear(small, rect.width.coerceAtLeast(1), rect.height.coerceAtLeast(1))
         } catch (_: Exception) {
             null
         }
+    }
+
+    private fun scaleBilinear(src: BufferedImage, w: Int, h: Int): BufferedImage {
+        if (src.width == w && src.height == h) return src
+        val out = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+        val g = out.createGraphics()
+        g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+        g.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+        g.drawImage(src, 0, 0, w, h, null)
+        g.dispose()
+        return out
+    }
+
+    /** 可分离盒式模糊（横+竖滑动窗口，边缘钳制），alpha 保持不透明 */
+    private fun boxBlur(src: BufferedImage, radius: Int): BufferedImage {
+        val w = src.width
+        val h = src.height
+        if (w <= 1 || h <= 1 || radius < 1) return src
+        val px = src.getRGB(0, 0, w, h, null, 0, w)
+        val tmp = IntArray(px.size)
+        val out = IntArray(px.size)
+        val win = radius * 2 + 1
+        // 横向
+        for (yy in 0 until h) {
+            val row = yy * w
+            var sr = 0; var sg = 0; var sb = 0
+            for (i in -radius..radius) {
+                val c = px[row + i.coerceIn(0, w - 1)]
+                sr += (c shr 16) and 0xFF; sg += (c shr 8) and 0xFF; sb += c and 0xFF
+            }
+            for (xx in 0 until w) {
+                tmp[row + xx] = (0xFF shl 24) or ((sr / win) shl 16) or ((sg / win) shl 8) or (sb / win)
+                val cOut = px[row + (xx - radius).coerceIn(0, w - 1)]
+                val cIn = px[row + (xx + radius + 1).coerceIn(0, w - 1)]
+                sr += ((cIn shr 16) and 0xFF) - ((cOut shr 16) and 0xFF)
+                sg += ((cIn shr 8) and 0xFF) - ((cOut shr 8) and 0xFF)
+                sb += (cIn and 0xFF) - (cOut and 0xFF)
+            }
+        }
+        // 纵向
+        for (xx in 0 until w) {
+            var sr = 0; var sg = 0; var sb = 0
+            for (i in -radius..radius) {
+                val c = tmp[i.coerceIn(0, h - 1) * w + xx]
+                sr += (c shr 16) and 0xFF; sg += (c shr 8) and 0xFF; sb += c and 0xFF
+            }
+            for (yy in 0 until h) {
+                out[yy * w + xx] = (0xFF shl 24) or ((sr / win) shl 16) or ((sg / win) shl 8) or (sb / win)
+                val cOut = tmp[(yy - radius).coerceIn(0, h - 1) * w + xx]
+                val cIn = tmp[(yy + radius + 1).coerceIn(0, h - 1) * w + xx]
+                sr += ((cIn shr 16) and 0xFF) - ((cOut shr 16) and 0xFF)
+                sg += ((cIn shr 8) and 0xFF) - ((cOut shr 8) and 0xFF)
+                sb += (cIn and 0xFF) - (cOut and 0xFF)
+            }
+        }
+        val img = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
+        img.setRGB(0, 0, w, h, out, 0, w)
+        return img
     }
 }

@@ -76,6 +76,7 @@ class EpisodePanel(
             isAlwaysOnTop = true
         }
 
+        var backdrop: BufferedImage? = null
         val content = object : JPanel() {
             init {
                 layout = BoxLayout(this, BoxLayout.Y_AXIS)
@@ -84,10 +85,18 @@ class EpisodePanel(
             override fun paintComponent(g: Graphics) {
                 val g2 = g as Graphics2D
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                // 磨砂玻璃表面：半透明 tint + 顶部高光 + 描边（透明窗口透出视频）
-                val shape = java.awt.geom.RoundRectangle2D.Float(1f, 1f, (width - 2).toFloat(), (height - 2).toFloat(), 40f, 40f)
-                g2.color = if (PlayerGlassCard.dark) Color(24, 30, 38, 165) else Color(255, 255, 255, 185)
+                // 磨砂玻璃表面：平滑模糊底（同 PlayerGlassCard.captureBlur）+ 足够不透明的
+                // tint + 顶部高光 + 描边；底下弹幕/视频文字不能透出来干扰集数标题
+                val shape = java.awt.geom.RoundRectangle2D.Float(1f, 1f, (width - 2).toFloat(), (height - 2).toFloat(), 32f, 32f)
+                val oldClip = g2.clip
+                g2.clip(shape)
+                backdrop?.let {
+                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+                    g2.drawImage(it, 0, 0, width, height, null)
+                }
+                g2.color = if (PlayerGlassCard.dark) Color(24, 30, 38, 190) else Color(255, 255, 255, 205)
                 g2.fill(shape)
+                g2.clip = oldClip
                 g2.paint = GradientPaint(0f, 0f,
                     if (PlayerGlassCard.dark) Color(255, 255, 255, 36) else Color(255, 255, 255, 110),
                     0f, height * 0.4f, Color(255, 255, 255, 0))
@@ -104,7 +113,7 @@ class EpisodePanel(
         val titleLabel = JLabel("剧集").apply {
             font = Font(Font.SANS_SERIF, Font.BOLD, 17)
             foreground = PlayerGlassCard.textColor()
-            border = EmptyBorder(4, 20, 4, 20)
+            border = EmptyBorder(16, 20, 10, 20)
             alignmentX = Component.LEFT_ALIGNMENT
         }
         content.add(titleLabel)
@@ -201,15 +210,18 @@ class EpisodePanel(
         Toolkit.getDefaultToolkit().addAWTEventListener(outsideClickListener, AWTEvent.MOUSE_EVENT_MASK)
 
         dialog = dlg
-        // 先算好高度再显示，避免显示后resize导致卡死
+        // 位置恢复 421 前原位：右侧、上下距窗口边框 80（靠左是设置卡规格，不是选集）
         try {
             val ownerH = owner.height
-            val panelH = (ownerH - 144 - 32).coerceAtLeast(300)
+            val topBottomMargin = 80
+            val panelH = (ownerH - topBottomMargin * 2).coerceAtLeast(300)
             val ownerLoc = owner.locationOnScreen
-            val x = ownerLoc.x + 32
-            val y = ownerLoc.y + 144
+            val x = ownerLoc.x + owner.width - PANEL_W - 12
+            val y = ownerLoc.y + topBottomMargin
             dlg.setSize(PANEL_W, panelH)
             dlg.setLocation(x, y)
+            // 显示前抓面板区域画面做平滑模糊底（黑帧/失败退回不透明 tint）
+            backdrop = PlayerGlassCard.captureBlur(Rectangle(x, y, PANEL_W, panelH))
         } catch (_: Throwable) {
             try { dlg.setLocationRelativeTo(owner) } catch (_: Throwable) { }
         }

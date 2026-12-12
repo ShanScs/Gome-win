@@ -226,7 +226,7 @@ class AwtToolbarPanel(
                 action = { showDanmakuSettings() }
             )
         )
-        PlayerGlassCard.showRows(owner, "弹幕", rows, width = 520)
+        PlayerGlassCard.showRows(owner, "弹幕", rows, width = 260, anchor = anchor)
     }
 
     /** API 选择子菜单（1:1 Android：多源，每条可开关） */
@@ -266,7 +266,7 @@ class AwtToolbarPanel(
                 )
             )
         }
-        PlayerGlassCard.showRows(owner, "弹幕 API", rows, width = 620)
+        PlayerGlassCard.showRows(owner, "弹幕 API", rows, width = 300, anchor = anchor)
     }
 
     /** 玻璃卡输入框（替代 JOptionPane 系统白框） */
@@ -275,23 +275,23 @@ class AwtToolbarPanel(
         val panel = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
             isOpaque = false
-            border = EmptyBorder(8, 24, 16, 24)
+            border = EmptyBorder(6, 20, 14, 20)
         }
         if (hint.isNotEmpty()) {
             panel.add(JLabel(hint).apply {
-                font = Font(Font.SANS_SERIF, Font.PLAIN, 20)
+                font = Font(Font.SANS_SERIF, Font.PLAIN, 15)
                 foreground = PlayerGlassCard.subColor()
                 alignmentX = Component.LEFT_ALIGNMENT
             })
             panel.add(Box.createVerticalStrut(12))
         }
         val input = JTextField().apply {
-            font = Font(Font.SANS_SERIF, Font.PLAIN, 22)
+            font = Font(Font.SANS_SERIF, Font.PLAIN, 17)
             foreground = PlayerGlassCard.textColor()
             background = if (PlayerGlassCard.dark) Color(255, 255, 255, 28) else Color(255, 255, 255, 140)
             caretColor = PlayerGlassCard.accentColor()
             border = EmptyBorder(10, 12, 10, 12)
-            maximumSize = Dimension(Int.MAX_VALUE, 56)
+            maximumSize = Dimension(Int.MAX_VALUE, 48)
             alignmentX = Component.LEFT_ALIGNMENT
         }
         panel.add(input)
@@ -302,12 +302,12 @@ class AwtToolbarPanel(
             maximumSize = Dimension(Int.MAX_VALUE, 56)
         }
         fun glassBtn(txt: String, primary: Boolean, act: () -> Unit) = JButton(txt).apply {
-            font = Font(Font.SANS_SERIF, Font.PLAIN, 21)
+            font = Font(Font.SANS_SERIF, Font.PLAIN, 16)
             foreground = if (primary) Color.WHITE else PlayerGlassCard.textColor()
             background = if (primary) PlayerGlassCard.accentColor()
                 else if (PlayerGlassCard.dark) Color(255, 255, 255, 28) else Color(0, 0, 0, 16)
             isFocusPainted = false
-            preferredSize = Dimension(120, 48)
+            preferredSize = Dimension(96, 42)
             addActionListener { act() }
         }
         btnRow.add(glassBtn("取消", false) { PlayerGlassCard.dismiss() })
@@ -322,7 +322,7 @@ class AwtToolbarPanel(
             PlayerGlassCard.dismiss()
             onOk(v)
         }
-        PlayerGlassCard.show(owner, title, panel, width = 620)
+        PlayerGlassCard.show(owner, title, panel, width = 380)
         SwingUtilities.invokeLater { input.requestFocusInWindow() }
     }
 
@@ -380,7 +380,7 @@ class AwtToolbarPanel(
         val panel = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
             isOpaque = false
-            border = EmptyBorder(8, 24, 16, 24)
+            border = EmptyBorder(6, 20, 14, 20)
         }
         fun fmtDelay(v: Float) = "${if (v % 1f == 0f) v.toInt().toString() else v.toString()} s"
         fun addStepper(
@@ -391,26 +391,26 @@ class AwtToolbarPanel(
         ) {
             val row = JPanel(BorderLayout(8, 0)).apply {
                 isOpaque = false
-                border = EmptyBorder(10, 0, 10, 0)
-                maximumSize = Dimension(Int.MAX_VALUE, 68)
+                border = EmptyBorder(6, 0, 6, 0)
+                maximumSize = Dimension(Int.MAX_VALUE, 56)
             }
             val tvLabel = JLabel(label).apply {
-                font = Font(Font.SANS_SERIF, Font.PLAIN, 22)
+                font = Font(Font.SANS_SERIF, Font.PLAIN, 17)
                 foreground = PlayerGlassCard.textColor()
             }
             val tvValue = JLabel(getValue()).apply {
                 horizontalAlignment = SwingConstants.CENTER
-                font = Font(Font.SANS_SERIF, Font.PLAIN, 21)
+                font = Font(Font.SANS_SERIF, Font.PLAIN, 16)
                 foreground = PlayerGlassCard.subColor()
             }
-            tvValue.preferredSize = Dimension(110, 40)
+            tvValue.preferredSize = Dimension(84, 36)
             fun stepperBtn(txt: String, act: () -> Unit): JButton {
                 return JButton(txt).apply {
-                    font = Font(Font.SANS_SERIF, Font.PLAIN, 24)
+                    font = Font(Font.SANS_SERIF, Font.PLAIN, 20)
                     foreground = PlayerGlassCard.textColor()
                     background = if (PlayerGlassCard.dark) Color(255, 255, 255, 28) else Color(0, 0, 0, 16)
                     isFocusPainted = false
-                    preferredSize = Dimension(56, 48)
+                    preferredSize = Dimension(44, 40)
                     addActionListener {
                         act()
                         tvValue.text = getValue()
@@ -452,7 +452,7 @@ class AwtToolbarPanel(
             { prefs.danmakuLineSpacing = (prefs.danmakuLineSpacing - 10).coerceAtLeast(50) },
             { prefs.danmakuLineSpacing = (prefs.danmakuLineSpacing + 10).coerceAtMost(200) })
         if (panel.componentCount > 0) panel.remove(panel.componentCount - 1)
-        PlayerGlassCard.show(owner, "弹幕设置", panel, width = 600)
+        PlayerGlassCard.show(owner, "弹幕设置", panel, width = 380)
     }
 
 
@@ -702,7 +702,7 @@ class AwtToolbarPanel(
                 }
             )
         }
-        PlayerGlassCard.showRows(owner, "音频", rows, width = 520)
+        PlayerGlassCard.showRows(owner, "音频", rows, width = 260, anchor = anchor)
     }
 
     /** 字幕弹窗（1:1 安卓：关闭字幕 + 字幕大小） */
@@ -753,7 +753,7 @@ class AwtToolbarPanel(
                 )
             )
         }
-        PlayerGlassCard.showRows(owner, "字幕", rows, width = 520)
+        PlayerGlassCard.showRows(owner, "字幕", rows, width = 260, anchor = anchor)
     }
 
     private fun findButtonByTooltip(tooltip: String): PlButton? {
@@ -839,7 +839,7 @@ class AwtToolbarPanel(
                 }
             )
         )
-        PlayerGlassCard.showRows(owner, "更多", rows, width = 520)
+        PlayerGlassCard.showRows(owner, "更多", rows, width = 260, anchor = anchor)
     }
 
     /** 视频信息弹窗 */
@@ -861,17 +861,17 @@ class AwtToolbarPanel(
         val panel = JPanel().apply {
             layout = BoxLayout(this, BoxLayout.Y_AXIS)
             isOpaque = false
-            border = EmptyBorder(8, 24, 16, 24)
+            border = EmptyBorder(6, 20, 14, 20)
         }
         info.toString().trim().lines().forEach { line ->
             panel.add(JLabel(line).apply {
-                font = Font(Font.SANS_SERIF, Font.PLAIN, 21)
+                font = Font(Font.SANS_SERIF, Font.PLAIN, 16)
                 foreground = PlayerGlassCard.textColor()
                 alignmentX = Component.LEFT_ALIGNMENT
-                border = EmptyBorder(5, 0, 5, 0)
+                border = EmptyBorder(4, 0, 4, 0)
             })
         }
-        PlayerGlassCard.show(owner, "视频信息", panel, width = 600)
+        PlayerGlassCard.show(owner, "视频信息", panel, width = 380)
     }
 
     override fun paintComponent(g: Graphics) {
@@ -1195,6 +1195,6 @@ class AwtToolbarPanel(
                 action = { showTip("正在搜索投屏设备…", "投屏") }
             )
         )
-        PlayerGlassCard.showRows(owner, "投屏", rows, width = 520)
+        PlayerGlassCard.showRows(owner, "投屏", rows, width = 250, anchor = anchor)
     }
 }
