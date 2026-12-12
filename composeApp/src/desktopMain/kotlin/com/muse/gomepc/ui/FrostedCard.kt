@@ -1,0 +1,155 @@
+package com.muse.gomepc.ui
+
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onPreviewKeyEvent
+import androidx.compose.ui.input.key.type
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+
+/**
+ * 磨砂玻璃弹窗卡片（主窗口内 overlay 版）。
+ *
+ * Compose Desktop 的 Dialog 是独立窗口，做不了靠左、顶栏下方、透出底下海报；
+ * 设置卡/服务器卡改成主窗口 Box 叠加层：半透明 tint + 顶部高光 + 描边 + 阴影近似磨砂玻璃
+ * （桌面端无 backdrop 真模糊，tint 够透能看出底下海报，又保证文字可读）。
+ * 二级弹窗（Dialog 窗口）共用同一套表面 [FrostedCardSurface] 统一外观。
+ */
+
+/** 当前是否在磨砂玻璃卡片内（设置行/卡片等据此切换玻璃配色，全屏页不受影响） */
+val LocalGlassCard = staticCompositionLocalOf { false }
+
+/** 磨砂玻璃表面：阴影 + 圆角裁剪 + 半透明底 + 顶部高光 + 描边，吞掉点击防穿透到遮罩 */
+@Composable
+fun FrostedCardSurface(
+    modifier: Modifier = Modifier,
+    corner: Dp = 20.dp,
+    content: @Composable BoxScope.() -> Unit
+) {
+    val shape = RoundedCornerShape(corner)
+    CompositionLocalProvider(LocalGlassCard provides true) {
+        Box(
+            modifier = modifier
+                .shadow(24.dp, shape)
+                .clip(shape)
+                .background(GomeTheme.DialogBg)
+                .border(1.dp, GomeTheme.GlassStroke, shape)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) { }
+        ) {
+            // 顶部高光渐变（玻璃质感）
+            Box(
+                Modifier.matchParentSize().background(
+                    Brush.verticalGradient(
+                        0.0f to GomeTheme.GlassHighlight,
+                        0.35f to Color.Transparent,
+                        1.0f to Color.Transparent
+                    )
+                )
+            )
+            content()
+        }
+    }
+}
+
+/**
+ * 靠左、顶栏下方弹出的磨砂玻璃小卡片（overlay）。
+ * - 滑入/淡入、滑出/淡出动画
+ * - 点卡片外空白（遮罩）关闭；Esc 关闭
+ * - 遮罩从顶栏下方开始（top = [topBarHeight]），顶栏不被遮、不被压住，始终可点
+ *
+ * @param visible 是否打开（关闭动画期间内容由调用方保持，见 Main 的 lastCard）
+ * @param maxCardHeight 卡片高度上限（窗口高减顶栏与边距），内容超出自行滚动
+ */
+@Composable
+fun FrostedOverlayCard(
+    visible: Boolean,
+    onDismiss: () -> Unit,
+    maxCardHeight: Dp,
+    modifier: Modifier = Modifier,
+    cardWidth: Dp = 380.dp,
+    topBarHeight: Dp = 64.dp,
+    content: @Composable () -> Unit
+) {
+    // 遮罩：顶栏下方整片，点空白关闭；轻微压暗让玻璃更立体
+    if (visible) {
+        Box(
+            Modifier.fillMaxSize()
+                .padding(top = topBarHeight)
+                .background(Color(0x1A000000))
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null,
+                    onClick = onDismiss
+                )
+        )
+    }
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(visible) {
+        if (visible) {
+            try { focusRequester.requestFocus() } catch (_: Exception) { }
+        }
+    }
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier.fillMaxSize(),
+        enter = slideInHorizontally(animationSpec = tween(260)) { -it / 3 } + fadeIn(tween(200)),
+        exit = slideOutHorizontally(animationSpec = tween(220)) { -it / 3 } + fadeOut(tween(180))
+    ) {
+        Box(
+            Modifier.fillMaxSize()
+                .padding(start = 16.dp, top = topBarHeight + 8.dp, bottom = 16.dp, end = 16.dp)
+                .focusRequester(focusRequester)
+                .focusable()
+                .onPreviewKeyEvent { event ->
+                    if (event.type == KeyEventType.KeyDown && event.key == Key.Escape) {
+                        onDismiss()
+                        true
+                    } else false
+                }
+        ) {
+            FrostedCardSurface(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .width(cardWidth)
+                    .heightIn(max = maxCardHeight)
+            ) {
+                content()
+            }
+        }
+    }
+}

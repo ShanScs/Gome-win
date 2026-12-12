@@ -41,8 +41,9 @@ import com.muse.gomepc.ui.HomeDataCache
 import com.muse.gomepc.ui.ResumeListScreen
 import com.muse.gomepc.ui.Screen
 import com.muse.gomepc.ui.SearchScreen
-import com.muse.gomepc.ui.LibSortDialog
-import com.muse.gomepc.ui.ServerPopupDialog
+import com.muse.gomepc.ui.FrostedOverlayCard
+import com.muse.gomepc.ui.LibSortContent
+import com.muse.gomepc.ui.ServerPopupContent
 import com.muse.gomepc.ui.SettingsScreen
 import com.muse.gomepc.ui.TitleBarConfig
 import com.muse.gomepc.ui.TitleLeftIcon
@@ -252,10 +253,14 @@ fun GomeApp(
     }
 
     var screen by remember { mutableStateOf<Screen>(Screen.Home) }
-    // 首页服务器图标弹窗状态
-    var showServerPopup by remember { mutableStateOf(false) }
-    // 媒体库排序弹窗状态
-    var showLibSort by remember { mutableStateOf(false) }
+    // 磨砂玻璃弹窗卡片：设置 / 服务器 / 媒体库排序（靠左、顶栏下方 overlay，互换不叠加）
+    var overlayCard by remember { mutableStateOf<String?>(null) }
+    // 关闭动画期间保留上一张卡内容，避免卡片先塌陷再滑出
+    var lastOverlayCard by remember { mutableStateOf("settings") }
+    fun openCard(card: String) {
+        overlayCard = if (overlayCard == card) null else card
+        if (overlayCard != null) lastOverlayCard = card
+    }
     // 初始界面（截图测试用）：-Dui.screen=detail|player
     val initial = remember {
         when (System.getProperty("ui.screen", "home")) {
@@ -353,7 +358,7 @@ fun GomeApp(
                 is Screen.Home -> HomeScreen(
                     onItemClick = { openDetail(it) { s -> screen = s } },
                     onResumeMore = { screen = Screen.ResumeList },
-                    onServerIconClick = { screen = Screen.Settings },
+                    onServerIconClick = { openCard("settings") },
                     onLibraryClick = { lib -> screen = Screen.Library(lib.id, lib.name) },
                     listState = homeListState
                 )
@@ -430,38 +435,38 @@ fun GomeApp(
     val titleConfig: TitleBarConfig = when (val s = screen) {
         is Screen.Home -> TitleBarConfig(
             left = listOf(
-                TitleLeftIcon.App { screen = Screen.Settings },
-                TitleLeftIcon.Server { showServerPopup = true },
-                TitleLeftIcon.Favorites { screen = Screen.Favorites }
+                TitleLeftIcon.App { openCard("settings") },
+                TitleLeftIcon.Server { openCard("server") },
+                TitleLeftIcon.Favorites { overlayCard = null; screen = Screen.Favorites }
             )
         )
         is Screen.Detail -> TitleBarConfig(
             left = listOf(
-                TitleLeftIcon.App { screen = Screen.Settings },
-                TitleLeftIcon.Server { screen = Screen.Home },
-                TitleLeftIcon.Back { screen = Screen.Home }
+                TitleLeftIcon.App { openCard("settings") },
+                TitleLeftIcon.Server { if (overlayCard == "settings") openCard("server") else { overlayCard = null; screen = Screen.Home } },
+                TitleLeftIcon.Back { overlayCard = null; screen = Screen.Home }
             )
         )
         is Screen.Library -> TitleBarConfig(
             left = listOf(
-                TitleLeftIcon.App { screen = Screen.Settings },
+                TitleLeftIcon.App { openCard("settings") },
                 TitleLeftIcon.Sort { libSortRequest++ },
-                TitleLeftIcon.Back { screen = Screen.Home }
+                TitleLeftIcon.Back { overlayCard = null; screen = Screen.Home }
             ),
             centerTitle = s.libName
         )
         is Screen.Settings -> TitleBarConfig(
             left = listOf(
-                TitleLeftIcon.App { screen = Screen.Settings },
-                TitleLeftIcon.Server { screen = Screen.Home },
-                TitleLeftIcon.Favorites { screen = Screen.Favorites }
+                TitleLeftIcon.App { openCard("settings") },
+                TitleLeftIcon.Server { if (overlayCard == "settings") openCard("server") else { overlayCard = null; screen = Screen.Home } },
+                TitleLeftIcon.Favorites { overlayCard = null; screen = Screen.Favorites }
             )
         )
         else -> TitleBarConfig(
             left = listOf(
-                TitleLeftIcon.App { screen = Screen.Settings },
-                TitleLeftIcon.Server { screen = Screen.Home },
-                TitleLeftIcon.Back { screen = Screen.Home }
+                TitleLeftIcon.App { openCard("settings") },
+                TitleLeftIcon.Server { if (overlayCard == "settings") openCard("server") else { overlayCard = null; screen = Screen.Home } },
+                TitleLeftIcon.Back { overlayCard = null; screen = Screen.Home }
             )
         )
     }
@@ -474,6 +479,41 @@ fun GomeApp(
         Box(Modifier.fillMaxSize()) {
             backgroundContent()
         }
+        // 磨砂玻璃弹窗卡片层：在内容之上、标题栏之下（顶栏不被遮、始终可点，设置/服务器可直接互换）
+        FrostedOverlayCard(
+            visible = overlayCard != null,
+            onDismiss = { overlayCard = null },
+            maxCardHeight = (maxHeight - 88.dp).coerceAtLeast(200.dp)
+        ) {
+            when (overlayCard ?: lastOverlayCard) {
+                "server" -> ServerPopupContent(
+                    onDismiss = { overlayCard = null },
+                    onServerSelected = { overlayCard = null; screen = Screen.Home },
+                    onSortClick = { overlayCard = "libsort"; lastOverlayCard = "libsort" }
+                )
+                "libsort" -> LibSortContent(
+                    onDismiss = { overlayCard = "server"; lastOverlayCard = "server" }
+                )
+                else -> SettingsScreen(
+                    compact = true,
+                    onClose = { overlayCard = null },
+                    onServerSelected = { overlayCard = null; screen = Screen.Home },
+                    onLogout = {
+                        overlayCard = null
+                        loggedIn = false
+                        demoMode = false
+                        Repo.demoMode = false
+                        screen = Screen.Home
+                    },
+                    onToggleDemo = { enable ->
+                        overlayCard = null
+                        demoMode = enable
+                        Repo.demoMode = enable
+                        screen = Screen.Home
+                    }
+                )
+            }
+        }
         // 统一透明标题栏：悬浮在内容上（内容延伸到窗口边框）
         CustomTitleBar(
             window = owner,
@@ -485,20 +525,5 @@ fun GomeApp(
             modifier = Modifier.align(Alignment.TopCenter)
         )
         // Dock已删除（用户要求）
-    }
-    // 首页服务器图标弹窗：媒体库排序 + 切换服务器
-    if (showServerPopup) {
-        ServerPopupDialog(
-            onDismiss = { showServerPopup = false },
-            onServerSelected = { screen = Screen.Home },
-            onSortClick = {
-                showServerPopup = false
-                showLibSort = true
-            }
-        )
-    }
-    // 媒体库排序弹窗
-    if (showLibSort) {
-        LibSortDialog(onDismiss = { showLibSort = false })
     }
 }

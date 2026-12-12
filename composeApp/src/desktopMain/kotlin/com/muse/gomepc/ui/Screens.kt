@@ -167,18 +167,31 @@ object GomeTheme {
     val SidebarBg: Color
         get() = if (modern) Color(0xFF101318) else if (gradientDark) Color(0xFF12161B) else Color(0xFFECEDEF)
 
-    /** 弹窗面板底（毛迪弹窗/详情单选弹窗）：原版 #F2FFFFFF 不变，现代深灰面；渐变沿用原版白底 */
+    /** 磨砂玻璃弹窗是否深色玻璃（现代，或渐变深色态）；原版/渐变浅底为浅色玻璃 */
+    val glassDark: Boolean
+        get() = modern || gradientDark
+
+    /**
+     * 弹窗面板底（磨砂玻璃 tint）：原版/渐变浅底白玻璃 #D9FFFFFF（透出底下海报），
+     * 现代深玻璃，渐变深色态跟随深底（深玻璃白字）。二级弹窗与设置/服务器卡共用。
+     */
     val DialogBg: Color
-        get() = if (modern) Color(0xFF1C2027) else Color(0xF2FFFFFF)
-    /** 弹窗正文字（原版弹窗内字面量为纯黑 Color.Black）：现代近白；渐变沿用原版黑色 */
+        get() = if (modern) Color(0xD91C2027) else if (gradientDark) Color(0xCC1E242C) else Color(0xD9FFFFFF)
+    /** 弹窗正文字：深玻璃近白，浅玻璃纯黑（原版字面量） */
     val DialogText: Color
-        get() = if (modern) Color(0xFFF5F7FA) else Color.Black
-    /** 弹窗次级字（原版字面量 0xFF8E8E93）：现代 60% 白；渐变沿用原版灰 */
+        get() = if (glassDark) Color(0xFFF5F7FA) else Color.Black
+    /** 弹窗次级字（原版字面量 0xFF8E8E93）：深玻璃 60% 白 */
     val DialogSubText: Color
-        get() = if (modern) Color(0x99FFFFFF) else Color(0xFF8E8E93)
-    /** 分隔线（原版字面量 0xFFEFEFF4）：现代深灰（与设置行分隔线现代值一致）；渐变沿用原版 */
+        get() = if (glassDark) Color(0x99FFFFFF) else Color(0xFF8E8E93)
+    /** 分隔线（原版字面量 0xFFEFEFF4）：深玻璃半透明白 */
     val Divider: Color
-        get() = if (modern) Color(0xFF2A2E36) else Color(0xFFEFEFF4)
+        get() = if (glassDark) Color(0x26FFFFFF) else Color(0xFFEFEFF4)
+    /** 磨砂玻璃描边：浅玻璃白描边（MGlass.Stroke），深玻璃淡白描边 */
+    val GlassStroke: Color
+        get() = if (glassDark) Color(0x33FFFFFF) else MGlass.Stroke
+    /** 磨砂玻璃顶部高光 */
+    val GlassHighlight: Color
+        get() = if (glassDark) Color(0x1FFFFFFF) else Color(0x66FFFFFF)
 }
 
 /** 红心 vector 图标（对齐 Android ic_heart_red，#F44336） */
@@ -1104,9 +1117,10 @@ fun LibraryScreen(
     if (showSortDialog) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showSortDialog = false },
-            containerColor = if (GomeTheme.modern) Color(0xFF1C2027) else androidx.compose.material3.AlertDialogDefaults.containerColor,
-            titleContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
-            textContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.textContentColor,
+            containerColor = GomeTheme.DialogBg,
+            titleContentColor = GomeTheme.DialogText,
+            textContentColor = GomeTheme.DialogText,
+            shape = RoundedCornerShape(20.dp),
             title = { Text("排序", fontSize = 17.sp, fontWeight = FontWeight.Bold) },
             text = {
                 LazyVerticalGrid(
@@ -1207,7 +1221,8 @@ private fun ServerCardsGrid(
     modifier: Modifier = Modifier,
     onServerSelected: () -> Unit,
     showTitle: Boolean = true,
-    topPadding: Dp = 76.dp
+    topPadding: Dp = 76.dp,
+    compact: Boolean = false
 ) {
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var switching by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
@@ -1261,7 +1276,7 @@ private fun ServerCardsGrid(
                     .padding(bottom = 8.dp)
                     .height(48.dp)
                     .clip(RoundedCornerShape(28.dp))
-                    .background(if (GomeTheme.modern) GomeTheme.CardBg else Color(0xFFF2F4F8))
+                    .background(if (compact) (if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000)) else if (GomeTheme.modern) GomeTheme.CardBg else Color(0xFFF2F4F8))
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -1318,10 +1333,10 @@ private fun ServerCardsGrid(
                 }
             } else {
                 LazyVerticalGrid(
-                    columns = GridCells.Fixed(4),
+                    columns = GridCells.Fixed(if (compact) 1 else 4),
                     modifier = Modifier.weight(1f).fillMaxWidth(),
                     contentPadding = PaddingValues(
-                        start = 8.dp, end = 8.dp, bottom = 96.dp
+                        start = 8.dp, end = 8.dp, bottom = if (compact) 88.dp else 96.dp
                     )
                 ) {
                     // 服务器卡片
@@ -1371,7 +1386,7 @@ private fun ServerCardsGrid(
         Box(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 20.dp, bottom = 112.dp)
+                .padding(end = 20.dp, bottom = if (compact) 16.dp else 112.dp)
                 .size(60.dp)
                 .clip(androidx.compose.foundation.shape.CircleShape)
                 .background(GomeTheme.Accent)
@@ -1426,9 +1441,10 @@ private fun ServerCardsGrid(
     if (showLockManage) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showLockManage = false },
-            containerColor = if (GomeTheme.modern) Color(0xFF1C2027) else androidx.compose.material3.AlertDialogDefaults.containerColor,
-            titleContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
-            textContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.textContentColor,
+            containerColor = GomeTheme.DialogBg,
+            titleContentColor = GomeTheme.DialogText,
+            textContentColor = GomeTheme.DialogText,
+            shape = RoundedCornerShape(20.dp),
             title = { Text("应用锁已开启") },
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
@@ -1459,9 +1475,10 @@ private fun ServerCardsGrid(
     if (delTarget != null) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { serverToDelete = null },
-            containerColor = if (GomeTheme.modern) Color(0xFF1C2027) else androidx.compose.material3.AlertDialogDefaults.containerColor,
-            titleContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
-            textContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.textContentColor,
+            containerColor = GomeTheme.DialogBg,
+            titleContentColor = GomeTheme.DialogText,
+            textContentColor = GomeTheme.DialogText,
+            shape = RoundedCornerShape(20.dp),
             title = { Text("删除服务器") },
             text = { Text("删除「${delTarget.name.ifEmpty { delTarget.host }}」？") },
             confirmButton = {
@@ -1510,9 +1527,19 @@ private fun serverTintDark(name: String): Color {
     )
 }
 
-/** 媒体库排序弹窗：上下移动调整首页媒体库顺序 */
+/** 媒体库排序弹窗：上下移动调整首页媒体库顺序（Dialog 版保留，overlay 卡片用 LibSortContent） */
 @Composable
 fun LibSortDialog(
+    onDismiss: () -> Unit
+) {
+    MaoDiDialog(onDismiss = onDismiss) {
+        LibSortContent(onDismiss = onDismiss)
+    }
+}
+
+/** 媒体库排序卡片内容（磨砂玻璃 overlay / Dialog 共用） */
+@Composable
+fun LibSortContent(
     onDismiss: () -> Unit
 ) {
     var libs by remember { mutableStateOf(HomeDataCache.libs ?: emptyList()) }
@@ -1534,8 +1561,7 @@ fun LibSortDialog(
         libOrderVersion++
     }
 
-    MaoDiDialog(onDismiss = onDismiss) {
-        Column(Modifier.width(320.dp).heightIn(max = 480.dp)) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 480.dp).padding(20.dp)) {
             Text(
                 "媒体库排序",
                 fontSize = 18.sp,
@@ -1551,7 +1577,7 @@ fun LibSortDialog(
                     val lib = libs[index]
                     Row(
                         Modifier.fillMaxWidth().height(48.dp)
-                            .background(if (GomeTheme.modern) Color(0xFF2A2F38) else Color(0xFFF2F1F6), RoundedCornerShape(8.dp))
+                            .background(if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000), RoundedCornerShape(8.dp))
                             .padding(horizontal = 12.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -1616,12 +1642,23 @@ fun LibSortDialog(
                 )
             }
         }
-    }
 }
 
 /** 首页服务器图标弹窗：媒体库排序 + 切换服务器卡片 */
 @Composable
 fun ServerPopupDialog(
+    onDismiss: () -> Unit,
+    onServerSelected: () -> Unit,
+    onSortClick: () -> Unit
+) {
+    MaoDiDialog(onDismiss = onDismiss) {
+        ServerPopupContent(onDismiss, onServerSelected, onSortClick)
+    }
+}
+
+/** 服务器卡片内容（磨砂玻璃 overlay / Dialog 共用）：媒体库排序 + 切换服务器 */
+@Composable
+fun ServerPopupContent(
     onDismiss: () -> Unit,
     onServerSelected: () -> Unit,
     onSortClick: () -> Unit
@@ -1632,8 +1669,7 @@ fun ServerPopupDialog(
     // 切换服务器失败提示
     var switchError by remember { mutableStateOf<String?>(null) }
 
-    MaoDiDialog(onDismiss = onDismiss) {
-        Column(Modifier.width(340.dp).heightIn(max = 500.dp)) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(20.dp)) {
             Text(
                 "服务器",
                 fontSize = 18.sp,
@@ -1713,7 +1749,6 @@ fun ServerPopupDialog(
                 )
             }
         }
-    }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -1763,7 +1798,8 @@ private fun ServerCard(
                 server.name.ifEmpty { server.host },
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
-                color = GomeTheme.TextPrimary,
+                // 服务器卡 tint 只有现代是深色，其余浅色：渐变深色态 TextPrimary 为白会压浅底看不清
+                color = if (GomeTheme.modern) GomeTheme.TextPrimary else Color(0xFF1A1A1A),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -1912,9 +1948,10 @@ private fun AddServerDialog(
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (GomeTheme.modern) Color(0xFF1C2027) else androidx.compose.material3.AlertDialogDefaults.containerColor,
-        titleContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
-        textContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.textContentColor,
+        containerColor = GomeTheme.DialogBg,
+        titleContentColor = GomeTheme.DialogText,
+        textContentColor = GomeTheme.DialogText,
+        shape = RoundedCornerShape(20.dp),
         title = { Text(if (isEdit) "编辑服务器" else "添加服务器") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2144,9 +2181,10 @@ private fun AddServerDialog(
     if (showDeleteConfirm && existing != null) {
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { showDeleteConfirm = false },
-            containerColor = if (GomeTheme.modern) Color(0xFF1C2027) else androidx.compose.material3.AlertDialogDefaults.containerColor,
-            titleContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
-            textContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.textContentColor,
+            containerColor = GomeTheme.DialogBg,
+            titleContentColor = GomeTheme.DialogText,
+            textContentColor = GomeTheme.DialogText,
+            shape = RoundedCornerShape(20.dp),
             title = { Text("删除服务器") },
             text = { Text("删除「${existing.name.ifEmpty { existing.host }}」？该操作不可撤销。") },
             confirmButton = {
@@ -2189,9 +2227,10 @@ private fun BackupLineDialog(
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (GomeTheme.modern) Color(0xFF1C2027) else androidx.compose.material3.AlertDialogDefaults.containerColor,
-        titleContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
-        textContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.textContentColor,
+        containerColor = GomeTheme.DialogBg,
+        titleContentColor = GomeTheme.DialogText,
+        textContentColor = GomeTheme.DialogText,
+        shape = RoundedCornerShape(20.dp),
         title = { Text("备用线路") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2283,9 +2322,10 @@ private fun ChangePasswordDialog(
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (GomeTheme.modern) Color(0xFF1C2027) else androidx.compose.material3.AlertDialogDefaults.containerColor,
-        titleContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
-        textContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.textContentColor,
+        containerColor = GomeTheme.DialogBg,
+        titleContentColor = GomeTheme.DialogText,
+        textContentColor = GomeTheme.DialogText,
+        shape = RoundedCornerShape(20.dp),
         title = { Text("更换密码") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2327,9 +2367,10 @@ private fun SetPinDialog(
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (GomeTheme.modern) Color(0xFF1C2027) else androidx.compose.material3.AlertDialogDefaults.containerColor,
-        titleContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
-        textContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.textContentColor,
+        containerColor = GomeTheme.DialogBg,
+        titleContentColor = GomeTheme.DialogText,
+        textContentColor = GomeTheme.DialogText,
+        shape = RoundedCornerShape(20.dp),
         title = { Text("设置应用锁") },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2371,9 +2412,10 @@ private fun VerifyPinDialog(
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (GomeTheme.modern) Color(0xFF1C2027) else androidx.compose.material3.AlertDialogDefaults.containerColor,
-        titleContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
-        textContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.textContentColor,
+        containerColor = GomeTheme.DialogBg,
+        titleContentColor = GomeTheme.DialogText,
+        textContentColor = GomeTheme.DialogText,
+        shape = RoundedCornerShape(20.dp),
         title = { Text(title) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -2400,7 +2442,7 @@ private fun VerifyPinDialog(
 
 /** 主题化输入框颜色：原版 = Material 默认（与不传 colors 等价，原值不变），现代 = 深色字/朱砂红描边（同登录页 371 写法） */
 @Composable
-private fun themedFieldColors() = if (GomeTheme.modern) androidx.compose.material3.OutlinedTextFieldDefaults.colors(
+private fun themedFieldColors() = if (GomeTheme.glassDark) androidx.compose.material3.OutlinedTextFieldDefaults.colors(
     focusedTextColor = GomeTheme.TextPrimary,
     unfocusedTextColor = GomeTheme.TextPrimary,
     focusedBorderColor = GomeTheme.Accent,
@@ -2439,9 +2481,10 @@ private fun ServerSelectorDialog(
 
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (GomeTheme.modern) Color(0xFF1C2027) else androidx.compose.material3.AlertDialogDefaults.containerColor,
-        titleContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
-        textContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.textContentColor,
+        containerColor = GomeTheme.DialogBg,
+        titleContentColor = GomeTheme.DialogText,
+        textContentColor = GomeTheme.DialogText,
+        shape = RoundedCornerShape(20.dp),
         title = { Text("选择服务器") },
         text = {
             Column {
@@ -2510,9 +2553,10 @@ private fun DeleteServerDialog(
 ) {
     androidx.compose.material3.AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = if (GomeTheme.modern) Color(0xFF1C2027) else androidx.compose.material3.AlertDialogDefaults.containerColor,
-        titleContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.titleContentColor,
-        textContentColor = if (GomeTheme.modern) Color(0xFFF5F7FA) else androidx.compose.material3.AlertDialogDefaults.textContentColor,
+        containerColor = GomeTheme.DialogBg,
+        titleContentColor = GomeTheme.DialogText,
+        textContentColor = GomeTheme.DialogText,
+        shape = RoundedCornerShape(20.dp),
         title = { Text("删除服务器") },
         text = {
             if (servers.isEmpty()) {
@@ -2934,7 +2978,10 @@ fun CompactSearchPanel(onItemClick: (UiMediaItem) -> Unit) {
 fun SettingsScreen(
     onLogout: () -> Unit = {},
     onToggleDemo: (Boolean) -> Unit = {},
-    onServerSelected: () -> Unit = {}
+    onServerSelected: () -> Unit = {},
+    /** compact=true：磨砂玻璃弹窗卡片内（380dp 宽，靠左顶栏下方），分类栏收窄、内容滚动 */
+    compact: Boolean = false,
+    onClose: () -> Unit = {}
 ) {
     val prefs = com.muse.gomepc.emby.Prefs
     // 弹窗状态
@@ -3041,41 +3088,60 @@ fun SettingsScreen(
     refreshTick.let { }
     var selectedTab by remember { mutableStateOf(0) }
     Row(
-        Modifier.fillMaxSize().background(if (GomeTheme.modern) GomeTheme.Bg else Color(0xFFF2F1F6))
+        if (compact) Modifier.fillMaxWidth().heightIn(max = 600.dp).padding(16.dp)
+        else Modifier.fillMaxSize().background(if (GomeTheme.modern) GomeTheme.Bg else Color(0xFFF2F1F6))
             .padding(top = 76.dp, bottom = 24.dp, start = 16.dp, end = 16.dp),
-        horizontalArrangement = Arrangement.spacedBy(30.dp)
+        horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 30.dp)
     ) {
         Column(
-            Modifier.weight(1f).fillMaxHeight()
+            if (compact) Modifier.width(92.dp) else Modifier.weight(1f).fillMaxHeight()
         ) {
-            Text(
-                "设置",
-                fontSize = 26.sp,
-                fontWeight = FontWeight.Bold,
-                color = if (GomeTheme.modern) GomeTheme.TextPrimary else Color.Black,
-                modifier = Modifier.padding(bottom = 10.dp, start = 10.dp)
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "设置",
+                    fontSize = if (compact) 20.sp else 26.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (compact) GomeTheme.DialogText
+                        else if (GomeTheme.modern) GomeTheme.TextPrimary else Color.Black,
+                    modifier = Modifier.padding(bottom = 10.dp, start = if (compact) 4.dp else 10.dp)
+                )
+                if (compact) {
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "✕",
+                        fontSize = 16.sp,
+                        color = GomeTheme.DialogSubText,
+                        modifier = Modifier.clickable { onClose() }.padding(6.dp)
+                    )
+                }
+            }
             Column(
                 Modifier.fillMaxWidth()
-                    .background(if (GomeTheme.modern) GomeTheme.CardBg else Color.White, RoundedCornerShape(16.dp))
-                    .padding(12.dp)
+                    .background(
+                        if (compact) (if (GomeTheme.glassDark) Color(0x1FFFFFFF) else Color(0x59FFFFFF))
+                        else if (GomeTheme.modern) GomeTheme.CardBg else Color.White,
+                        RoundedCornerShape(16.dp)
+                    )
+                    .padding(if (compact) 6.dp else 12.dp)
             ) {
                 listOf("服务器", "播放", "界面", "字幕", "网络", "关于").forEachIndexed { i, s ->
                     val sel = i == selectedTab
                     Box(
                         Modifier.fillMaxWidth().padding(vertical = 3.dp)
                             .background(
-                                if (sel) (if (GomeTheme.modern) Color(0xFF2A2F38) else Color(0xFFF2F1F6)) else Color.Transparent,
+                                if (sel) (if (compact) (if (GomeTheme.glassDark) Color(0x33FFFFFF) else Color(0x1A2F6FED))
+                                    else if (GomeTheme.modern) Color(0xFF2A2F38) else Color(0xFFF2F1F6)) else Color.Transparent,
                                 RoundedCornerShape(14.dp)
                             )
                             .clickable { selectedTab = i }
-                            .padding(horizontal = 16.dp, vertical = 14.dp)
+                            .padding(horizontal = if (compact) 10.dp else 16.dp, vertical = if (compact) 10.dp else 14.dp)
                     ) {
                         Text(
                             s,
-                            fontSize = 19.sp,
+                            fontSize = if (compact) 16.sp else 19.sp,
                             fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
-                            color = if (sel) (if (GomeTheme.modern) GomeTheme.TextPrimary else Color(0xFF172029)) else (if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF52606A))
+                            color = if (compact) (if (sel) GomeTheme.DialogText else GomeTheme.DialogSubText)
+                                else if (sel) (if (GomeTheme.modern) GomeTheme.TextPrimary else Color(0xFF172029)) else (if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF52606A))
                         )
                     }
                 }
@@ -3084,15 +3150,16 @@ fun SettingsScreen(
         if (selectedTab == 0) {
             // ===== 服务器：从资源库搬过来，嵌入设置页第一排 =====
             ServerCardsGrid(
-                modifier = Modifier.weight(4f).fillMaxHeight(),
+                modifier = Modifier.weight(if (compact) 1f else 4f).fillMaxHeight(),
                 onServerSelected = onServerSelected,
                 showTitle = false,
-                topPadding = 0.dp
+                topPadding = 0.dp,
+                compact = compact
             )
         } else {
         LazyColumn(
-            Modifier.weight(4f).fillMaxHeight(),
-            contentPadding = PaddingValues(bottom = 24.dp)
+            Modifier.weight(if (compact) 1f else 4f).fillMaxHeight(),
+            contentPadding = PaddingValues(bottom = if (compact) 8.dp else 24.dp)
         ) {
             when (selectedTab) {
                 1 -> {
@@ -3164,7 +3231,7 @@ fun SettingsScreen(
                     item {
                         SettingCard {
                             Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                                Text("暂无字幕相关设置", fontSize = 15.sp, color = if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8E8E93))
+                                Text("暂无字幕相关设置", fontSize = 15.sp, color = if (LocalGlassCard.current) GomeTheme.DialogSubText else if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8E8E93))
                             }
                         }
                     }
@@ -3174,7 +3241,7 @@ fun SettingsScreen(
                     item {
                         SettingCard {
                             Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                                Text("暂无网络相关设置", fontSize = 15.sp, color = if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8E8E93))
+                                Text("暂无网络相关设置", fontSize = 15.sp, color = if (LocalGlassCard.current) GomeTheme.DialogSubText else if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8E8E93))
                             }
                         }
                     }
@@ -3254,13 +3321,14 @@ private fun SettingRowVector(
             Text(
                 label,
                 fontSize = 20.sp,
-                color = if (GomeTheme.modern) GomeTheme.TextPrimary else Color.Black,
+                color = if (LocalGlassCard.current) GomeTheme.DialogText
+                    else if (GomeTheme.modern) GomeTheme.TextPrimary else Color.Black,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (value != null) {
-                Text(value, fontSize = 19.sp, color = if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8E8E93))
+                Text(value, fontSize = 19.sp, color = if (LocalGlassCard.current) GomeTheme.DialogSubText else if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8E8E93))
                 Spacer(Modifier.width(6.dp))
             }
             Text("›", fontSize = 28.sp, color = if (GomeTheme.modern) Color(0xFF63666D) else Color(0xFFC7C7CC))
@@ -3270,7 +3338,7 @@ private fun SettingRowVector(
                 Modifier.fillMaxWidth()
                     .padding(start = 70.dp)
                     .height(1.dp)
-                    .background(if (GomeTheme.modern) Color(0xFF2A2E36) else Color(0xFFEFEFF4))
+                    .background(if (LocalGlassCard.current) GomeTheme.Divider else if (GomeTheme.modern) Color(0xFF2A2E36) else Color(0xFFEFEFF4))
             )
         }
     }
@@ -3290,22 +3358,17 @@ private fun SettingVectorIcon(paths: List<String>, tint: Color, modifier: Modifi
     }
 }
 
-// ===== 毛底弹窗（1:1 Android bg_dialog_rounded：#F2FFFFFF + 16dp圆角 + 白描边）=====
+/** 毛底弹窗：同款磨砂玻璃表面（半透明 tint + 顶部高光 + 描边 + 阴影），Dialog 窗口居中 */
 @Composable
 private fun MaoDiDialog(
     onDismiss: () -> Unit,
     content: @Composable () -> Unit
 ) {
     androidx.compose.ui.window.Dialog(onDismissRequest = onDismiss) {
-        Box(
-            Modifier
-                .clip(RoundedCornerShape(16.dp))
-                .background(GomeTheme.DialogBg)
-                .border(1.dp, if (GomeTheme.modern) Color(0x14FFFFFF) else MGlass.Stroke, RoundedCornerShape(16.dp))
-                .padding(20.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            content()
+        FrostedCardSurface {
+            Box(Modifier.padding(20.dp), contentAlignment = Alignment.Center) {
+                content()
+            }
         }
     }
 }
@@ -3631,18 +3694,23 @@ private fun SettingGroupTitle(text: String) {
     Text(
         text,
         fontSize = 17.sp,
-        color = if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8E8E93),
+        color = if (LocalGlassCard.current) GomeTheme.DialogSubText
+            else if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8E8E93),
         modifier = Modifier.padding(start = 16.dp, bottom = 8.dp, top = 10.dp)
     )
 }
 
 @Composable
 private fun SettingCard(content: @Composable () -> Unit) {
+    val glass = LocalGlassCard.current
     Column(
         Modifier.fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(if (GomeTheme.modern) GomeTheme.CardBg else Color.White)
-            .then(if (GomeTheme.modern) Modifier.border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(16.dp)) else Modifier),
+            .background(
+                if (glass) (if (GomeTheme.glassDark) Color(0x1FFFFFFF) else Color(0x59FFFFFF))
+                else if (GomeTheme.modern) GomeTheme.CardBg else Color.White
+            )
+            .then(if (glass || GomeTheme.modern) Modifier.border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(16.dp)) else Modifier),
         content = { content() }
     )
 }
@@ -3861,14 +3929,8 @@ private fun DetailSingleChoiceDialog(
         Modifier.fillMaxSize().background(Color(0x66000000)).clickable(onClick = onDismiss),
         contentAlignment = Alignment.Center
     ) {
-        Box(
-            Modifier.fillMaxWidth(0.7f)
-                .clip(RoundedCornerShape(16.dp))
-                .background(GomeTheme.DialogBg)
-                .clickable(enabled = false, onClick = {})
-                .padding(vertical = 8.dp)
-        ) {
-            Column {
+        FrostedCardSurface(modifier = Modifier.fillMaxWidth(0.7f)) {
+            Column(Modifier.padding(vertical = 8.dp)) {
                 Text(
                     title,
                     fontSize = 17.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText,
@@ -4628,16 +4690,13 @@ fun DetailScreen(
                 // 简介全文弹窗
                 if (showFullOverview) {
                     androidx.compose.ui.window.Dialog(onDismissRequest = { showFullOverview = false }) {
-                        Box(
-                            modifier = Modifier.clip(RoundedCornerShape(16.dp))
-                                .background(if (GomeTheme.modern) GomeTheme.CardBg else Color.White)
-                                .padding(20.dp)
-                        ) {
+                        FrostedCardSurface {
                             Text(
                                 it.overview,
                                 fontSize = 14.sp,
                                 color = GomeTheme.DialogText,
-                                lineHeight = 20.sp
+                                lineHeight = 20.sp,
+                                modifier = Modifier.padding(20.dp)
                             )
                         }
                     }

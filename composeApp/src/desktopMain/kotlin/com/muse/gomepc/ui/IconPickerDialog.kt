@@ -79,8 +79,8 @@ fun IconPickerDialog(
     Dialog(onDismissRequest = onDismiss) {
         MGlassBox(
             modifier = Modifier.size(width = 480.dp, height = 560.dp),
-            corner = 16.dp,
-            tint = if (GomeTheme.modern) Color(0xFF16191F) else MGlass.Tint
+            corner = 20.dp,
+            tint = GomeTheme.DialogBg
         ) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
@@ -97,7 +97,7 @@ fun IconPickerDialog(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(8.dp),
-                    colors = if (GomeTheme.modern) OutlinedTextFieldDefaults.colors(
+                    colors = if (GomeTheme.glassDark) OutlinedTextFieldDefaults.colors(
                         focusedTextColor = GomeTheme.TextPrimary,
                         unfocusedTextColor = GomeTheme.TextPrimary,
                         focusedBorderColor = GomeTheme.Accent,
