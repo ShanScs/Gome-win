@@ -6,6 +6,7 @@ import com.muse.gomepc.player.MpvPlayer
 import com.muse.gomepc.player.MpvRenderFrameInfoFlag
 import com.muse.gomepc.player.MpvRenderParamType
 import com.muse.gomepc.player.MpvRenderUpdateCallback
+import com.muse.gomepc.player.MpvRenderUpdateFlag
 import com.muse.gomepc.player.Win32Util
 import com.sun.jna.Function
 import com.sun.jna.Memory
@@ -690,6 +691,10 @@ class GpuDanmakuRenderer(
         var compMaxMs = 0.0
         var presentCount = 0L
         var videoRenderCount = 0L
+        var diagUpdateFlags = 0L
+        var diagInfoFlags = 0L
+        var diagInfoRc = 0
+        var diagTargetDeltaMs = 0L
 
         while (running) {
             try {
@@ -714,27 +719,37 @@ class GpuDanmakuRenderer(
                 var nextTargetUs = 0L
                 var framePresent = false
                 if (ctx != null && mpv != null) {
-                    lib.mpv_render_context_update(ctx)
+                    val updateFlags = lib.mpv_render_context_update(ctx)
                     val info = frameInfo(lib, ctx)
                     val flags = info.first
                     nextTargetUs = info.second
+                    diagUpdateFlags = updateFlags
+                    diagInfoFlags = flags
+                    diagInfoRc = info.third
                     framePresent = (flags and MpvRenderFrameInfoFlag.PRESENT.toLong()) != 0L
                     val redraw = (flags and MpvRenderFrameInfoFlag.REDRAW.toLong()) != 0L
                     val nowUs = lib.mpv_get_time_us(mpv)
-                    // 目标时刻在下一个 vsync 内就渲染到离屏纹理，本帧 Present 上屏；
-                    // 还没到点则继续合成上一帧视频 + 新弹幕位置（弹幕不被视频帧率拖住）。
-                    val due = nextTargetUs <= nowUs + 17_000
+                    diagTargetDeltaMs = if (nextTargetUs > 0) (nextTargetUs - nowUs) / 1000 else 0L
+                    // 以 update 的 FRAME 信号为准：mpv 说有新帧就渲染。
+                    // 帧信息 target 只在明显未到点（>1 个 vsync）时推迟，避免提前上屏；
+                    // 帧信息不可用（返回码<0 或无 PRESENT）时不拿它当门槛，否则画面会冻住。
+                    val newFrame = (updateFlags and MpvRenderUpdateFlag.FRAME) != 0L
+                    val infoUsable = info.third >= 0 && framePresent && nextTargetUs > 0
+                    val due = !infoUsable || nextTargetUs <= nowUs + 17_000
                     shouldRenderVideo = when {
                         !offscreenValid -> true
+                        newFrame && due -> true
                         framePresent && due -> true
-                        redraw && !framePresent -> true
+                        redraw -> true
                         videoDirty && (isPausedProvider() || !framePresent) -> true
                         else -> false
                     }
                     if (shouldRenderVideo && showing) {
                         renderVideoFrame(lib, ctx)
                         videoRenderCount++
-                        if (framePresent) pendingSwapReport = true
+                        // 渲染过的帧 Present 后必须 report_swap，否则 mpv 的 flip 等待
+                        // 可能卡住后续视频帧（画面冻住、声音继续）。
+                        pendingSwapReport = true
                         videoDirty = false
                     } else {
                         shouldRenderVideo = false
@@ -862,7 +877,8 @@ class GpuDanmakuRenderer(
                         "GPU帧统计：平均 ${r1(avg)}ms 最大 ${r1(statMaxMs)}ms 掉帧 ${statDrop} 次 严重 ${statSevere} 次 " +
                             "tick平均 ${r1(avgTick)}ms 合成平均 ${r1(avgComp)}ms 合成最大 ${r1(compMaxMs)}ms " +
                             "present次数 $presentCount 视频渲染 $videoRenderCount 次 缩放=$devScale " +
-                            "间隔分布 ≤20ms=$statLe20 20~25ms=$stat20to25 25~40ms=$stat25to40 >40ms=$statGt40"
+                            "间隔分布 ≤20ms=$statLe20 20~25ms=$stat20to25 25~40ms=$stat25to40 >40ms=$statGt40 " +
+                            "upd=$diagUpdateFlags infoFlags=$diagInfoFlags infoRc=$diagInfoRc targetDelta=${diagTargetDeltaMs}ms"
                     )
                     statCount = 0; statTotalMs = 0.0; statMaxMs = 0.0
                     statDrop = 0; statSevere = 0
@@ -919,8 +935,8 @@ class GpuDanmakuRenderer(
         createRenderContext()
     }
 
-    /** 读下一帧信息（flags, target_time 微秒）。 */
-    private fun frameInfo(lib: LibMpv, ctx: Pointer): Pair<Long, Long> {
+    /** 读下一帧信息（flags, target_time 微秒, get_info 返回码）。 */
+    private fun frameInfo(lib: LibMpv, ctx: Pointer): Triple<Long, Long, Int> {
         val infoMem = Memory(16)
         infoMem.clear()
         val param = Memory(16)
@@ -928,8 +944,8 @@ class GpuDanmakuRenderer(
         param.setInt(0, MpvRenderParamType.NEXT_FRAME_INFO)
         param.setPointer(8, infoMem)
         val r = lib.mpv_render_context_get_info(ctx, param)
-        if (r < 0) return 0L to 0L
-        return infoMem.getLong(0) to infoMem.getLong(8)
+        if (r < 0) return Triple(0L, 0L, r)
+        return Triple(infoMem.getLong(0), infoMem.getLong(8), r)
     }
 
     /** mpv 把视频帧渲染到离屏纹理（BLOCK_FOR_TARGET_TIME=0，时序由本线程按 target_time 调度）。 */
