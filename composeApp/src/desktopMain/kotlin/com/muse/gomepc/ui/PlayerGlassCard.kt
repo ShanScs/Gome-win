@@ -35,6 +35,58 @@ object PlayerGlassCard {
     fun subColor(): Color = if (dark) Color(0x99, 0x99, 0x99) else Color(0x8E, 0x8E, 0x93)
     fun accentColor(): Color = if (dark) Color(0x38, 0xBD, 0xF8) else Color(0x2F, 0x6F, 0xED)
 
+    /**
+     * 玻璃按钮（步进 −/+、输入框确认/取消）：普通 JButton 的系统外观会自己刷白色底，
+     * 设的半透明 background 被无视 → 白字印白底看不见。必须自绘：
+     * 关掉 contentAreaFilled/borderPainted，自己画圆角深玻璃底 + 白字，
+     * hover 提亮、按下再提亮。
+     */
+    class GlassButton(text: String, private val primary: Boolean = false) : JButton(text) {
+        init {
+            isContentAreaFilled = false
+            isBorderPainted = false
+            isFocusPainted = false
+            isOpaque = false
+            isRolloverEnabled = true
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+        }
+        override fun paintComponent(g: Graphics) {
+            val g2 = g as Graphics2D
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+            val pressed = model.isPressed
+            val hover = model.isRollover
+            val fill: Color = when {
+                primary -> {
+                    val base = accentColor()
+                    val f = when { pressed -> 0.75f; hover -> 1.15f; else -> 1f }
+                    Color(
+                        (base.red * f).toInt().coerceIn(0, 255),
+                        (base.green * f).toInt().coerceIn(0, 255),
+                        (base.blue * f).toInt().coerceIn(0, 255), 235
+                    )
+                }
+                dark -> Color(255, 255, 255, when { pressed -> 64; hover -> 46; else -> 32 })
+                else -> Color(0, 0, 0, when { pressed -> 44; hover -> 30; else -> 20 })
+            }
+            val shape = java.awt.geom.RoundRectangle2D.Float(
+                0.75f, 0.75f, (width - 1.5f), (height - 1.5f), 20f, 20f
+            )
+            g2.color = fill
+            g2.fill(shape)
+            g2.color = if (dark) Color(255, 255, 255, 56) else Color(0, 0, 0, 36)
+            g2.stroke = BasicStroke(1f)
+            g2.draw(shape)
+            super.paintComponent(g)
+        }
+    }
+
+    /** 建玻璃按钮：字色深玻璃白字/浅玻璃深字，primary 为强调色底白字 */
+    fun glassButton(text: String, fontSize: Int = 16, primary: Boolean = false): JButton =
+        GlassButton(text, primary).apply {
+            font = Font(Font.SANS_SERIF, Font.PLAIN, fontSize)
+            foreground = if (primary || dark) Color.WHITE else textColor()
+        }
+
     fun dismiss() {
         try { slideTimer?.stop() } catch (_: Exception) { }
         slideTimer = null

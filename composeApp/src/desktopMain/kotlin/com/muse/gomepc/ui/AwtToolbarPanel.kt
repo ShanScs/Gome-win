@@ -301,15 +301,11 @@ class AwtToolbarPanel(
             alignmentX = Component.LEFT_ALIGNMENT
             maximumSize = Dimension(Int.MAX_VALUE, 56)
         }
-        fun glassBtn(txt: String, primary: Boolean, act: () -> Unit) = JButton(txt).apply {
-            font = Font(Font.SANS_SERIF, Font.PLAIN, 16)
-            foreground = if (primary) Color.WHITE else PlayerGlassCard.textColor()
-            background = if (primary) PlayerGlassCard.accentColor()
-                else if (PlayerGlassCard.dark) Color(255, 255, 255, 28) else Color(0, 0, 0, 16)
-            isFocusPainted = false
-            preferredSize = Dimension(96, 42)
-            addActionListener { act() }
-        }
+        fun glassBtn(txt: String, primary: Boolean, act: () -> Unit) =
+            PlayerGlassCard.glassButton(txt, 16, primary).apply {
+                preferredSize = Dimension(96, 42)
+                addActionListener { act() }
+            }
         btnRow.add(glassBtn("取消", false) { PlayerGlassCard.dismiss() })
         btnRow.add(glassBtn("确定", true) {
             val v = input.text
@@ -405,11 +401,7 @@ class AwtToolbarPanel(
             }
             tvValue.preferredSize = Dimension(84, 36)
             fun stepperBtn(txt: String, act: () -> Unit): JButton {
-                return JButton(txt).apply {
-                    font = Font(Font.SANS_SERIF, Font.PLAIN, 20)
-                    foreground = PlayerGlassCard.textColor()
-                    background = if (PlayerGlassCard.dark) Color(255, 255, 255, 28) else Color(0, 0, 0, 16)
-                    isFocusPainted = false
+                return PlayerGlassCard.glassButton(txt, 20).apply {
                     preferredSize = Dimension(44, 40)
                     addActionListener {
                         act()
