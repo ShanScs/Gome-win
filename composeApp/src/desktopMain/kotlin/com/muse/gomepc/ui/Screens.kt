@@ -1389,7 +1389,8 @@ private fun ServerCardsGrid(
                 .padding(end = 20.dp, bottom = if (compact) 16.dp else 112.dp)
                 .size(60.dp)
                 .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(GomeTheme.Accent)
+                // 渐变深色态 Accent 为白色，白底白字看不见（同 408 重试按钮），改原版蓝底
+                .background(if (GomeTheme.gradient && !GomeTheme.gradientLight) Color(0xFF2F6FED) else GomeTheme.Accent)
                 .clickable { showAddDialog = true },
             contentAlignment = Alignment.Center
         ) {
