@@ -1170,7 +1170,7 @@ class GpuDanmakuRenderer(
         // 上传顶点（动态缓冲 Map DISCARD）
         val vb = vertexBuffer ?: throw IllegalStateException("顶点缓冲不存在")
         val mapped = Memory(16)
-        checkHr(ctx.callInt(14, vb.ptr, 0, 2 /* WRITE_DISCARD */, 0, mapped), "Map(vertexBuffer)")
+        checkHr(ctx.callInt(14, vb.ptr, 0, 4 /* WRITE_DISCARD */, 0, mapped), "Map(vertexBuffer)")
         val vbPtr = mapped.getPointer(0) ?: throw IllegalStateException("Map 返回空指针")
         vbPtr.write(0, verts, 0, verts.size)
         ctx.callVoid(15, vb.ptr, 0) // Unmap
@@ -1178,7 +1178,7 @@ class GpuDanmakuRenderer(
         // 常量缓冲：视口尺寸
         val cb = constantBuffer ?: throw IllegalStateException("常量缓冲不存在")
         val mappedCb = Memory(16)
-        checkHr(ctx.callInt(14, cb.ptr, 0, 2, 0, mappedCb), "Map(constantBuffer)")
+        checkHr(ctx.callInt(14, cb.ptr, 0, 4 /* WRITE_DISCARD */, 0, mappedCb), "Map(constantBuffer)")
         val cbPtr = mappedCb.getPointer(0) ?: throw IllegalStateException("Map 返回空指针")
         cbPtr.setFloat(0, swapWidth.toFloat())
         cbPtr.setFloat(4, swapHeight.toFloat())
