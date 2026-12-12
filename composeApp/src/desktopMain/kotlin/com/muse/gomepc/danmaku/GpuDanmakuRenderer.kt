@@ -409,7 +409,7 @@ class GpuDanmakuRenderer(
             val swapOut = PointerByReference()
             checkHr(
                 factory.callInt(
-                    14, dev.ptr, Pointer.createConstant(hwnd), desc,
+                    15, dev.ptr, Pointer.createConstant(hwnd), desc,
                     Pointer.NULL, Pointer.NULL, swapOut
                 ),
                 "CreateSwapChainForHwnd"
@@ -418,6 +418,8 @@ class GpuDanmakuRenderer(
             val swap2 = swap1.queryInterface(guidMemory("a8be2ac4-199f-4946-b331-79599fb98de7"))
             swap1.release()
             swapChain = swap2 ?: throw IllegalStateException("QueryInterface IDXGISwapChain2 失败")
+            // 禁止 DXGI 的 Alt+Enter 全屏切换（全屏由 App 自己管）：IDXGIFactory::MakeWindowAssociation=8
+            try { factory.callInt(8, Pointer.createConstant(hwnd), 2 /* DXGI_MWA_NO_ALT_ENTER */) } catch (_: Throwable) { }
         } finally {
             factory?.release()
             adapter?.release()
@@ -428,11 +430,9 @@ class GpuDanmakuRenderer(
         swapHeight = h
         clientWidth = w
         clientHeight = h
-        // 禁止 DXGI 的 Alt+Enter 全屏切换（全屏由 App 自己管）
-        try { swapChain?.callInt(6, 0, Pointer.NULL) } catch (_: Throwable) { }
         // 帧延迟 1 + waitable object：渲染线程等它与 vsync 对齐
-        try { swapChain?.callInt(27, 1) } catch (_: Throwable) { }
-        frameLatencyHandle = try { swapChain?.callPtr(29) } catch (_: Throwable) { null }
+        try { swapChain?.callInt(31, 1) } catch (_: Throwable) { }
+        frameLatencyHandle = try { swapChain?.callPtr(33) } catch (_: Throwable) { null }
         createBackBufferViews()
     }
 
@@ -441,7 +441,7 @@ class GpuDanmakuRenderer(
         val dev = device ?: throw IllegalStateException("device 不存在")
         val bufOut = PointerByReference()
         checkHr(
-            swap.callInt(5, 0, guidMemory("6f15aaf2-d208-4e89-9ab4-489535d34f9c"), bufOut),
+            swap.callInt(9, 0, guidMemory("6f15aaf2-d208-4e89-9ab4-489535d34f9c"), bufOut),
             "IDXGISwapChain::GetBuffer"
         )
         backBuffer = ComPtr(bufOut.value ?: throw IllegalStateException("GetBuffer 返回空"))
@@ -1009,7 +1009,7 @@ class GpuDanmakuRenderer(
             backBuffer?.release(); backBuffer = null
             offscreenSrv?.release(); offscreenSrv = null
             offscreenTex?.release(); offscreenTex = null
-            val hr = swap.callInt(9, 2, w, h, 0, 0x40)
+            val hr = swap.callInt(13, 2, w, h, 0, 0x40)
             checkHr(hr, "ResizeBuffers(${w}x$h)")
             swapWidth = w
             swapHeight = h
@@ -1242,7 +1242,7 @@ class GpuDanmakuRenderer(
             }
         }
 
-        val hr = swap.callInt(4, 1, 0) // Present(1, 0)：vsync 对齐
+        val hr = swap.callInt(8, 1, 0) // Present(1, 0)：vsync 对齐
         if (hr == DXGI_STATUS_OCCLUDED) {
             // 窗口被遮挡/最小化：不是错误；待报告的 swap 保留到真正上屏
             return false
