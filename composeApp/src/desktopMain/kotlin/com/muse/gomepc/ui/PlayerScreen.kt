@@ -1486,7 +1486,7 @@ fun PlayerScreen(
                         Box(
                             Modifier
                                 .clip(RoundedCornerShape(8.dp))
-                                .background(GomeTheme.Accent)
+                                .background(Color(0xFF2F6FED))
                                 .clickable { retryPlayback() }
                                 .padding(horizontal = 24.dp, vertical = 10.dp),
                             contentAlignment = Alignment.Center

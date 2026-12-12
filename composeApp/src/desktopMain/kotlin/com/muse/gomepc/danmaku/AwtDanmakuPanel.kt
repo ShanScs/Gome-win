@@ -106,12 +106,29 @@ private set
 
 // P2-D4：Timer 持有引用，可 stop()/removeNotify() 停，避免面板移除后空转。
 private var timer: Timer? = null
+// 高精度可等待定时器驱动：driving 表示驱动在跑（看门狗据此判断）；
+// tickPending 做合并，界面线程忙时不积压 tick（最多一个待处理）。
+@Volatile private var driving = false
+@Volatile private var driverThread: Thread? = null
+private val tickPending = java.util.concurrent.atomic.AtomicBoolean(false)
+@Volatile private var waitableHandle: com.sun.jna.Pointer? = null
 
 /** P2-D4：停止驱动 Timer（面板移除 / 窗口销毁时调用）。 */
 fun stop() {
 try { watchdogFuture?.cancel(false) } catch (_: Throwable) {}
 watchdogFuture = null
-if (timer != null) com.muse.gomepc.player.DebugLog.d("Danmaku", "面板 Timer 已停止")
+val wasDriving = driving
+driving = false
+// 驱动线程用有限超时等待（100ms），driving=false 后自行醒来退出并关句柄；
+// 这里 join 等它退出，避免紧接着 startTimer 重启时新旧两个驱动并存。
+// 不在等待中途 CloseHandle——别的线程正 WaitForSingleObject 时关句柄是未定义行为。
+val th = driverThread
+driverThread = null
+waitableHandle = null
+if (th != null && th !== Thread.currentThread()) {
+try { th.join(500) } catch (_: Throwable) {}
+}
+if (wasDriving) com.muse.gomepc.player.DebugLog.d("Danmaku", "面板 Timer 已停止")
 try { timer?.stop()} catch (_: Throwable) {}
 timer = null
 }
@@ -464,7 +481,7 @@ return bi
 
 /** 启动驱动 Timer（timer == null 时才建，避免重复）。removeNotify 停掉后若面板被重新挂上，addNotify 会调它重建，避免 Timer 停了就再也不动、弹幕永远不显示。 */
 private fun startTimer() {
-if (timer != null) return
+if (driving) return
 com.muse.gomepc.player.DebugLog.d("Danmaku", "面板 Timer 已启动（panel#${System.identityHashCode(this@AwtDanmakuPanel)} engine#${System.identityHashCode(engine)}）")
 // 帧统计清零：重建 Timer 后第一帧间隔无意义（可能跨越长时间停顿），不计入统计。
 lastFrameNs = 0L
@@ -482,8 +499,21 @@ tickStatTotalMs = 0.0
 paintStatCount = 0L
 paintStatTotalMs = 0.0
 paintStatMaxMs = 0.0
-// 30fps 驱动；无弹幕/未启用时不重绘，避免透明 JWindow 空转拖慢 DWM 合成
-val t = Timer(33) {
+// 30fps 驱动：优先 Windows 高精度可等待定时器（真 33ms），不可用回退 Swing Timer。
+// Swing Timer(33) 在 Windows 上被 15.625ms 量化成约 47ms（timeBeginPeriod 自 Win10 2004 起
+// 不再让普通定时器按 1ms 跑），弹幕只有约 21 帧、步进大；高精度可等待定时器不受此限。
+driving = true
+if (!startWaitableDriver()) {
+val t = Timer(33) { tick() }
+timer = t
+t.start()
+com.muse.gomepc.player.DebugLog.d("Danmaku", "面板驱动：Swing Timer 33ms（高精度定时器不可用，回退）")
+}
+startWatchdog()
+}
+
+/** 每帧 tick（界面线程执行）：帧统计、拉进度、step、预取光栅化、脏区重绘。 */
+private fun tick() {
 // 帧时间统计：每 tick 记一次帧间隔（当前时间 - 上一帧时间，nanoTime 计时）。
 // 放在 tick 最开头，统计的是帧与帧之间的真实间隔（含上一 tick 的执行耗时 + EDT 等待）。
 // 本 tick 的真实间隔（秒）：tick 抖动时步进按真实间隔走，否则位移按固定 0.033 前进、
@@ -643,9 +673,56 @@ wantVisible = false
 tickStatCount++
 tickStatTotalMs += (System.nanoTime() - frameNowNs) / 1_000_000.0
 }
-timer = t
-t.start()
-startWatchdog()
+
+/**
+* 启动高精度可等待定时器驱动线程：每 33ms 唤醒一次，把 tick 投递到界面线程（合并积压）。
+* 成功返回 true；非 Windows / API 不可用 / 任何异常返回 false，调用方回退 Swing Timer。
+*/
+private fun startWaitableDriver(): Boolean {
+return try {
+val os = System.getProperty("os.name").lowercase()
+if (!os.contains("win")) return false
+val k32 = Kernel32Timer.INSTANCE
+// CREATE_WAITABLE_TIMER_HIGH_RESOLUTION = 0x00000002；TIMER_ALL_ACCESS = 0x1F0003
+val handle = k32.CreateWaitableTimerExW(null, null, 0x00000002, 0x1F0003)
+if (handle == null || handle == com.sun.jna.Pointer.NULL) return false
+// 首次到期：相对时间 -1（100ns 单位，约立即），周期 33ms。
+val due = com.sun.jna.Memory(8)
+due.setLong(0, -1L)
+if (!k32.SetWaitableTimer(handle, due, 33, null, null, false)) {
+try { k32.CloseHandle(handle) } catch (_: Throwable) {}
+return false
+}
+waitableHandle = handle
+val th = Thread({
+try {
+while (driving) {
+// 有限超时 100ms：正常时定时器每 33ms 信号唤醒；stop() 置 driving=false 后
+// 最多 100ms 醒来退出，不靠关句柄打断等待（那是未定义行为）。
+val r = try { k32.WaitForSingleObject(handle, 100) } catch (_: Throwable) { -1 }
+if (!driving) break
+if (r == 258) continue // WAIT_TIMEOUT：没信号，回去查 driving
+if (r != 0) break // WAIT_FAILED 等：退出，靠看门狗重启
+if (tickPending.compareAndSet(false, true)) {
+javax.swing.SwingUtilities.invokeLater {
+tickPending.set(false)
+if (driving) tick()
+}
+}
+}
+} finally {
+try { k32.CancelWaitableTimer(handle) } catch (_: Throwable) {}
+try { k32.CloseHandle(handle) } catch (_: Throwable) {}
+}
+}, "DanmakuTimer")
+th.isDaemon = true
+driverThread = th
+th.start()
+com.muse.gomepc.player.DebugLog.d("Danmaku", "面板驱动：高精度可等待定时器 33ms")
+true
+} catch (_: Throwable) {
+false
+}
 }
 
 private fun startWatchdog() {
@@ -653,7 +730,7 @@ if (watchdogFuture != null) return
 watchdogFuture = watchdogExecutor.scheduleWithFixedDelay({
 try {
 val lt = lastTickMs
-if (timer != null && lt > 0L && System.currentTimeMillis() - lt > 12_000 && !stallReported) {
+if (driving && lt > 0L && System.currentTimeMillis() - lt > 12_000 && !stallReported) {
 stallReported = true
 com.muse.gomepc.player.DebugLog.d("Danmaku", "面板 tick 停摆：已 ${System.currentTimeMillis() - lt}ms 无 tick（engine#${System.identityHashCode(engine)}），尝试重启 Timer")
 javax.swing.SwingUtilities.invokeLater {
@@ -683,10 +760,11 @@ val g2 = g as Graphics2D
 // 文本渲染提示：灰度抗锯齿 + 高质量 + 分数度量 + 双线性插值（位图缩放）。
 // LCD 子像素抗锯齿在透明/视频背景上会镶边，不用。
 g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
-g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_QUALITY)
+// 弹幕位图是按设备像素渲染、1:1 贴图的，不需要插值：双线性缩放每帧对约 20 张位图做
+// 软件重采样，弹幕密时 paint 10–22ms 的大头。用最近邻 + 速度优先，1:1 贴图下画质不变。
+g2.setRenderingHint(RenderingHints.KEY_RENDERING, RenderingHints.VALUE_RENDER_SPEED)
 g2.setRenderingHint(RenderingHints.KEY_FRACTIONALMETRICS, RenderingHints.VALUE_FRACTIONALMETRICS_ON)
-// 弹幕位图缩放走双线性：双三次在缩放显示下每帧对约 20 张位图做缩放绘制，开销过大且移动文字看不出差别。
-g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR)
 // HiDPI 设备像素比：字形缓存按设备像素渲染，否则 1x 位图被放大到 125%/150% 缩放屏上会模糊。
 val devScale = try { (graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0).toFloat() } catch (_: Throwable) { 1f }
 .let { if (it.isFinite() && it >= 1f) it.coerceAtMost(4f) else 1f }
@@ -767,5 +845,38 @@ g2.drawImage(img, at, null)
 } catch (_: Throwable) {}
 }
 recordPaintMs(paintStartNs)
+}
+}
+
+/**
+* Windows 高精度可等待定时器（kernel32）。CREATE_WAITABLE_TIMER_HIGH_RESOLUTION 自
+* Win10 1803 起可用，不受系统 15.625ms 定时粒度量化，能真按 33ms 周期唤醒。
+* 只在 Windows 上经 startWaitableDriver 触达，非 Windows 不加载。
+*/
+private interface Kernel32Timer : com.sun.jna.win32.StdCallLibrary {
+fun CreateWaitableTimerExW(
+lpTimerAttributes: com.sun.jna.Pointer?,
+lpTimerName: com.sun.jna.WString?,
+dwFlags: Int,
+dwDesiredAccess: Int
+): com.sun.jna.Pointer?
+
+fun SetWaitableTimer(
+hTimer: com.sun.jna.Pointer,
+lpDueTime: com.sun.jna.Pointer,
+lPeriod: Int,
+pfnCompletionRoutine: com.sun.jna.Pointer?,
+lpArgToCompletionRoutine: com.sun.jna.Pointer?,
+fResume: Boolean
+): Boolean
+
+fun WaitForSingleObject(hHandle: com.sun.jna.Pointer, dwMilliseconds: Int): Int
+
+fun CancelWaitableTimer(hTimer: com.sun.jna.Pointer): Boolean
+
+fun CloseHandle(hObject: com.sun.jna.Pointer): Boolean
+
+companion object {
+val INSTANCE: Kernel32Timer = com.sun.jna.Native.load("kernel32", Kernel32Timer::class.java)
 }
 }
