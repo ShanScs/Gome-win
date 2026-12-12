@@ -9,6 +9,8 @@ import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
@@ -66,10 +68,16 @@ fun FrostedCardSurface(
                 .clip(shape)
                 .background(GomeTheme.DialogBg)
                 .border(1.dp, GomeTheme.GlassStroke, shape)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) { }
+                // 只吞没被子控件消费的点击（防穿透到遮罩关卡），不跟子控件抢点击：
+                // 父级 clickable 会和卡内分类/按钮的 clickable 竞争，导致卡内点不动
+                .pointerInput(Unit) {
+                    awaitPointerEventScope {
+                        while (true) {
+                            val event = awaitPointerEvent(PointerEventPass.Final)
+                            event.changes.forEach { if (!it.isConsumed) it.consume() }
+                        }
+                    }
+                }
         ) {
             // 顶部高光渐变（玻璃质感）
             Box(
