@@ -192,6 +192,12 @@ object GomeTheme {
     /** 磨砂玻璃顶部高光 */
     val GlassHighlight: Color
         get() = if (glassDark) Color(0x1FFFFFFF) else Color(0x66FFFFFF)
+    /** 玻璃卡内强调色（效果图天蓝）：深玻璃天蓝、浅玻璃原版蓝；渐变深色态 Accent 为白不能用 */
+    val GlassAccent: Color
+        get() = if (glassDark) Color(0xFF38BDF8) else Color(0xFF2F6FED)
+    /** 真磨砂（背景已模糊）时压在模糊层上的 tint：比 DialogBg 透得多，模糊海报透得出来 */
+    val GlassTint: Color
+        get() = if (modern) Color(0x661C2027) else if (gradientDark) Color(0x661E242C) else Color(0x59FFFFFF)
 }
 
 /** 红心 vector 图标（对齐 Android ic_heart_red，#F44336） */
@@ -1673,23 +1679,30 @@ fun ServerPopupContent(
     Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(20.dp)) {
             Text(
                 "服务器",
-                fontSize = 18.sp,
+                fontSize = 20.sp,
                 fontWeight = FontWeight.Bold,
                 color = GomeTheme.DialogText,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
             )
-            // 媒体库排序行
+            // 媒体库排序行（玻璃小行 + 圆形箭头，效果图同款）
             Row(
                 Modifier.fillMaxWidth().height(48.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000))
                     .clickable { onSortClick() }
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("媒体库排序", fontSize = 16.sp, color = GomeTheme.DialogText, modifier = Modifier.weight(1f))
-                Text("›", fontSize = 20.sp, color = if (GomeTheme.modern) Color(0xFF63666D) else Color(0xFFC7C7CC))
+                Text("媒体库排序", fontSize = 15.sp, color = GomeTheme.DialogText, modifier = Modifier.weight(1f))
+                Box(
+                    Modifier.size(26.dp).clip(CircleShape)
+                        .background(if (GomeTheme.glassDark) Color(0x33FFFFFF) else Color(0x1A000000)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("›", fontSize = 16.sp, color = GomeTheme.DialogSubText)
+                }
             }
-            Box(Modifier.fillMaxWidth().height(1.dp).background(GomeTheme.Divider))
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(12.dp))
             // 切换服务器失败提示（失败不跳首页，旧配置已回滚）
             if (switchError != null) {
                 Text(
@@ -1706,11 +1719,12 @@ fun ServerPopupContent(
             ) {
                 itemsIndexed(servers, key = { index, server -> "${server.key()}#$index" }) { _, server ->
                     val isCurrent = Prefs.serverName == server.name
+                    val stat = Prefs.getServerStats()[server.key()] ?: Prefs.ServerStat()
                     ServerCard(
                         server = server,
-                        movies = 0,
-                        series = 0,
-                        lastUsed = 0L,
+                        movies = stat.movies,
+                        series = stat.series,
+                        lastUsed = stat.lastUsed,
                         isCurrent = isCurrent,
                         onClick = {
                             if (switching) return@ServerCard
@@ -1740,14 +1754,16 @@ fun ServerPopupContent(
                     )
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                Text(
-                    "取消",
-                    fontSize = 16.sp,
-                    color = GomeTheme.Accent,
-                    modifier = Modifier.clickable { onDismiss() }.padding(8.dp)
-                )
+            Spacer(Modifier.height(12.dp))
+            // 底部全宽取消（效果图同款）
+            Box(
+                Modifier.fillMaxWidth().height(46.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000))
+                    .clickable { onDismiss() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("取消", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText)
             }
         }
 }
@@ -1786,7 +1802,13 @@ private fun ServerCard(
                     radius = 1200f
                 )
             )
-            .then(if (GomeTheme.modern) Modifier.border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(24.dp)) else Modifier)
+            .then(
+                when {
+                    isCurrent && LocalGlassCard.current -> Modifier.border(1.5.dp, GomeTheme.GlassAccent, RoundedCornerShape(24.dp))
+                    GomeTheme.modern -> Modifier.border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(24.dp))
+                    else -> Modifier
+                }
+            )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(10.dp)
     ) {
@@ -3088,6 +3110,29 @@ fun SettingsScreen(
     // 用 refreshTick 触发重组刷新显示值
     refreshTick.let { }
     var selectedTab by remember { mutableStateOf(0) }
+    if (compact) {
+        CompactSettingsCard(
+            selectedTab = selectedTab,
+            onTabSelect = { selectedTab = it },
+            onClose = onClose,
+            onServerSelected = onServerSelected,
+            onLogout = onLogout,
+            decodeLabel = decodeLabel(),
+            cacheLabel = cacheLabel(),
+            danmakuLabel = danmakuLabel(),
+            themeLabel = themeLabel(),
+            dockLabel = dockLabel(),
+            animLabel = animLabel(),
+            onDecode = { showDecodeDialog = true },
+            onCache = { showCacheDialog = true },
+            onDanmaku = { showDanmakuDialog = true },
+            onTheme = { showThemeDialog = true },
+            onDock = { showDockDialog = true },
+            onAnimation = { showAnimationDialog = true },
+            onAbout = { showAboutDialog = true }
+        )
+        return
+    }
     Row(
         if (compact) Modifier.fillMaxWidth().heightIn(max = 600.dp).padding(16.dp)
         else Modifier.fillMaxSize().background(if (GomeTheme.modern) GomeTheme.Bg else Color(0xFFF2F1F6))
@@ -3267,6 +3312,464 @@ fun SettingsScreen(
             }
         }
     }
+    }
+}
+
+// ===== compact 磨砂玻璃设置卡（效果图排版）：标题行 + 左侧图标栏 + 右侧行式内容 =====
+
+private data class GlassTabMeta(val label: String, val title: String, val desc: String)
+
+private val GLASS_TABS = listOf(
+    GlassTabMeta("服务器", "服务器", "点选即可切换，切换后直接登录，不用重新输入密码。"),
+    GlassTabMeta("播放", "播放", "解码、缓存与弹幕"),
+    GlassTabMeta("界面", "界面", "主题与动画"),
+    GlassTabMeta("字幕", "字幕", "字幕相关设置"),
+    GlassTabMeta("网络", "网络", "网络相关设置"),
+    GlassTabMeta("关于", "关于", "版本信息")
+)
+
+/** 分类图标（Canvas 线条绘制，效果图同款：服务器/播放/界面/字幕/网络/关于） */
+@Composable
+private fun GlassTabIcon(index: Int, color: Color) {
+    Canvas(Modifier.size(22.dp)) {
+        val w = size.width; val h = size.height
+        val stroke = Stroke(width = w * 0.09f)
+        when (index) {
+            0 -> { // 服务器：两层机箱 + 指示点
+                drawRoundRect(color, Offset(w * 0.14f, h * 0.16f), androidx.compose.ui.geometry.Size(w * 0.72f, h * 0.30f), androidx.compose.ui.geometry.CornerRadius(w * 0.08f), style = stroke)
+                drawRoundRect(color, Offset(w * 0.14f, h * 0.56f), androidx.compose.ui.geometry.Size(w * 0.72f, h * 0.30f), androidx.compose.ui.geometry.CornerRadius(w * 0.08f), style = stroke)
+                drawCircle(color, w * 0.055f, Offset(w * 0.28f, h * 0.31f))
+                drawCircle(color, w * 0.055f, Offset(w * 0.28f, h * 0.71f))
+            }
+            1 -> { // 播放：圆 + 三角
+                drawCircle(color, w * 0.40f, Offset(w / 2, h / 2), style = stroke)
+                val p = androidx.compose.ui.graphics.Path().apply {
+                    moveTo(w * 0.42f, h * 0.34f); lineTo(w * 0.42f, h * 0.66f); lineTo(w * 0.68f, h * 0.50f); close()
+                }
+                drawPath(p, color)
+            }
+            2 -> { // 界面：窗口 + 顶栏
+                drawRoundRect(color, Offset(w * 0.12f, h * 0.18f), androidx.compose.ui.geometry.Size(w * 0.76f, h * 0.64f), androidx.compose.ui.geometry.CornerRadius(w * 0.08f), style = stroke)
+                drawLine(color, Offset(w * 0.12f, h * 0.38f), Offset(w * 0.88f, h * 0.38f), strokeWidth = w * 0.09f)
+            }
+            3 -> { // 字幕：框 + 两行字幕线
+                drawRoundRect(color, Offset(w * 0.10f, h * 0.24f), androidx.compose.ui.geometry.Size(w * 0.80f, h * 0.52f), androidx.compose.ui.geometry.CornerRadius(w * 0.08f), style = stroke)
+                drawLine(color, Offset(w * 0.24f, h * 0.50f), Offset(w * 0.76f, h * 0.50f), strokeWidth = w * 0.09f)
+                drawLine(color, Offset(w * 0.34f, h * 0.64f), Offset(w * 0.66f, h * 0.64f), strokeWidth = w * 0.09f)
+            }
+            4 -> { // 网络：wifi 弧 + 点
+                drawArc(color, 215f, 110f, false, Offset(w * 0.08f, h * 0.10f), androidx.compose.ui.geometry.Size(w * 0.84f, h * 0.84f), style = stroke)
+                drawArc(color, 215f, 110f, false, Offset(w * 0.24f, h * 0.26f), androidx.compose.ui.geometry.Size(w * 0.52f, h * 0.52f), style = stroke)
+                drawCircle(color, w * 0.07f, Offset(w / 2, h * 0.74f))
+            }
+            else -> { // 关于：圆 + i
+                drawCircle(color, w * 0.40f, Offset(w / 2, h / 2), style = stroke)
+                drawCircle(color, w * 0.06f, Offset(w / 2, h * 0.34f))
+                drawLine(color, Offset(w / 2, h * 0.46f), Offset(w / 2, h * 0.68f), strokeWidth = w * 0.10f)
+            }
+        }
+    }
+}
+
+@Composable
+private fun CompactSettingsCard(
+    selectedTab: Int,
+    onTabSelect: (Int) -> Unit,
+    onClose: () -> Unit,
+    onServerSelected: () -> Unit,
+    onLogout: () -> Unit,
+    decodeLabel: String,
+    cacheLabel: String,
+    danmakuLabel: String,
+    themeLabel: String,
+    dockLabel: String,
+    animLabel: String,
+    onDecode: () -> Unit,
+    onCache: () -> Unit,
+    onDanmaku: () -> Unit,
+    onTheme: () -> Unit,
+    onDock: () -> Unit,
+    onAnimation: () -> Unit,
+    onAbout: () -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 16.dp)) {
+        // 标题行：设置 + 版本小字 + 右上圆形关闭
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("设置", fontSize = 23.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText)
+                Text(
+                    "Gome PC · ${AppVersion.NAME}",
+                    fontSize = 12.sp,
+                    color = GomeTheme.DialogSubText,
+                    modifier = Modifier.padding(top = 2.dp)
+                )
+            }
+            Box(
+                Modifier.size(34.dp)
+                    .clip(CircleShape)
+                    .background(if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000))
+                    .clickable { onClose() },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("✕", fontSize = 15.sp, color = GomeTheme.DialogText)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+        Row(Modifier.fillMaxWidth()) {
+            // 左侧窄图标栏：图标在上、文字在下，选中圆角高亮+强调色
+            Column(
+                Modifier.width(60.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                GLASS_TABS.forEachIndexed { i, tab ->
+                    val sel = i == selectedTab
+                    val tint = if (sel) GomeTheme.GlassAccent else GomeTheme.DialogSubText
+                    Column(
+                        Modifier.fillMaxWidth()
+                            .padding(vertical = 2.dp)
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(
+                                if (sel) (if (GomeTheme.glassDark) Color(0x2EFFFFFF) else Color(0x1A2F6FED))
+                                else Color.Transparent
+                            )
+                            .clickable { onTabSelect(i) }
+                            .padding(vertical = 8.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        GlassTabIcon(i, tint)
+                        Text(
+                            tab.label,
+                            fontSize = 12.sp,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                            color = tint,
+                            modifier = Modifier.padding(top = 3.dp)
+                        )
+                    }
+                }
+                Text(
+                    "GOME",
+                    fontSize = 10.sp,
+                    color = GomeTheme.DialogSubText,
+                    modifier = Modifier.padding(top = 18.dp)
+                )
+            }
+            Spacer(Modifier.width(6.dp))
+            Box(Modifier.width(1.dp).height(380.dp).background(GomeTheme.Divider))
+            Spacer(Modifier.width(14.dp))
+            // 右侧内容：分类标题 + 说明 + 行式列表（高度按内容收，上限内滚动）
+            Column(Modifier.weight(1f)) {
+                val meta = GLASS_TABS[selectedTab]
+                Text(meta.title, fontSize = 19.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText)
+                Text(
+                    meta.desc,
+                    fontSize = 12.sp,
+                    color = GomeTheme.DialogSubText,
+                    modifier = Modifier.padding(top = 3.dp, bottom = 10.dp)
+                )
+                when (selectedTab) {
+                    0 -> CompactServerTab(onServerSelected, onLogout)
+                    1 -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+                        item {
+                            SettingCard {
+                                SettingRowVector("解码", Color(0xFF2F7CF6), SETTING_ICON_DECODE, value = decodeLabel, showDivider = true, onClick = onDecode)
+                                SettingRowVector("缓存", Color(0xFFFF9F0A), SETTING_ICON_CACHE, value = cacheLabel, showDivider = true, onClick = onCache)
+                                SettingRowVector("弹幕", Color(0xFF34C759), SETTING_ICON_DANMAKU, value = danmakuLabel, showDivider = false, onClick = onDanmaku)
+                            }
+                        }
+                    }
+                    2 -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+                        item {
+                            SettingCard {
+                                SettingRowVector("主题", Color(0xFF0A84FF), SETTING_ICON_ANIM, value = themeLabel, showDivider = true, onClick = onTheme)
+                                SettingRowVector("dock", Color(0xFF5AC8FA), SETTING_ICON_DOCK, value = dockLabel, showDivider = true, onClick = onDock)
+                                SettingRowVector("动画", Color(0xFFAF52DE), SETTING_ICON_ANIM, value = animLabel, showDivider = false, onClick = onAnimation)
+                            }
+                        }
+                    }
+                    3 -> Text("暂无字幕相关设置", fontSize = 14.sp, color = GomeTheme.DialogSubText, modifier = Modifier.padding(vertical = 16.dp))
+                    4 -> Text("暂无网络相关设置", fontSize = 14.sp, color = GomeTheme.DialogSubText, modifier = Modifier.padding(vertical = 16.dp))
+                    else -> LazyColumn(Modifier.fillMaxWidth().heightIn(max = 520.dp)) {
+                        item {
+                            SettingCard {
+                                SettingRowVector("关于", Color(0xFF8E8E93), null, iconText = "i", value = AppVersion.DISPLAY, showDivider = false, onClick = onAbout)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** compact 行：标题+说明，右侧开关或值› */
+@Composable
+private fun CompactSettingRow(
+    title: String,
+    desc: String,
+    value: String? = null,
+    checked: Boolean? = null,
+    onCheckedChange: ((Boolean) -> Unit)? = null,
+    onClick: (() -> Unit)? = null
+) {
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            .padding(vertical = 11.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText)
+            Text(desc, fontSize = 12.sp, color = GomeTheme.DialogSubText, modifier = Modifier.padding(top = 2.dp))
+        }
+        if (checked != null) {
+            Switch(
+                checked = checked,
+                onCheckedChange = onCheckedChange,
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedThumbColor = Color.White,
+                    checkedTrackColor = GomeTheme.GlassAccent,
+                    uncheckedThumbColor = Color.White,
+                    uncheckedTrackColor = if (GomeTheme.glassDark) Color(0x40FFFFFF) else Color(0x33000000)
+                )
+            )
+        } else if (value != null) {
+            Text(value, fontSize = 14.sp, color = GomeTheme.DialogSubText)
+            Text(" ›", fontSize = 16.sp, color = GomeTheme.DialogSubText)
+        }
+    }
+}
+
+/** compact 服务器分类：行式服务器列表 + 添加按钮 + 登录分组 + 退出登录（效果图） */
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun CompactServerTab(
+    onServerSelected: () -> Unit,
+    onLogout: () -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var switching by remember { mutableStateOf(false) }
+    var servers by remember { mutableStateOf(Prefs.getServers()) }
+    var switchError by remember { mutableStateOf<String?>(null) }
+    var showAddDialog by remember { mutableStateOf(false) }
+    var serverToEdit by remember { mutableStateOf<ServerEntry?>(null) }
+    var showSetPin by remember { mutableStateOf(false) }
+    var showVerifyPin by remember { mutableStateOf(false) }
+    var showLockManage by remember { mutableStateOf(false) }
+    var showTimeoutDialog by remember { mutableStateOf(false) }
+    var autoLogin by remember { mutableStateOf(Prefs.autoLogin) }
+    var pinSet by remember { mutableStateOf(Prefs.appLockPin.isNotEmpty()) }
+    var timeoutSec by remember { mutableStateOf(Prefs.connectTimeoutSec) }
+
+    fun refresh() { servers = Prefs.getServers() }
+
+    LazyColumn(Modifier.fillMaxWidth().heightIn(max = 540.dp)) {
+        if (switchError != null) {
+            item {
+                Text(
+                    switchError!!,
+                    fontSize = 13.sp,
+                    color = Color(0xFFFF453A),
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
+                )
+            }
+        }
+        itemsIndexed(servers, key = { index, server -> "${server.key()}#$index" }) { _, server ->
+            val isCurrent = Prefs.serverName == server.name
+            Column {
+                Row(
+                    Modifier.fillMaxWidth()
+                        .combinedClickable(
+                            onClick = {
+                                if (switching) return@combinedClickable
+                                val isSame = server.host == Prefs.host &&
+                                    server.port == Prefs.port &&
+                                    server.path == Prefs.path &&
+                                    server.username == Prefs.username
+                                if (isSame && Prefs.isLoggedIn()) {
+                                    onServerSelected()
+                                    return@combinedClickable
+                                }
+                                switching = true
+                                scope.launch {
+                                    val errMsg = trySwitchServer(server)
+                                    switching = false
+                                    if (errMsg == null) onServerSelected()
+                                    else switchError = "切换失败：$errMsg"
+                                }
+                            },
+                            onLongClick = { serverToEdit = server }
+                        )
+                        .padding(vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    // 左侧状态点：当前绿点，非当前空心圈
+                    Box(
+                        Modifier.size(18.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        if (isCurrent) {
+                            Box(Modifier.size(18.dp).clip(CircleShape).background(Color(0x3334C759)))
+                            Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF34C759)))
+                        } else {
+                            Box(
+                                Modifier.size(11.dp).clip(CircleShape)
+                                    .border(1.5.dp, GomeTheme.DialogSubText, CircleShape)
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            server.name.ifEmpty { server.host },
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = if (isCurrent) GomeTheme.GlassAccent else GomeTheme.DialogText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            server.host + if (isCurrent) " · 已连接" else "",
+                            fontSize = 12.sp,
+                            color = GomeTheme.DialogSubText,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(top = 2.dp)
+                        )
+                    }
+                    if (isCurrent) {
+                        Text("✓", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = GomeTheme.GlassAccent)
+                    }
+                    // 编辑入口（编辑弹窗内含删除/备用线路/改密码/换图标）
+                    Box(
+                        Modifier.size(32.dp).clickable { serverToEdit = server },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text("›", fontSize = 20.sp, color = GomeTheme.DialogSubText)
+                    }
+                }
+                Box(Modifier.fillMaxWidth().padding(start = 28.dp).height(1.dp).background(GomeTheme.Divider))
+            }
+        }
+        item {
+            // 全宽添加服务器按钮
+            Box(
+                Modifier.fillMaxWidth().padding(top = 14.dp).height(46.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000))
+                    .border(1.dp, GomeTheme.GlassStroke, RoundedCornerShape(12.dp))
+                    .clickable { showAddDialog = true },
+                contentAlignment = Alignment.Center
+            ) {
+                Text("＋  添加服务器", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText)
+            }
+            Text(
+                "登录",
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Bold,
+                color = GomeTheme.DialogSubText,
+                modifier = Modifier.padding(top = 20.dp, bottom = 2.dp)
+            )
+            CompactSettingRow(
+                title = "启动时自动登录",
+                desc = "打开 Gome 直接进入上次的服务器",
+                checked = autoLogin,
+                onCheckedChange = {
+                    autoLogin = it
+                    Prefs.autoLogin = it
+                }
+            )
+            Box(Modifier.fillMaxWidth().height(1.dp).background(GomeTheme.Divider))
+            CompactSettingRow(
+                title = "连接超时",
+                desc = "服务器无响应时等待多久",
+                value = "$timeoutSec 秒",
+                onClick = { showTimeoutDialog = true }
+            )
+            Box(Modifier.fillMaxWidth().height(1.dp).background(GomeTheme.Divider))
+            CompactSettingRow(
+                title = "应用锁",
+                desc = "打开 Gome 时输入 PIN",
+                value = if (pinSet) "已开启" else "未开启",
+                onClick = { if (pinSet) showVerifyPin = true else showSetPin = true }
+            )
+            Box(Modifier.fillMaxWidth().height(1.dp).background(GomeTheme.Divider))
+            Text(
+                "退出登录",
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Bold,
+                color = Color(0xFFFF453A),
+                modifier = Modifier.clickable { onLogout() }.padding(vertical = 16.dp)
+            )
+        }
+    }
+
+    if (showAddDialog) {
+        AddServerDialog(
+            onDismiss = { showAddDialog = false },
+            onAdded = { refresh(); showAddDialog = false }
+        )
+    }
+    val editTarget = serverToEdit
+    if (editTarget != null) {
+        AddServerDialog(
+            existing = editTarget,
+            onDismiss = { serverToEdit = null },
+            onAdded = { refresh(); serverToEdit = null }
+        )
+    }
+    if (showTimeoutDialog) {
+        val options = listOf(5, 10, 15, 30, 60)
+        SettingSingleChoiceDialog(
+            title = "连接超时",
+            options = options.map { "$it 秒" },
+            selected = options.indexOf(timeoutSec).coerceAtLeast(0),
+            onSelect = {
+                timeoutSec = options[it]
+                Prefs.connectTimeoutSec = options[it]
+                showTimeoutDialog = false
+            },
+            onDismiss = { showTimeoutDialog = false }
+        )
+    }
+    if (showSetPin) {
+        SetPinDialog(
+            onDismiss = { showSetPin = false },
+            onSet = { pin ->
+                Prefs.appLockPin = pin
+                pinSet = pin.isNotEmpty()
+                showSetPin = false
+            }
+        )
+    }
+    if (showVerifyPin) {
+        VerifyPinDialog(
+            title = "输入 PIN 以管理应用锁",
+            onDismiss = { showVerifyPin = false },
+            onVerified = {
+                showVerifyPin = false
+                showLockManage = true
+            }
+        )
+    }
+    if (showLockManage) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { showLockManage = false },
+            containerColor = GomeTheme.DialogBg,
+            titleContentColor = GomeTheme.DialogText,
+            textContentColor = GomeTheme.DialogText,
+            shape = RoundedCornerShape(20.dp),
+            title = { Text("应用锁已开启") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    Prefs.appLockPin = ""
+                    pinSet = false
+                    showLockManage = false
+                }) { Text("关闭应用锁") }
+            },
+            dismissButton = {
+                androidx.compose.material3.TextButton(onClick = { showLockManage = false }) { Text("取消") }
+            }
+        )
     }
 }
 

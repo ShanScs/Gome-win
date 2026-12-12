@@ -89,7 +89,7 @@ object YambyClient {
                 .build()
             chain.proceed(req)
         }
-        .connectTimeout(15, TimeUnit.SECONDS)
+        .connectTimeout(Prefs.connectTimeoutSec.toLong(), TimeUnit.SECONDS)
         .readTimeout(30, TimeUnit.SECONDS)
         .build()
 
@@ -192,7 +192,7 @@ object YambyClient {
                 val url = java.net.URL(u)
                 val c = (url.openConnection(Proxy.NO_PROXY) as java.net.HttpURLConnection).apply {
                     requestMethod = method
-                    connectTimeout = 15000
+                    connectTimeout = Prefs.connectTimeoutSec * 1000
                     readTimeout = 30000
                     if (body != null) doOutput = true
                     setRequestProperty(headerName, headerValue ?: authHeader())
@@ -686,7 +686,7 @@ object YambyClient {
             try {
                 val c = (java.net.URL(url(path)).openConnection(Proxy.NO_PROXY) as java.net.HttpURLConnection).apply {
                     requestMethod = if (active) "POST" else "DELETE"
-                    connectTimeout = 15000
+                    connectTimeout = Prefs.connectTimeoutSec * 1000
                     readTimeout = 30000
                     doOutput = active
                     setRequestProperty("Authorization", authHeader())
@@ -1007,7 +1007,7 @@ object YambyClient {
                     val url = java.net.URL(u)
                     val c = (url.openConnection(Proxy.NO_PROXY) as java.net.HttpURLConnection).apply {
                         requestMethod = "POST"
-                        connectTimeout = 15000
+                        connectTimeout = Prefs.connectTimeoutSec * 1000
                         readTimeout = 30000
                         doOutput = true
                         setRequestProperty("Authorization", authHeader())

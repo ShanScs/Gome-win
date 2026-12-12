@@ -440,6 +440,16 @@ object Prefs {
         get() = get("theme", "original")
         set(v) = put("theme", v)
 
+    /** 启动时自动登录，默认开；关掉后启动停在登录页（不清除已存登录态） */
+    var autoLogin: Boolean
+        get() = prefs.getBoolean("auto_login", true)
+        set(v) { prefs.putBoolean("auto_login", v); try { prefs.flush() } catch (_: Exception) {} }
+
+    /** 服务器连接超时（秒）：5/10/15/30/60，默认 15（原硬编码值） */
+    var connectTimeoutSec: Int
+        get() = prefs.getInt("connect_timeout_sec", 15).let { if (it in listOf(5, 10, 15, 30, 60)) it else 15 }
+        set(v) { prefs.putInt("connect_timeout_sec", v); try { prefs.flush() } catch (_: Exception) {} }
+
     /** 缓存开关，默认开 */
     var cacheEnabled: Boolean
         get() = prefs.getBoolean("cache_enabled", true)

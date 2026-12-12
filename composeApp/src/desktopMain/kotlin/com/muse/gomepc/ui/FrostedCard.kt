@@ -23,16 +23,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.rememberGraphicsLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
@@ -45,13 +57,18 @@ import androidx.compose.ui.unit.dp
  * 磨砂玻璃弹窗卡片（主窗口内 overlay 版）。
  *
  * Compose Desktop 的 Dialog 是独立窗口，做不了靠左、顶栏下方、透出底下海报；
- * 设置卡/服务器卡改成主窗口 Box 叠加层：半透明 tint + 顶部高光 + 描边 + 阴影近似磨砂玻璃
- * （桌面端无 backdrop 真模糊，tint 够透能看出底下海报，又保证文字可读）。
- * 二级弹窗（Dialog 窗口）共用同一套表面 [FrostedCardSurface] 统一外观。
+ * 设置卡/服务器卡改成主窗口 Box 叠加层：真 backdrop 模糊磨砂玻璃——
+ * Main 把主内容捕获进 [LocalBackdropLayer] 图形层，卡片表面把该层按卡片位置
+ * 偏移对齐、经 BlurEffect 模糊后裁剪到卡片圆角内绘制，再压半透明 tint。
+ * 二级弹窗（Dialog 独立窗口）拿不到主窗口 backdrop，共用同一表面但只有 tint，
+ * 无真模糊（窗口外内容不可捕获）。
  */
 
 /** 当前是否在磨砂玻璃卡片内（设置行/卡片等据此切换玻璃配色，全屏页不受影响） */
 val LocalGlassCard = staticCompositionLocalOf { false }
+
+/** 主内容捕获层（Main 在卡片打开期间把背景内容 record 进来）；null=无 backdrop（Dialog 窗口） */
+val LocalBackdropLayer = staticCompositionLocalOf<GraphicsLayer?> { null }
 
 /** 磨砂玻璃表面：阴影 + 圆角裁剪 + 半透明底 + 顶部高光 + 描边，吞掉点击防穿透到遮罩 */
 @Composable
@@ -61,12 +78,15 @@ fun FrostedCardSurface(
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(corner)
+    val backdrop = LocalBackdropLayer.current
+    val blurLayer = rememberGraphicsLayer()
+    var cardPos by remember { mutableStateOf(Offset.Zero) }
     CompositionLocalProvider(LocalGlassCard provides true) {
         Box(
             modifier = modifier
+                .onGloballyPositioned { cardPos = it.positionInRoot() }
                 .shadow(24.dp, shape)
                 .clip(shape)
-                .background(GomeTheme.DialogBg)
                 .border(1.dp, GomeTheme.GlassStroke, shape)
                 // 只吞没被子控件消费的点击（防穿透到遮罩关卡），不跟子控件抢点击：
                 // 父级 clickable 会和卡内分类/按钮的 clickable 竞争，导致卡内点不动
@@ -79,6 +99,26 @@ fun FrostedCardSurface(
                     }
                 }
         ) {
+            if (backdrop != null) {
+                // 真磨砂底：背景捕获层按卡片位置偏移对齐 + 24dp 模糊，裁剪在卡片圆角内
+                Box(
+                    Modifier.matchParentSize().drawWithContent {
+                        val r = 24.dp.toPx()
+                        blurLayer.renderEffect = BlurEffect(r, r, TileMode.Clamp)
+                        blurLayer.record {
+                            translate(-cardPos.x, -cardPos.y) {
+                                drawLayer(backdrop)
+                            }
+                        }
+                        drawLayer(blurLayer)
+                    }
+                )
+                // 模糊层上压 tint（透，保文字可读）
+                Box(Modifier.matchParentSize().background(GomeTheme.GlassTint))
+            } else {
+                // Dialog 独立窗口无 backdrop：半透明 tint 底
+                Box(Modifier.matchParentSize().background(GomeTheme.DialogBg))
+            }
             // 顶部高光渐变（玻璃质感）
             Box(
                 Modifier.matchParentSize().background(
@@ -113,12 +153,11 @@ fun FrostedOverlayCard(
     topBarHeight: Dp = 64.dp,
     content: @Composable () -> Unit
 ) {
-    // 遮罩：顶栏下方整片，点空白关闭；轻微压暗让玻璃更立体
+    // 透明点击层：顶栏下方整片，点空白关闭；不压暗背景（压暗会在顶栏下方形成横贯接缝线），磨砂只在卡片本身
     if (visible) {
         Box(
             Modifier.fillMaxSize()
                 .padding(top = topBarHeight)
-                .background(Color(0x1A000000))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,

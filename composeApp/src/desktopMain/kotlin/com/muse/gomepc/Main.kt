@@ -42,6 +42,7 @@ import com.muse.gomepc.ui.ResumeListScreen
 import com.muse.gomepc.ui.Screen
 import com.muse.gomepc.ui.SearchScreen
 import com.muse.gomepc.ui.FrostedOverlayCard
+import com.muse.gomepc.ui.LocalBackdropLayer
 import com.muse.gomepc.ui.LibSortContent
 import com.muse.gomepc.ui.ServerPopupContent
 import com.muse.gomepc.ui.SettingsScreen
@@ -238,7 +239,7 @@ fun GomeApp(
     onClose: () -> Unit = {}
 ) {
     // 登录态：Prefs 有 token 则直接进；演示模式开关（截图测试可用 -Dui.demo=true）
-    var loggedIn by remember { mutableStateOf(Prefs.isLoggedIn()) }
+    var loggedIn by remember { mutableStateOf(Prefs.isLoggedIn() && Prefs.autoLogin) }
     var demoMode by remember {
         mutableStateOf(System.getProperty("ui.demo", "false") == "true")
     }
@@ -475,8 +476,20 @@ fun GomeApp(
     if (GomeTheme.gradient && screen !is Screen.Home && screen !is Screen.Detail) {
         androidx.compose.runtime.SideEffect { GomeTheme.updateGradientLight(true) }
     }
+    // 真磨砂 backdrop：卡片打开期间把主内容捕获进图形层，卡片表面模糊绘制（关闭后停捕获，省性能）
+    val backdropLayer = androidx.compose.ui.graphics.rememberGraphicsLayer()
+    androidx.compose.runtime.CompositionLocalProvider(LocalBackdropLayer provides backdropLayer) {
     BoxWithConstraints(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
-        Box(Modifier.fillMaxSize()) {
+        Box(
+            Modifier.fillMaxSize().androidx.compose.ui.draw.drawWithContent {
+                if (overlayCard != null) {
+                    backdropLayer.record { this@drawWithContent.drawContent() }
+                    drawLayer(backdropLayer)
+                } else {
+                    drawContent()
+                }
+            }
+        ) {
             backgroundContent()
         }
         // 磨砂玻璃弹窗卡片层：在内容之上、标题栏之下（顶栏不被遮、始终可点，设置/服务器可直接互换）
@@ -525,5 +538,6 @@ fun GomeApp(
             modifier = Modifier.align(Alignment.TopCenter)
         )
         // Dock已删除（用户要求）
+    }
     }
 }
