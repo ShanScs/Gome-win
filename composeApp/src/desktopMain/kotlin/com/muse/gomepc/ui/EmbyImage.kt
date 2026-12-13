@@ -12,7 +12,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image as SkiaImage
 import java.security.MessageDigest
@@ -26,14 +30,58 @@ import java.security.MessageDigest
  */
 object EmbyImageLoader {
 
-    private const val MAX_CACHE = 120
+    // 缓存上限：条目 600 + 解码像素总量 256MB（宽*高*4），双上限 LRU 淘汰。
+    // 旧版上限 120 且每张图存 url+hash 两份键，实际只装约 60 张，首页海报远超 60 张，
+    // 轮播海报被挤出缓存、翻回来重新下载解码（「老在加载」真因）。
+    // 现在 hash 只做别名索引、不占条目名额；同一位图被多个 URL 引用只计一份字节。
+    private const val MAX_CACHE = 600
+    private const val MAX_CACHE_BYTES = 256L * 1024 * 1024
     private const val MAX_BYTES = 20 * 1024 * 1024
-    private val cache = object : LinkedHashMap<String, ImageBitmap>(MAX_CACHE, 0.75f, true) {
-        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, ImageBitmap>): Boolean {
-            return size > MAX_CACHE
+
+    private class CacheEntry(val bmp: ImageBitmap, val hashKey: String?)
+
+    // URL → 位图（accessOrder=true，get 即刷新 LRU 顺序）
+    private val cache = LinkedHashMap<String, CacheEntry>(256, 0.75f, true)
+    // 内容哈希 → 首个 URL（别名索引，不占条目名额）
+    private val hashIndex = HashMap<String, String>()
+    // 位图引用计数（按对象身份）：多 URL 共用同一位图时字节只计一份
+    private val bmpRefs = java.util.IdentityHashMap<ImageBitmap, Int>()
+    private var cacheBytes = 0L
+    private val lock = Any()
+
+    private fun bmpBytes(bmp: ImageBitmap): Long = bmp.width.toLong() * bmp.height.toLong() * 4L
+
+    /** 引用 +1；首次引用时计入字节总量。调用方须持 lock。 */
+    private fun retain(bmp: ImageBitmap) {
+        val n = bmpRefs[bmp] ?: 0
+        if (n == 0) cacheBytes += bmpBytes(bmp)
+        bmpRefs[bmp] = n + 1
+    }
+
+    /** 引用 -1；归零时扣回字节总量。调用方须持 lock。 */
+    private fun release(bmp: ImageBitmap) {
+        val n = (bmpRefs[bmp] ?: 1) - 1
+        if (n <= 0) {
+            bmpRefs.remove(bmp)
+            cacheBytes -= bmpBytes(bmp)
+        } else {
+            bmpRefs[bmp] = n
         }
     }
-    private val lock = Any()
+
+    /** 超上限时从最久未用开始淘汰（至少留 1 条，单图超限也不自淘汰）。调用方须持 lock。 */
+    private fun evictLocked() {
+        while (cache.size > 1 && (cache.size > MAX_CACHE || cacheBytes > MAX_CACHE_BYTES)) {
+            val it = cache.entries.iterator()
+            if (!it.hasNext()) break
+            val eldest = it.next()
+            it.remove()
+            eldest.value.hashKey?.let { hk ->
+                if (hashIndex[hk] == eldest.key) hashIndex.remove(hk)
+            }
+            release(eldest.value.bmp)
+        }
+    }
 
     // 加载失败日志节流：最多 5 秒记一行（带被压掉的计数），否则首页一片图失败就刷屏。
     // 之前所有失败都静默返回 null，日志里查不到图片为什么出不来。
@@ -51,9 +99,34 @@ object EmbyImageLoader {
         }
     }
 
-    fun getCached(url: String): ImageBitmap? = synchronized(lock) { cache[url] }
+    fun getCached(url: String): ImageBitmap? = synchronized(lock) { cache[url]?.bmp }
 
-    private fun putCached(key: String, bmp: ImageBitmap) = synchronized(lock) { cache[key] = bmp }
+    /** 按内容哈希查缓存（命中时刷新对应 URL 条目的 LRU 顺序） */
+    private fun getByHash(hashKey: String): ImageBitmap? = synchronized(lock) {
+        hashIndex[hashKey]?.let { cache[it]?.bmp }
+    }
+
+    private fun putCached(url: String, bmp: ImageBitmap, hashKey: String? = null) {
+        synchronized(lock) {
+            val old = cache[url]
+            if (old != null && old.bmp === bmp) {
+                // 同 URL 同位图：只补 hash 别名，不重复计数
+                if (hashKey != null && old.hashKey == null) {
+                    cache[url] = CacheEntry(bmp, hashKey)
+                    if (hashKey !in hashIndex) hashIndex[hashKey] = url
+                }
+                return
+            }
+            if (old != null) {
+                old.hashKey?.let { hk -> if (hashIndex[hk] == url) hashIndex.remove(hk) }
+                release(old.bmp)
+            }
+            cache[url] = CacheEntry(bmp, hashKey)
+            retain(bmp)
+            if (hashKey != null && hashKey !in hashIndex) hashIndex[hashKey] = url
+            evictLocked()
+        }
+    }
 
     // 海报主色相缓存（渐变主题用）：URL → 主色相（度，0..360）；NaN 表示该图是黑白灰、没有主色
     private val hueCache = mutableMapOf<String, Float>()
@@ -214,8 +287,50 @@ object EmbyImageLoader {
         return digest.joinToString("") { "%02x".format(it) }
     }
 
+    // 在途去重：同一 URL 并发加载（预加载与页面显示撞车）只发一次请求、共用结果；
+    // 共享任务挂独立 scope，某个调用方取消不影响其他等待者
+    private val loadScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val inFlight = HashMap<String, CompletableDeferred<ImageBitmap?>>()
+
     suspend fun load(url: String): ImageBitmap? {
         if (url.isBlank()) return null
+        getCached(url)?.let { return it }
+        val (deferred, isNew) = synchronized(lock) {
+            inFlight[url]?.let { it to false }
+                ?: (CompletableDeferred<ImageBitmap?>().also { inFlight[url] = it } to true)
+        }
+        if (isNew) {
+            loadScope.launch {
+                try {
+                    deferred.complete(loadInternal(url))
+                } catch (e: Exception) {
+                    deferred.completeExceptionally(e)
+                } finally {
+                    synchronized(lock) { if (inFlight[url] === deferred) inFlight.remove(url) }
+                }
+            }
+        }
+        return deferred.await()
+    }
+
+    /**
+     * 后台预加载轮播候选链：每条链依次试到第一张横图为止（与展示逻辑一致），
+     * 顺序执行不抢带宽、不阻塞 UI；已缓存的直接跳过（load 命中缓存即返回）。
+     */
+    fun preloadBannerCandidates(chains: List<List<String>>) {
+        if (chains.isEmpty()) return
+        loadScope.launch {
+            for (chain in chains) {
+                for (u in chain.distinct()) {
+                    if (u.isBlank()) continue
+                    val b = load(u) ?: continue
+                    if (b.width >= b.height) break
+                }
+            }
+        }
+    }
+
+    private suspend fun loadInternal(url: String): ImageBitmap? {
         getCached(url)?.let { return it }
         return try {
             withContext(Dispatchers.IO) {
@@ -240,18 +355,18 @@ object EmbyImageLoader {
                         logLoadFail(url, "空响应")
                         return@withContext null
                     }
-                    // 按字节缓存：同一张图换了 URL（token/尺寸参数不同）时命中内容哈希，不重复解码
+                    // 按字节去重：同一张图换了 URL（token/尺寸参数不同）时命中内容哈希，不重复解码；
+                    // hash 只做别名索引不占缓存条目名额（旧版双存把实际容量砍半）
                     val hashKey = "sha256:${sha256Hex(bytes)}"
-                    getCached(hashKey)?.let {
-                        putCached(url, it)
+                    getByHash(hashKey)?.let {
+                        putCached(url, it, hashKey)
                         return@withContext it
                     }
                     val bmp = try {
                         SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
                     } catch (_: Exception) { null }
                     if (bmp != null) {
-                        putCached(url, bmp)
-                        putCached(hashKey, bmp)
+                        putCached(url, bmp, hashKey)
                     } else {
                         logLoadFail(url, "解码失败 ${bytes.size}B")
                     }
@@ -283,7 +398,13 @@ object EmbyImageLoader {
         } catch (_: Exception) { null }
     }
 
-    fun clear() = synchronized(lock) { cache.clear() }
+    fun clear() = synchronized(lock) {
+        cache.clear()
+        hashIndex.clear()
+        bmpRefs.clear()
+        cacheBytes = 0L
+        hueCache.clear()
+    }
 }
 
 /**
@@ -307,7 +428,16 @@ fun EmbyImage(
     landscapeOnly: Boolean = false,
     fallback: @Composable () -> Unit = {}
 ) {
-    var bitmap by remember(url, fallbackUrl, fallbackUrls, landscapeOnly) { mutableStateOf(EmbyImageLoader.getCached(url ?: "")) }
+    val candidates = (listOfNotNull(url, fallbackUrl) + fallbackUrls).filter { it.isNotBlank() }.distinct()
+    // 初始值查整条候选链的缓存（不只主 url）：轮播翻页重组时兜底图已缓存就先显示，
+    // 不闪占位；横图模式优先已缓存的横图，全是竖图先显示第一张、后台继续找横图
+    var bitmap by remember(url, fallbackUrl, fallbackUrls, landscapeOnly) {
+        val cachedList = candidates.mapNotNull { EmbyImageLoader.getCached(it) }
+        mutableStateOf(
+            if (landscapeOnly) cachedList.firstOrNull { it.width >= it.height } ?: cachedList.firstOrNull()
+            else cachedList.firstOrNull()
+        )
+    }
     var failed by remember(url, fallbackUrl, fallbackUrls, landscapeOnly) { mutableStateOf(false) }
     // 请求序号：url 变化时旧加载可能仍在 IO 阻塞读，返回后用序号校验丢弃过期结果
     val loadSeq = remember { java.util.concurrent.atomic.AtomicInteger(0) }
@@ -319,16 +449,17 @@ fun EmbyImage(
             failed = true
             return@LaunchedEffect
         }
-        // 已缓存的主图：横图模式下竖图不算命中，继续走兜底链（否则直接显示缓存）
-        val cached = bitmap
-        if (cached != null && (!landscapeOnly || cached.width >= cached.height)) return@LaunchedEffect
-        if (cached != null) bitmap = null
-        // 依次尝试候选链；横图模式下优先横图，竖图跳过；全是竖图时退回第一张成功的图
+        // 主图已缓存且满足横图要求：直接显示，不再走兜底链
+        val primaryCached = EmbyImageLoader.getCached(url)
+        if (primaryCached != null && (!landscapeOnly || primaryCached.width >= primaryCached.height)) {
+            if (bitmap !== primaryCached) bitmap = primaryCached
+            return@LaunchedEffect
+        }
+        // 依次尝试候选链；横图模式下优先横图，竖图跳过；全是竖图时退回第一张成功的图。
+        // 搜索期间保留已显示的缓存图不清空（旧版竖图先置 null，翻页闪一下占位）
         var firstOk: ImageBitmap? = null
         var bmp: ImageBitmap? = null
-        val candidates = listOfNotNull(url, fallbackUrl) + fallbackUrls
         for (u in candidates) {
-            if (u.isBlank()) continue
             val b = EmbyImageLoader.load(u)
             if (!isCurrent()) return@LaunchedEffect
             if (b == null) continue
@@ -336,7 +467,7 @@ fun EmbyImage(
             if (!landscapeOnly || b.width >= b.height) { bmp = b; break }
         }
         if (bmp == null) bmp = firstOk
-        if (bmp != null) bitmap = bmp else failed = true
+        if (bmp != null) bitmap = bmp else if (bitmap == null) failed = true
     }
 
     if (bitmap != null) {

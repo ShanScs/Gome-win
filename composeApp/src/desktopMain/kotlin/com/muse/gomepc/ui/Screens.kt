@@ -822,6 +822,15 @@ private fun BannerCarousel(
 ) {
     if (items.isEmpty()) return
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { items.size })
+    // 后台预加载全部轮播海报（下一页优先、顺序执行不抢带宽）：翻页时图已在缓存，
+    // 不现加载。key 用条目 id 列表，数据刷新换批才重跑；已缓存的 load 直接命中跳过
+    androidx.compose.runtime.LaunchedEffect(items.map { it.id }) {
+        val start = pagerState.currentPage
+        val ordered = (1..items.size).map { items[(start + it) % items.size] }
+        EmbyImageLoader.preloadBannerCandidates(
+            ordered.map { listOfNotNull(it.thumbUrl, it.backdropUrl, it.imageUrl).distinct() }
+        )
+    }
     // 渐变主题：当前页变化时取该页海报主色，上报给主页背景
     androidx.compose.runtime.LaunchedEffect(pagerState.currentPage, items) {
         val item = items.getOrNull(pagerState.currentPage)

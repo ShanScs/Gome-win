@@ -269,6 +269,10 @@ fun GomeApp(
     // Main 组合不读值，捕获更新只重组卡片表面）
     val backdropState = remember { mutableStateOf<BackdropBitmap?>(null) }
     val lastBackdropCapture = remember { longArrayOf(0L) }
+    // 捕获位图缓冲复用（尺寸不变不重复分配）；开卡时递增 tick 强制背景重绘一帧捕获，
+    // 否则背景静止时 drawWithContent 不再执行、开卡第一帧没有模糊底
+    val backdropBuffer = remember { arrayOfNulls<ImageBitmap>(1) }
+    val backdropCaptureTick = remember { mutableStateOf(0) }
     // 二级弹窗叠卡宿主（真磨砂、靠左、顶栏下方，叠在设置/服务器卡上逐级返回）
     val glassDialogHost = remember { GlassDialogHostState() }
     fun openCard(card: String) {
@@ -498,23 +502,34 @@ fun GomeApp(
             LocalGlassDialogHost provides glassDialogHost
         ) {
         // 背景层：drawWithContent 节流捕获真实绘制进降采样位图供磨砂卡片模糊对齐。
-        // 卡片打开时约 80ms 一帧（轮播/滚动实时跟随），关闭时 600ms 保鲜，
+        // 只在卡片打开期间捕获（约 80ms 一帧，轮播/滚动实时跟随）；关闭时完全不捕获——
+        // 旧版关闭时 600ms「保鲜」全屏双绘，滚动/轮播每 0.6 秒顿一下（首页卡顿真因）。
+        // 开卡瞬间递增 tick 强制背景重绘一帧捕获，第一帧就有模糊底；
         // 关闭动画期间最后一帧保留在 backdropState 里不塌。
-        val captureIntervalMs = if (overlayCard != null || glassDialogHost.hasOpen) 80L else 600L
+        val backdropOpen = overlayCard != null || glassDialogHost.hasOpen
+        androidx.compose.runtime.LaunchedEffect(backdropOpen) {
+            if (backdropOpen) {
+                lastBackdropCapture[0] = 0L
+                backdropCaptureTick.value++
+            }
+        }
         Box(
             Modifier.fillMaxSize()
                 .drawWithContent {
+                    // 绘制阶段读 tick：开卡递增时只失效背景绘制、不整树重组
+                    backdropCaptureTick.value
                     val now = System.currentTimeMillis()
-                    if (now - lastBackdropCapture[0] >= captureIntervalMs &&
+                    if (backdropOpen && now - lastBackdropCapture[0] >= 80L &&
                         size.width > 0f && size.height > 0f
                     ) {
                         lastBackdropCapture[0] = now
                         try {
                             val scale = 0.5f
-                            val bmp = ImageBitmap(
-                                (size.width * scale).toInt().coerceAtLeast(1),
-                                (size.height * scale).toInt().coerceAtLeast(1)
-                            )
+                            val bw = (size.width * scale).toInt().coerceAtLeast(1)
+                            val bh = (size.height * scale).toInt().coerceAtLeast(1)
+                            // 缓冲复用：尺寸不变不重新分配（旧版每帧新分配约 6.4MB）
+                            val bmp = backdropBuffer[0]?.takeIf { it.width == bw && it.height == bh }
+                                ?: ImageBitmap(bw, bh).also { backdropBuffer[0] = it }
                             val captureCanvas = Canvas(bmp)
                             captureCanvas.scale(scale, scale)
                             val oldCanvas = drawContext.canvas
