@@ -412,7 +412,7 @@ class AwtToolbarPanel(
             }
             val btnBox = JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply {
                 isOpaque = false
-                add(tvValue); add(stepperBtn("−", onMinus)); add(stepperBtn("+", onPlus))
+                add(tvValue); add(stepperBtn("-", onMinus)); add(stepperBtn("+", onPlus))
             }
             row.add(tvLabel, BorderLayout.WEST)
             row.add(btnBox, BorderLayout.EAST)

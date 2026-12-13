@@ -48,6 +48,9 @@ object PlayerGlassCard {
             isFocusPainted = false
             isOpaque = false
             isRolloverEnabled = true
+            // 默认 margin 会把窄按钮文字挤成省略号（步进减号显示成「…」），清零并居中
+            margin = java.awt.Insets(0, 0, 0, 0)
+            horizontalAlignment = SwingConstants.CENTER
             cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
         }
         override fun paintComponent(g: Graphics) {
@@ -180,17 +183,26 @@ object PlayerGlassCard {
             return
         }
         dismiss()
-        val ownerLoc = try { owner.locationOnScreen } catch (_: Exception) { Point(0, 0) }
-        val cardW = width.coerceAtMost(380).coerceAtMost((owner.width - 64).coerceAtLeast(320))
+        // 定位基准必须是最顶层主窗口：调用方传的 owner 是工具栏 JWindow（子窗口），
+        // 它的 bounds 同步滞后/小于主窗口时，按它算右缘会差一大截（1.0.426 实测
+        // 卡片右缘离窗口右缘约 200dp）。选集面板 owner 是主窗口 JFrame 故贴右；
+        // 这里爬 owner 链到顶层窗口，与选集卡右缘对齐。弹窗父级仍用原 owner。
+        var topOwner: Window = owner
+        while (true) {
+            val p = topOwner.owner ?: break
+            topOwner = p
+        }
+        val ownerLoc = try { topOwner.locationOnScreen } catch (_: Exception) { Point(0, 0) }
+        val cardW = width.coerceAtMost(380).coerceAtMost((topOwner.width - 64).coerceAtLeast(320))
         // 先按内容算高度（上限窗口高减顶栏边距，超出滚动）
         val titleBarH = if (title.isEmpty()) 12 else 56
         val prefH = content.preferredSize.height + titleBarH + 16
-        val maxH = minOf(owner.height - 180, 620).coerceAtLeast(240)
+        val maxH = minOf(topOwner.height - 180, 620).coerceAtLeast(240)
         val cardH = prefH.coerceIn(140, maxH)
         // 位置：有锚点=按钮上方右对齐（原 FrostedPopup），
         // 无锚点（弹幕设置/视频信息/输入框）=靠右，与选集面板同侧对齐：
-        // x=窗口右缘−卡宽−12，y=顶栏下方 +80（同 EpisodePanel），不再居中
-        var targetX = ownerLoc.x + owner.width - cardW - 12
+        // x=主窗口右缘−卡宽−12，y=顶栏下方 +80（同 EpisodePanel），不再居中
+        var targetX = ownerLoc.x + topOwner.width - cardW - 12
         var targetY = ownerLoc.y + 80
         if (anchor != null) {
             try {
