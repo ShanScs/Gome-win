@@ -11,8 +11,8 @@ import javax.swing.*
 import javax.swing.border.EmptyBorder
 
 /**
- * 播放器磨砂玻璃卡片（Swing 版）：位置与 421 前一致——行菜单锚在工具栏按钮上方
- * （原 FrostedPopup 位置），自定义面板居中（原 JOptionPane 位置），只换磨砂外观。
+ * 播放器磨砂玻璃卡片（Swing 版）：行菜单锚在工具栏按钮上方
+ * （原 FrostedPopup 位置），自定义面板靠右与选集面板同侧对齐。
  * 工具栏是独立透明 JWindow、mpv 画面在主窗口，Compose overlay 盖不住，
  * 故用 undecorated 透明 JDialog 自绘玻璃表面（半透明 tint + 顶部高光 + 描边）。
  * 打开前用 Robot 抓卡片区域画面降采样模糊作底（抓到黑帧/失败则只用 tint，
@@ -187,9 +187,11 @@ object PlayerGlassCard {
         val prefH = content.preferredSize.height + titleBarH + 16
         val maxH = minOf(owner.height - 180, 620).coerceAtLeast(240)
         val cardH = prefH.coerceIn(140, maxH)
-        // 位置恢复 421 前：有锚点=按钮上方右对齐（原 FrostedPopup），无锚点=居中（原 JOptionPane）
-        var targetX = ownerLoc.x + (owner.width - cardW) / 2
-        var targetY = ownerLoc.y + (owner.height - cardH) / 2
+        // 位置：有锚点=按钮上方右对齐（原 FrostedPopup），
+        // 无锚点（弹幕设置/视频信息/输入框）=靠右，与选集面板同侧对齐：
+        // x=窗口右缘−卡宽−12，y=顶栏下方 +80（同 EpisodePanel），不再居中
+        var targetX = ownerLoc.x + owner.width - cardW - 12
+        var targetY = ownerLoc.y + 80
         if (anchor != null) {
             try {
                 val gc = anchor.graphicsConfiguration
@@ -301,9 +303,10 @@ object PlayerGlassCard {
         Toolkit.getDefaultToolkit().addAWTEventListener(listener, AWTEvent.MOUSE_EVENT_MASK)
 
         dialog = dlg
-        // 上浮入场动画（位置不变，只做 12px 上浮）
-        val startY = targetY + 12
-        dlg.setLocation(targetX, startY)
+        // 入场动画：自定义面板从右侧滑入（+32px→目标位），行菜单保持 12px 上浮
+        val startX = if (anchor == null) targetX + 32 else targetX
+        val startY = if (anchor == null) targetY else targetY + 12
+        dlg.setLocation(startX, startY)
         dlg.isVisible = true
         try { dlg.requestFocus() } catch (_: Exception) { }
         val t0 = System.currentTimeMillis()
@@ -314,7 +317,10 @@ object PlayerGlassCard {
             } else {
                 val p = ((System.currentTimeMillis() - t0) / 240f).coerceIn(0f, 1f)
                 val eased = 1f - (1f - p) * (1f - p)
-                d.setLocation(targetX, startY + ((targetY - startY) * eased).toInt())
+                d.setLocation(
+                    startX + ((targetX - startX) * eased).toInt(),
+                    startY + ((targetY - startY) * eased).toInt()
+                )
                 if (p >= 1f) slideTimer?.stop()
             }
         }.apply { start() }
