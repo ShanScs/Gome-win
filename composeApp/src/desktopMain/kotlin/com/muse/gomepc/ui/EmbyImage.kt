@@ -131,12 +131,17 @@ object EmbyImageLoader {
     // 海报主色相缓存（渐变主题用）：URL → 主色相（度，0..360）；NaN 表示该图是黑白灰、没有主色
     private val hueCache = mutableMapOf<String, Float>()
 
-    fun getHue(url: String): Float? = synchronized(lock) { hueCache[url]?.takeUnless { it.isNaN() } }
+    // 取色缓存键去掉 maxWidth：同一张图 800 宽（轮播预取）和 1280 宽（详情头图）
+    // 主色一样，键不归一化的话详情页进门还要重新下载取色，渐变慢一拍
+    private fun hueKey(url: String): String =
+        url.replace(Regex("([?&])maxWidth=\\d+&?"), "$1").trimEnd('&', '?')
+
+    fun getHue(url: String): Float? = synchronized(lock) { hueCache[hueKey(url)]?.takeUnless { it.isNaN() } }
 
     /** 海报主色相（渐变主题用）：加载图后取色并缓存；拿不到或图是黑白灰返回 null。 */
     suspend fun loadHue(url: String): Float? {
         if (url.isBlank()) return null
-        synchronized(lock) { hueCache[url] }?.let { return if (it.isNaN()) null else it }
+        synchronized(lock) { hueCache[hueKey(url)] }?.let { return if (it.isNaN()) null else it }
         val bmp = load(url) ?: return null
         val h = withContext(Dispatchers.IO) { posterHue(bmp) }
         val kind = when {
@@ -146,8 +151,34 @@ object EmbyImageLoader {
             else -> "?"
         }
         com.muse.gomepc.player.DebugLog.d("Hue", "取色 $kind ${bmp.width}x${bmp.height} -> ${h?.let { "%.1f".format(it) } ?: "无色"}")
-        synchronized(lock) { hueCache[url] = h ?: Float.NaN }
+        synchronized(lock) { hueCache[hueKey(url)] = h ?: Float.NaN }
         return h
+    }
+
+    /**
+     * 同步查候选链主色缓存（渐变零延迟用）：外层 null=还没取过、要走 firstHue 异步取；
+     * 内层 null=已取过且是黑白灰。只在能确定展示图是哪张时返回：
+     * 候选图已缓存且满足横图要求、且其主色已缓存。
+     */
+    fun cachedFirstHue(urls: List<String>, landscapeOnly: Boolean = false): Float?? {
+        var firstOk: String? = null
+        for (u in urls) {
+            if (u.isBlank()) continue
+            val h = synchronized(lock) { hueCache[hueKey(u)] }
+            val bmp = getCached(u)
+            if (bmp == null) {
+                // 图没缓存但色已预取（如轮播 800 宽预取、详情 1280 宽查）：色在即展示图已定
+                if (h != null) return if (h.isNaN()) null else h
+                continue
+            }
+            if (firstOk == null) firstOk = u
+            if (landscapeOnly && bmp.height > bmp.width) continue
+            if (h == null) return null
+            return if (h.isNaN()) null else h
+        }
+        val ok = firstOk ?: return null
+        val h = synchronized(lock) { hueCache[hueKey(ok)] } ?: return null
+        return if (h.isNaN()) null else h
     }
 
     /**
@@ -321,11 +352,9 @@ object EmbyImageLoader {
         if (chains.isEmpty()) return
         loadScope.launch {
             for (chain in chains) {
-                for (u in chain.distinct()) {
-                    if (u.isBlank()) continue
-                    val b = load(u) ?: continue
-                    if (b.width >= b.height) break
-                }
+                // firstHue 与展示逻辑一致（试到第一张横图为止），且一并把主色预取进
+                // hueCache：只预加载图不预取色的话，换页后还要异步取色，渐变慢一拍
+                firstHue(chain.distinct(), landscapeOnly = true)
             }
         }
     }
