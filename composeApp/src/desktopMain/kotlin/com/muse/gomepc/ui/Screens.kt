@@ -54,6 +54,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.ImageBitmap
@@ -78,6 +81,28 @@ import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.rememberCoroutineScope
 import com.muse.gomepc.emby.ServerEntry
+
+// 海报底部透明淡化：海报自己变透明露出背景，不盖颜色不压暗
+fun Modifier.fadeBottomAlpha(): Modifier = drawWithContent {
+    with(drawContext.canvas) {
+        saveLayer(Rect(0f, 0f, size.width, size.height), androidx.compose.ui.graphics.Paint())
+        drawContent()
+        drawRect(
+            brush = Brush.verticalGradient(
+                0.60f to Color.Black.copy(alpha = 0f),
+                0.70f to Color.Black.copy(alpha = 0.10f),
+                0.78f to Color.Black.copy(alpha = 0.28f),
+                0.85f to Color.Black.copy(alpha = 0.52f),
+                0.91f to Color.Black.copy(alpha = 0.76f),
+                0.96f to Color.Black.copy(alpha = 0.92f),
+                1f to Color.Black
+            ),
+            blendMode = BlendMode.DstOut
+        )
+        restore()
+    }
+}
+
 import androidx.compose.foundation.border
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
@@ -953,20 +978,20 @@ private fun BannerCarousel(
                 EmbyImage(
                     url = bannerUrls.getOrNull(0),
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().then(if (GomeTheme.gradient) Modifier.fadeBottomAlpha() else Modifier),
                     contentScale = ContentScale.Crop,
                     fallbackUrl = bannerUrls.getOrNull(1),
                     fallbackUrls = bannerUrls.drop(2),
                     landscapeOnly = true
                 )
                 // 底部淡出到白色（对齐安卓：海报底部淡出衔接继续观看顶部）
-                Box(
+                if (!GomeTheme.gradient) Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             // 淡化走平滑曲线（smoothstep 多档），不走直线——直线两头有折痕看得出分界
                             run {
-                                val target = if (GomeTheme.gradient) gradientTopColor else if (GomeTheme.modern) Color(0xFF0A0C10) else Color.White
+                                val target = if (GomeTheme.modern) Color(0xFF0A0C10) else Color.White
                                 androidx.compose.ui.graphics.Brush.verticalGradient(
                                     0.60f to target.copy(alpha = 0f),
                                     0.70f to target.copy(alpha = 0.10f),
@@ -4825,7 +4850,7 @@ fun DetailScreen(
                                 EmbyImage(
                                     url = headerUrls.getOrNull(0),
                                     contentDescription = it.name,
-                                    modifier = Modifier.fillMaxSize(),
+                                    modifier = Modifier.fillMaxSize().then(if (GomeTheme.gradient) Modifier.fadeBottomAlpha() else Modifier),
                                     fallbackUrl = headerUrls.getOrNull(1),
                                     fallbackUrls = headerUrls.drop(2),
                                     landscapeOnly = true,
@@ -4838,7 +4863,7 @@ fun DetailScreen(
                                 val (c1, c2) = posterColors(it.hue)
                                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c1, c2))))
                             }
-                            if (GomeTheme.gradient) {
+                            if (false) {
                                 // 渐变主题：不压暗，海报下部平滑淡化到背景原色（同轮播）
                                 Box(
                                     Modifier.fillMaxSize().background(
@@ -4853,7 +4878,7 @@ fun DetailScreen(
                                         )
                                     )
                                 )
-                            } else {
+                            } else if (!GomeTheme.gradient) {
                                 // 底部深色渐变（保证白色文字可读，对齐安卓）
                                 Box(
                                     Modifier.fillMaxSize().background(
