@@ -289,6 +289,10 @@ object YambyClient {
         val width: Int = 0, val height: Int = 0,
         val sizeBytes: Long = 0L,
         val backdropCount: Int = 0,
+        /** 服务器上有没有 Thumb/Backdrop 图（ImageTags/BackdropImageTags）；null=接口没返回、未知。
+         *  已知没有就别构造 URL 去试 404（轮播判定曾对每条候选发 Thumb 404 请求） */
+        val hasThumb: Boolean? = null,
+        val hasBackdrop: Boolean? = null,
         val played: Boolean = false,
         val isFavorite: Boolean = false,
         /** 未看集数：null = 服务器未返回该字段（缺失时不显示徽章，P1-E1），非 null 才表示真实计数 */
@@ -432,7 +436,7 @@ object YambyClient {
         // 注意：不再加 _t 时间戳防缓存（P2-E4）；getJson 已带 Cache-Control: no-cache
         val u = url(
             "/Users/${Prefs.userId}/Items/Latest",
-            "IncludeItemTypes=Movie,Series&Fields=Overview,ProductionYear,Genres,Status,UserData&Limit=$limit"
+            "IncludeItemTypes=Movie,Series&Fields=Overview,ProductionYear,Genres,Status,UserData,BackdropImageTags&Limit=$limit"
         )
         return parseItems(getJson(u, "获取最新"))
     }
@@ -669,6 +673,9 @@ object YambyClient {
             height = vh,
             sizeBytes = sz,
             backdropCount = o.optJSONArray("BackdropImageTags")?.length() ?: 0,
+            hasThumb = o.optJSONObject("ImageTags")?.has("Thumb"),
+            hasBackdrop = o.optJSONArray("BackdropImageTags")?.let { it.length() > 0 }
+                ?: o.optJSONObject("ImageTags")?.has("Backdrop"),
             played = ud?.optBoolean("Played", false) ?: false,
             isFavorite = ud?.optBoolean("IsFavorite", false) ?: false,
             unplayedCount = unplayed,

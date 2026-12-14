@@ -288,6 +288,23 @@ fun GomeApp(
             else -> Screen.Home as Screen
         }
     }
+    // UI 心跳诊断：主线程每秒打点，间隔>2秒说明主线程被堵住过，
+    // 记一行 [Freeze] 带图片/判定计数，下次卡死日志能定位。正常不打日志不刷屏
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        var last = System.currentTimeMillis()
+        while (true) {
+            kotlinx.coroutines.delay(1000)
+            val now = System.currentTimeMillis()
+            val gap = now - last
+            if (gap > 2000) {
+                com.muse.gomepc.player.DebugLog.d(
+                    "Freeze",
+                    "主线程停顿约 ${gap - 1000}ms ${com.muse.gomepc.ui.EmbyImageLoader.diagCounts()}"
+                )
+            }
+            last = now
+        }
+    }
     var first by remember { mutableStateOf(true) }
     // 组合期间不写状态：首次导航放 LaunchedEffect（组合期间写状态会触发额外重组/警告）
     androidx.compose.runtime.LaunchedEffect(Unit) {

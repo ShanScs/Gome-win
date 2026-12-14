@@ -96,9 +96,13 @@ fun YambyClient.Item.toUi(libName: String = ""): UiMediaItem {
         libName = libName,
         imageUrl = YambyClient.imageUrl(posterId, "Primary", 400),
         // 背景大图用剧的 Backdrop（单集自己通常没有 Backdrop）
-        backdropUrl = YambyClient.imageUrl(posterId, "Backdrop", 2560),
+        // 已知服务器没这张图（ImageTags 里没有）就不构造 URL，免得判定/展示逐个试 404；
+        // 单集的图在剧身上、自己的 ImageTags 不作数，不拦
+        backdropUrl = if (!isEp && hasBackdrop == false) null
+            else YambyClient.imageUrl(posterId, "Backdrop", 2560),
         // 横板海报用剧的 Thumb（单集自己通常没有 Thumb）
-        thumbUrl = YambyClient.imageUrl(posterId, "Thumb", 2560),
+        thumbUrl = if (!isEp && hasThumb == false) null
+            else YambyClient.imageUrl(posterId, "Thumb", 2560),
         progress = progress,
         badge = badge,
         subtitle = if (isEp) epLabel() else "",

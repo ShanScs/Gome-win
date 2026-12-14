@@ -57,6 +57,14 @@ object EmbyImageLoader {
     private val loadSemaphore = Semaphore(4)
     private val hueSemaphore = Semaphore(2)
 
+    // 卡死诊断计数：UI 心跳发现主线程停顿>2秒时把这几个数打进日志定位
+    private val activeLoads = java.util.concurrent.atomic.AtomicInteger(0)
+    private val activeHues = java.util.concurrent.atomic.AtomicInteger(0)
+    private val activeBannerChecks = java.util.concurrent.atomic.AtomicInteger(0)
+    fun diagCounts(): String =
+        "图片在途=${synchronized(lock) { inFlight.size }} 加载中=${activeLoads.get()} " +
+            "取色中=${activeHues.get()} 轮播判定中=${activeBannerChecks.get()} 缓存=${synchronized(lock) { cache.size }}张/${cacheBytes / 1048576}MB"
+
     // 失败负缓存：URL → 过期时间。404（服务器没这张图）10 分钟内不再请求，
     // 其它失败 30 秒。旧版无负缓存：没 Thumb 的条目每次翻页/进详情都重发 404 请求。
     private val negativeCache = HashMap<String, Long>()
@@ -245,7 +253,12 @@ object EmbyImageLoader {
         if (url.isBlank()) return null
         synchronized(lock) { hueCache[hueKey(url)] }?.let { return if (it.isNaN()) null else it }
         val bmp = load(url) ?: return null
-        val h = withContext(Dispatchers.IO) { hueSemaphore.withPermit { posterHue(bmp) } }
+        val h = withContext(Dispatchers.IO) {
+            hueSemaphore.withPermit {
+                activeHues.incrementAndGet()
+                try { posterHue(bmp) } finally { activeHues.decrementAndGet() }
+            }
+        }
         val kind = when {
             url.contains("Thumb") -> "Thumb"
             url.contains("Backdrop") -> "Backdrop"
@@ -420,6 +433,31 @@ object EmbyImageLoader {
         return h * 60f
     }
 
+    /**
+     * 解码并在当前（IO）线程强制把像素解出来。
+     * SkiaImage.makeFromEncoded 是懒解码：只解析尺寸，真正 JPEG 解码推迟到
+     * 首次绘制——那是在 UI 线程。首页几十张海报+轮播 2560 大图首次上屏时
+     * 解码全挤在 UI 线程，就是卡死感的主因（限流/磁盘缓存都没堵住它，
+     * 因为解码根本不在加载线程发生）。逐条读像素逼它在 IO 线程解完并缓存，
+     * UI 线程绘制时只剩贴图。读失败不影响返回位图（退回懒解码）。
+     */
+    private fun decodeForce(bytes: ByteArray): ImageBitmap? {
+        val bmp = try {
+            SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
+        } catch (_: Exception) { return null }
+        try {
+            val stripH = 64
+            val buf = IntArray(bmp.width * minOf(stripH, bmp.height))
+            var y = 0
+            while (y < bmp.height) {
+                val h = minOf(stripH, bmp.height - y)
+                bmp.readPixels(buf, 0, y, bmp.width, h, 0, bmp.width)
+                y += h
+            }
+        } catch (_: Exception) { }
+        return bmp
+    }
+
     private fun sha256Hex(bytes: ByteArray): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes)
         return digest.joinToString("") { "%02x".format(it) }
@@ -477,6 +515,8 @@ object EmbyImageLoader {
      */
     suspend fun checkBannerLandscape(chain: List<String>): Boolean {
         cachedBannerLandscape(chain)?.let { return it }
+        activeBannerChecks.incrementAndGet()
+        try {
         var result = false
         for (u in chain.filter { it.isNotBlank() }.distinct()) {
             val bmp = getCached(u) ?: load(bannerCheckUrl(u)) ?: continue
@@ -487,12 +527,16 @@ object EmbyImageLoader {
         }
         synchronized(lock) { bannerLandscapeCache[bannerKey(chain)] = result }
         return result
+        } finally {
+            activeBannerChecks.decrementAndGet()
+        }
     }
 
     private suspend fun loadInternal(url: String): ImageBitmap? {
         getCached(url)?.let { return it }
         if (negativeHit(url)) return null
         return loadSemaphore.withPermit {
+        activeLoads.incrementAndGet()
         try {
             withContext(Dispatchers.IO) {
                 // 磁盘缓存命中直接解码，不发请求（重启后轮播大图不用重下）；
@@ -503,9 +547,7 @@ object EmbyImageLoader {
                         putCached(url, it, hashKey)
                         return@withContext it
                     }
-                    val bmp = try {
-                        SkiaImage.makeFromEncoded(diskBytes).toComposeImageBitmap()
-                    } catch (_: Exception) { null }
+                    val bmp = decodeForce(diskBytes)
                     if (bmp != null) {
                         putCached(url, bmp, hashKey)
                         return@withContext bmp
@@ -545,9 +587,7 @@ object EmbyImageLoader {
                         writeDisk(url, bytes)
                         return@withContext it
                     }
-                    val bmp = try {
-                        SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
-                    } catch (_: Exception) { null }
+                    val bmp = decodeForce(bytes)
                     if (bmp != null) {
                         putCached(url, bmp, hashKey)
                         writeDisk(url, bytes)
@@ -564,6 +604,8 @@ object EmbyImageLoader {
             logLoadFail(url, "异常 ${e.javaClass.simpleName}: ${e.message}")
             negativePut(url, 30_000L)
             null
+        } finally {
+            activeLoads.decrementAndGet()
         }
         }
     }

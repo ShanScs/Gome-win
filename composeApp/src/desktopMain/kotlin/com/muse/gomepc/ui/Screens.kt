@@ -837,12 +837,13 @@ private fun BannerCarousel(
     val checking = visibleItems.size < 12 && items.any {
         it.id !in verdicts && EmbyImageLoader.cachedBannerLandscape(bannerChain(it)) == null
     }
-    // 后台判定+预加载+预取主色：4 条并行判定（判定用 800 小图，见
+    // 后台判定：4 条并行判定（判定用 800 小图，见
     // EmbyImageLoader.checkBannerLandscape），按候选顺序收结果保持最新优先，
-    // 凑满 12 条横图就停、后面的不再判定省流量；通过的前 12 条预加载
-    // 2560 展示图并预取渐变主色（firstHue 与展示逻辑一致，试到第一张横图
-    // 为止），翻页时图和色都已在缓存。key 用条目 id 列表，数据刷新换批
-    // 才重跑；已判定过的直接命中缓存不重复判定
+    // 凑满 12 条横图就停、后面的不再判定省流量。已知没 Thumb/Backdrop 的条目
+    // 候选链为空、直接判不过不发请求（ImageTags，见 UiModels）。
+    // 预加载/预取主色只做当前页+下一页（见下方 targetPage effect），
+    // 不再 12 张 2560 全预加载全取色——那是启动期卡死的大头。
+    // key 用条目 id 列表，数据刷新换批才重跑；已判定过的直接命中缓存不重复判定
     androidx.compose.runtime.LaunchedEffect(items.map { it.id }) {
         kotlinx.coroutines.coroutineScope {
             var passed = 0
@@ -859,12 +860,7 @@ private fun BannerCarousel(
                     }
                     val ok = deferred.await()
                     if (verdicts[item.id] != ok) verdicts = verdicts + (item.id to ok)
-                    if (ok) {
-                        passed++
-                        launch {
-                            EmbyImageLoader.firstHue(bannerChain(item), landscapeOnly = true)
-                        }
-                    }
+                    if (ok) passed++
                 }
                 index += window.size
             }
@@ -883,6 +879,15 @@ private fun BannerCarousel(
             if (urls.isNotEmpty()) onBannerHueChange(cached)
         } else {
             onBannerHueChange(EmbyImageLoader.firstHue(urls, landscapeOnly = true))
+        }
+        // 只预下一页的图+主色（firstHue 会把 2560 展示图加载进缓存），
+        // 自动翻页 5 秒一页，预一张足够；12 张全预是启动卡死大头，已去掉
+        if (visibleItems.size > 1) {
+            val next = visibleItems[(pagerState.targetPage + 1) % visibleItems.size]
+            EmbyImageLoader.firstHue(
+                listOfNotNull(next.thumbUrl, next.backdropUrl).distinct(),
+                landscapeOnly = true
+            )
         }
     }
     // 用户拖动时暂停自动轮播（否则自动滚动与手动滑动打架）
