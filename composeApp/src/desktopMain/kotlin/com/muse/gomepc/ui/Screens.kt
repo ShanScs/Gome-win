@@ -597,7 +597,7 @@ fun HomeScreen(
             // 继续观看（放媒体库上面）
             if (!resume.isNullOrEmpty()) {
                 item {
-                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 60.dp)) {
+                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 30.dp)) {
                         SectionHeader("继续观看", "更多", onAction = onResumeMore)
                         ArrowScrollRow(itemCount = resume!!.size) { idx ->
                             ResumeCard(resume!![idx], onClick = { onItemClick(resume!![idx]) })
