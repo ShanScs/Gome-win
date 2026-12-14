@@ -290,10 +290,33 @@ fun GomeApp(
     }
     // UI 心跳诊断：主线程每秒打点，间隔>2秒说明主线程被堵住过，
     // 记一行 [Freeze] 带图片/判定计数，下次卡死日志能定位。正常不打日志不刷屏
+    // 看门狗：主线程卡死不恢复时心跳自己也发不出日志，独立线程盯心跳，
+    // 停顿超 4 秒把所有线程堆栈打进日志，定位卡在哪一行
+    val uiBeat = remember { java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis()) }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        Thread {
+            var dumpedFor = 0L
+            while (true) {
+                Thread.sleep(1000)
+                val beat = uiBeat.get()
+                val stall = System.currentTimeMillis() - beat
+                if (stall > 4000 && dumpedFor != beat) {
+                    dumpedFor = beat
+                    val sb = StringBuilder("主线程卡死超 ${stall}ms，线程堆栈：\n")
+                    for ((t, frames) in Thread.getAllStackTraces()) {
+                        sb.append("[").append(t.name).append("] ").append(t.state).append("\n")
+                        frames.take(25).forEach { sb.append("  at ").append(it).append("\n") }
+                    }
+                    com.muse.gomepc.player.DebugLog.d("Freeze", sb.toString())
+                }
+            }
+        }.apply { isDaemon = true; name = "ui-watchdog" }.start()
+    }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         var last = System.currentTimeMillis()
         while (true) {
             kotlinx.coroutines.delay(1000)
+            uiBeat.set(System.currentTimeMillis())
             val now = System.currentTimeMillis()
             val gap = now - last
             if (gap > 2000) {
