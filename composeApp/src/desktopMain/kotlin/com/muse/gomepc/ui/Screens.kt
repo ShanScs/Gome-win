@@ -978,20 +978,20 @@ private fun BannerCarousel(
                 EmbyImage(
                     url = bannerUrls.getOrNull(0),
                     contentDescription = null,
-                    modifier = Modifier.fillMaxSize().then(if (GomeTheme.gradient) Modifier.fadeBottomAlpha() else Modifier),
+                    modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop,
                     fallbackUrl = bannerUrls.getOrNull(1),
                     fallbackUrls = bannerUrls.drop(2),
                     landscapeOnly = true
                 )
                 // 底部淡出到白色（对齐安卓：海报底部淡出衔接继续观看顶部）
-                if (!GomeTheme.gradient) Box(
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
                             // 淡化走平滑曲线（smoothstep 多档），不走直线——直线两头有折痕看得出分界
                             run {
-                                val target = if (GomeTheme.modern) Color(0xFF0A0C10) else Color.White
+                                val target = if (GomeTheme.gradient) gradientTopColor else if (GomeTheme.modern) Color(0xFF0A0C10) else Color.White
                                 androidx.compose.ui.graphics.Brush.verticalGradient(
                                     0.60f to target.copy(alpha = 0f),
                                     0.70f to target.copy(alpha = 0.10f),
@@ -4850,7 +4850,7 @@ fun DetailScreen(
                                 EmbyImage(
                                     url = headerUrls.getOrNull(0),
                                     contentDescription = it.name,
-                                    modifier = Modifier.fillMaxSize().then(if (GomeTheme.gradient) Modifier.fadeBottomAlpha() else Modifier),
+                                    modifier = Modifier.fillMaxSize(),
                                     fallbackUrl = headerUrls.getOrNull(1),
                                     fallbackUrls = headerUrls.drop(2),
                                     landscapeOnly = true,
@@ -4863,7 +4863,7 @@ fun DetailScreen(
                                 val (c1, c2) = posterColors(it.hue)
                                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c1, c2))))
                             }
-                            if (false) {
+                            if (GomeTheme.gradient) {
                                 // 渐变主题：不压暗，海报下部平滑淡化到背景原色（同轮播）
                                 Box(
                                     Modifier.fillMaxSize().background(
@@ -4878,7 +4878,7 @@ fun DetailScreen(
                                         )
                                     )
                                 )
-                            } else if (!GomeTheme.gradient) {
+                            } else {
                                 // 底部深色渐变（保证白色文字可读，对齐安卓）
                                 Box(
                                     Modifier.fillMaxSize().background(
