@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.offsetIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -576,7 +575,7 @@ fun HomeScreen(
             LazyColumn(
             modifier = Modifier.fillMaxSize().then(homeBgModifier),
             contentPadding = PaddingValues(bottom = 110.dp),
-            verticalArrangement = Arrangement.spacedBy(20.dp),
+            verticalArrangement = Arrangement.spacedBy(0.dp),
             state = homeListState
         ) {
             // 顶部轮播（最新入库）：latest 为空时用第一个媒体库的数据兜底
@@ -596,7 +595,7 @@ fun HomeScreen(
             // 继续观看（放媒体库上面）
             if (!resume.isNullOrEmpty()) {
                 item {
-                    Column(Modifier.padding(horizontal = 20.dp)) {
+                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 20.dp)) {
                         SectionHeader("继续观看", "更多", onAction = onResumeMore)
                         ArrowScrollRow(itemCount = resume!!.size) { idx ->
                             ResumeCard(resume!![idx], onClick = { onItemClick(resume!![idx]) })
@@ -607,18 +606,11 @@ fun HomeScreen(
             // 媒体库横排（对齐 Android：tvLibTitle + rvLibs）
             if (orderedLibs.isNotEmpty()) {
                 item {
-                    Column(Modifier.padding(horizontal = 20.dp)) {
-                        Text(
-                            "媒体库",
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = GomeTheme.TextPrimary,
-                            modifier = Modifier.padding(top = 18.dp)
-                        )
+                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+                        SectionHeader("媒体库", "")
                         ArrowScrollRow(
                             itemCount = orderedLibs.size,
-                            contentPadding = PaddingValues(end = 12.dp),
-                            modifier = Modifier.padding(top = 8.dp)
+                            contentPadding = PaddingValues(end = 12.dp)
                         ) { idx ->
                             val lib = orderedLibs[idx]
                             LibraryCard(
@@ -634,7 +626,7 @@ fun HomeScreen(
                 val items = libItems[lib.id] ?: emptyList()
                 if (items.isNotEmpty()) {
                     item {
-                        Column(Modifier.padding(horizontal = 20.dp)) {
+                        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
                             SectionHeader(lib.name, "更多", onAction = { onLibraryClick(lib) })
                             ArrowScrollRow(itemCount = items.size) { idx ->
                                 ItemCard(items[idx], onClick = { onItemClick(items[idx]) })
@@ -651,16 +643,16 @@ fun HomeScreen(
 @Composable
 private fun SectionHeader(title: String, action: String, onAction: (() -> Unit)? = null) {
     Row(
-        modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+        modifier = Modifier.fillMaxWidth().height(24.dp).padding(bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = GomeTheme.TextPrimary)
         Spacer(Modifier.weight(1f))
-        Text(
+        if (action.isNotEmpty()) Text(
             action,
             fontSize = 14.sp,
             color = GomeTheme.Accent,
-            modifier = Modifier.padding(8.dp)
+            modifier = Modifier.padding(horizontal = 8.dp)
                 .clickable(enabled = onAction != null) { onAction?.invoke() }
         )
     }
@@ -1031,7 +1023,7 @@ private fun BannerCarousel(
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .offset(y = 10.dp).padding(bottom = 12.dp),
+                .layout { measurable, constraints -> val placeable = measurable.measure(constraints); layout(placeable.width, placeable.height) { placeable.place(0, 10.dp.roundToPx()) } }.padding(bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             visibleItems.forEachIndexed { index, _ ->
