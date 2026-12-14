@@ -945,6 +945,7 @@ private fun BannerCarousel(
             androidx.compose.foundation.layout.BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
+                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }
                     .clickable { onItemClick(item) }
             ) {
                 // 信息位置不动：海报变高多少，信息就上移多少，保持在原来640高处
