@@ -941,11 +941,13 @@ private fun BannerCarousel(
                 .aspectRatio(16f / 9f)
         ) { page ->
             val item = visibleItems[page]
-            Box(
+            androidx.compose.foundation.layout.BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
                     .clickable { onItemClick(item) }
             ) {
+                // 信息位置不动：海报变高多少，信息就上移多少，保持在原来640高处
+                val infoLift = (maxWidth * 9f / 16f - 640.dp).coerceAtLeast(0.dp)
                 // 背景大图：只上横板海报(Thumb) → 横板剧照(Backdrop)，不拿竖版海报兜底；
                 // 能进轮播的条目判定阶段已确认其中一张是横图且已进缓存
                 val bannerUrls = listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
@@ -982,7 +984,7 @@ private fun BannerCarousel(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 20.dp, end = 20.dp, bottom = 30.dp)
+                        .padding(start = 20.dp, end = 20.dp, bottom = 30.dp + infoLift)
                 ) {
                     Text(
                         item.name,
@@ -4803,7 +4805,8 @@ fun DetailScreen(
                 ) {
                     // 海报头 640dp（1:1 安卓：标题/5圆按钮/播放/简介叠在海报上）
                     item {
-                        Box(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                                val infoLift = (maxWidth * 9f / 16f - 640.dp).coerceAtLeast(0.dp)
                             if (it.imageUrl != null) {
                                 // 头图：横板海报(Thumb) → 剧照(Backdrop) → 竖版海报(Primary)
                                 val headerUrls = listOf(
@@ -4865,7 +4868,7 @@ fun DetailScreen(
                             // 叠加内容：标题 + 5白圆按钮 + 播放/简介行
                             Column(
                                 Modifier.align(Alignment.BottomStart)
-                                    .padding(start = 20.dp, end = 20.dp, bottom = 20.dp)
+                                    .padding(start = 20.dp, end = 20.dp, bottom = 20.dp + infoLift)
                             ) {
                                 Text(
                                     it.name,
