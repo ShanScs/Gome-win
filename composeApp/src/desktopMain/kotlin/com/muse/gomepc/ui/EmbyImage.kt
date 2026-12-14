@@ -240,6 +240,8 @@ object EmbyImageLoader {
 
     // 海报主色相缓存（渐变主题用）：URL → 主色相（度，0..360）；NaN 表示该图是黑白灰、没有主色
     private val hueCache = mutableMapOf<String, Float>()
+    // 海报背景色缓存（渐变主题）：URL -> ARGB 原色；0 表示取不到
+    private val bgCache = mutableMapOf<String, Int>()
 
     // 取色缓存键去掉 maxWidth：同一张图不同 maxWidth（轮播/详情 2560 宽、相册 800 宽）
     // 主色一样，键不归一化的话详情页进门还要重新下载取色，渐变慢一拍
@@ -303,6 +305,81 @@ object EmbyImageLoader {
      * 全是竖图（或横图都加载失败）时跟展示一致：取第一张成功的图——展示在这种情况下
      * 也是退回第一张图裁剪显示，而不是留白；取色要是直接判没颜色，背景就白了。
      */
+    /** 同步查候选链背景色缓存：外层 null=还没取过；内层 null=取过但取不到。 */
+    fun cachedFirstBg(urls: List<String>, landscapeOnly: Boolean = false): Int?? {
+        var firstOk: String? = null
+        for (u in urls) {
+            if (u.isBlank()) continue
+            val c = synchronized(lock) { bgCache[hueKey(u)] }
+            val bmp = getCached(u)
+            if (bmp == null) {
+                if (c != null) return if (c == 0) null else c
+                continue
+            }
+            if (firstOk == null) firstOk = u
+            if (landscapeOnly && bmp.height > bmp.width) continue
+            if (c == null) return null
+            return if (c == 0) null else c
+        }
+        val ok = firstOk ?: return null
+        val c = synchronized(lock) { bgCache[hueKey(ok)] } ?: return null
+        return if (c == 0) null else c
+    }
+
+    /** 候选链第一张展示图的背景色（原色不压暗）；跟展示图一致的规则同 firstHue。 */
+    suspend fun firstBg(urls: List<String>, landscapeOnly: Boolean = false): Int? {
+        var firstOk: String? = null
+        for (u in urls) {
+            val bmp = load(u) ?: continue
+            if (firstOk == null) firstOk = u
+            if (landscapeOnly && bmp.height > bmp.width) continue
+            return loadBg(u)
+        }
+        return firstOk?.let { loadBg(it) }
+    }
+
+    suspend fun loadBg(url: String): Int? {
+        if (url.isBlank()) return null
+        synchronized(lock) { bgCache[hueKey(url)] }?.let { return if (it == 0) null else it }
+        val bmp = load(url) ?: return null
+        val c = withContext(Dispatchers.IO) {
+            hueSemaphore.withPermit { posterBgColor(bmp) }
+        }
+        com.muse.gomepc.player.DebugLog.d("Hue", "背景色 ${bmp.width}x${bmp.height} -> ${c?.let { "#%06X".format(it and 0xFFFFFF) } ?: "无"}")
+        synchronized(lock) { bgCache[hueKey(url)] = c ?: 0 }
+        return c
+    }
+
+    /**
+     * 海报背景色：只采边缘（上/下各 12%、左右各 8%），不采中间人物区；
+     * 颜色量化分桶取出现最多的那一桶，桶内平均出原色，不压暗不降饱和。
+     */
+    private fun posterBgColor(bmp: ImageBitmap): Int? {
+        val w = bmp.width; val h = bmp.height
+        if (w < 16 || h < 16) return null
+        val counts = HashMap<Int, IntArray>() // 桶 -> [count, rSum, gSum, bSum]
+        val rowBuf = IntArray(w)
+        val rows = 48; val cols = 48
+        for (gy in 0 until rows) {
+            val y = ((gy + 0.5f) * h / rows).toInt().coerceIn(0, h - 1)
+            try { bmp.readPixels(rowBuf, 0, y, w, 1, 0, w) } catch (_: Exception) { return null }
+            val yEdge = y < h * 0.12f || y > h * 0.88f
+            for (gx in 0 until cols) {
+                val x = ((gx + 0.5f) * w / cols).toInt().coerceIn(0, w - 1)
+                if (!yEdge && x >= w * 0.08f && x <= w * 0.92f) continue
+                val px = rowBuf[x]
+                val r = (px shr 16) and 0xFF; val g = (px shr 8) and 0xFF; val b = px and 0xFF
+                val key = ((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4)
+                val a = counts.getOrPut(key) { IntArray(4) }
+                a[0]++; a[1] += r; a[2] += g; a[3] += b
+            }
+        }
+        val best = counts.values.maxByOrNull { it[0] } ?: return null
+        if (best[0] < 12) return null
+        val r = best[1] / best[0]; val g = best[2] / best[0]; val b = best[3] / best[0]
+        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
+    }
+
     suspend fun firstHue(urls: List<String>, landscapeOnly: Boolean = false): Float? {
         var firstOk: String? = null
         for (u in urls) {

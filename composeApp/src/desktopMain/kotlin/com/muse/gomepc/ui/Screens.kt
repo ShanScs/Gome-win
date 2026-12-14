@@ -500,7 +500,7 @@ private fun rememberScrollFadeProgress(listState: androidx.compose.foundation.la
             val before = (0 until idx).sumOf { itemHeights[it] ?: 0 }
             val scrolled = before + listState.firstVisibleItemScrollOffset
             val viewportH = listState.layoutInfo.viewportSize.height.toFloat().coerceAtLeast(1f)
-            ((scrolled - viewportH) / viewportH).coerceIn(0f, 1f)
+            (scrolled / (viewportH * 1.2f)).coerceIn(0f, 1f)
         }
     }
     return progress
@@ -517,8 +517,8 @@ fun HomeScreen(
     // 主页数据只在第一次启动时后台加载一次，之后切回直接用缓存
     LaunchedEffect(Unit) { HomeDataCache.ensureLoaded() }
     // 渐变主题：主页背景跟当前轮播海报主色走（BannerCarousel 上报）
-    var bannerHue by remember { mutableStateOf<Float?>(null) }
-    var bannerHueDone by remember { mutableStateOf(false) }
+    var bannerBg by remember { mutableStateOf<Int?>(null) }
+    var bannerBgDone by remember { mutableStateOf(false) }
     val libs = HomeDataCache.libs
     val libItems = HomeDataCache.libItems
     val resume = HomeDataCache.resume
@@ -542,13 +542,13 @@ fun HomeScreen(
                 }
             }
             // 渐变主题：主页背景 = 当前轮播海报主色的深色渐变（换图时颜色平滑过渡）；黑白海报用浅灰底
-            val homeGrad = if (GomeTheme.gradient && bannerHueDone) bannerHue?.let { gradientBgColors(it) } ?: gradientGrayColors() else null
+            val homeGrad = if (GomeTheme.gradient && bannerBgDone) bannerBg?.let { gradientBgColors(Color(it)) } ?: gradientGrayColors() else null
             val animHomeC1 by androidx.compose.animation.animateColorAsState(homeGrad?.first ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
             val animHomeC2 by androidx.compose.animation.animateColorAsState(homeGrad?.second ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
             // 滚出第一屏后背景从海报色淡到原版浅底（第一屏内不变）；文字随背景深浅自动切换
             val homeListState = listState ?: rememberLazyListState()
             val homeFade = rememberScrollFadeProgress(homeListState)
-            androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight(homeFade > 0.5f || (bannerHueDone && bannerHue == null)) }
+            androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight(homeFade > 0.35f || (bannerBgDone && bannerBg == null)) }
             val lightBg = GradientBaseGray // 渐变主题APP底色浅灰(用户定), 滚动淡出到此
             val bgHomeC1 = androidx.compose.ui.graphics.lerp(animHomeC1, lightBg, homeFade)
             val bgHomeC2 = androidx.compose.ui.graphics.lerp(animHomeC2, lightBg, homeFade)
@@ -575,7 +575,7 @@ fun HomeScreen(
             if (bannerItems.isNotEmpty()) {
                 item {
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        BannerCarousel(items = bannerItems, onItemClick = onItemClick, onBannerHueChange = { bannerHue = it; bannerHueDone = true }, gradientTopColor = animHomeC1)
+                        BannerCarousel(items = bannerItems, onItemClick = onItemClick, onBannerBgChange = { bannerBg = it; bannerBgDone = true }, gradientTopColor = bgHomeC1)
                     }
                 }
             }
@@ -820,7 +820,7 @@ private fun BannerCarousel(
     items: List<UiMediaItem>,
     onItemClick: (UiMediaItem) -> Unit,
     // 渐变主题：当前页海报主色上报给主页背景；渐变时轮播底边淡出到的目标色
-    onBannerHueChange: (Float?) -> Unit = {},
+    onBannerBgChange: (Int?) -> Unit = {},
     gradientTopColor: Color = Color.Transparent
 ) {
     if (items.isEmpty()) return
@@ -876,17 +876,17 @@ private fun BannerCarousel(
     androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, visibleItems) {
         val item = visibleItems.getOrNull(pagerState.targetPage)
         val urls = if (item == null) emptyList() else listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
-        val cached = EmbyImageLoader.cachedFirstHue(urls, landscapeOnly = true)
+        val cached = EmbyImageLoader.cachedFirstBg(urls, landscapeOnly = true)
         if (cached != null || urls.isEmpty()) {
-            if (urls.isNotEmpty()) onBannerHueChange(cached)
+            if (urls.isNotEmpty()) onBannerBgChange(cached)
         } else {
-            onBannerHueChange(EmbyImageLoader.firstHue(urls, landscapeOnly = true))
+            onBannerBgChange(EmbyImageLoader.firstBg(urls, landscapeOnly = true))
         }
         // 只预下一页的图+主色（firstHue 会把 2560 展示图加载进缓存），
         // 自动翻页 5 秒一页，预一张足够；12 张全预是启动卡死大头，已去掉
         if (visibleItems.size > 1) {
             val next = visibleItems[(pagerState.targetPage + 1) % visibleItems.size]
-            EmbyImageLoader.firstHue(
+            EmbyImageLoader.firstBg(
                 listOfNotNull(next.thumbUrl, next.backdropUrl).distinct(),
                 landscapeOnly = true
             )
@@ -953,7 +953,7 @@ private fun BannerCarousel(
                         .fillMaxSize()
                         .background(
                             androidx.compose.ui.graphics.Brush.verticalGradient(
-                                0.55f to Color.Transparent,
+                                0.67f to Color.Transparent,
                                 1f to if (GomeTheme.gradient) gradientTopColor else if (GomeTheme.modern) Color(0xFF0A0C10) else Color.White
                             )
                         )
@@ -4659,17 +4659,17 @@ fun DetailScreen(
             YambyClient.imageUrl(itemId, "Primary", 2560)
         ).distinct()
     }
-    val cachedHeaderHue = remember(itemId) { EmbyImageLoader.cachedFirstHue(headerUrls, landscapeOnly = true) }
-    var headerHue by remember(itemId) { mutableStateOf<Float?>(cachedHeaderHue) }
-    var headerHueDone by remember(itemId) { mutableStateOf(cachedHeaderHue != null) }
+    val cachedHeaderBg = remember(itemId) { EmbyImageLoader.cachedFirstBg(headerUrls, landscapeOnly = true) }
+    var headerBg by remember(itemId) { mutableStateOf<Int?>(cachedHeaderBg) }
+    var headerBgDone by remember(itemId) { mutableStateOf(cachedHeaderBg != null) }
     LaunchedEffect(itemId) {
-        if (cachedHeaderHue == null) {
-            headerHue = EmbyImageLoader.firstHue(headerUrls, landscapeOnly = true)
-            headerHueDone = true
+        if (cachedHeaderBg == null) {
+            headerBg = EmbyImageLoader.firstBg(headerUrls, landscapeOnly = true)
+            headerBgDone = true
         }
     }
     // 海报没取到色（黑白海报）时用浅灰底，不再瞎给一个颜色
-    val detailGrad = if (GomeTheme.gradient && headerHueDone) headerHue?.let { gradientBgColors(it) } ?: gradientGrayColors() else null
+    val detailGrad = if (GomeTheme.gradient && headerBgDone) headerBg?.let { gradientBgColors(Color(it)) } ?: gradientGrayColors() else null
     // 相册：剧照（Backdrop 各张）+ 竖版海报，按原宽高横排；
     // 只显示加载成功的，没有的直接不出现；同一张图（内容相同）只显示一次
     var albumBitmaps by remember(itemId) { mutableStateOf<List<Pair<String, ImageBitmap>>>(emptyList()) }
@@ -4678,7 +4678,7 @@ fun DetailScreen(
     // 滚出第一屏后背景从海报色淡到原版浅底（第一屏内不变）；文字随背景深浅自动切换
     val detailListState = rememberLazyListState()
     val detailFade = rememberScrollFadeProgress(detailListState)
-    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight(detailFade > 0.5f || (headerHueDone && headerHue == null)) }
+    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight(detailFade > 0.35f || (headerBgDone && headerBg == null)) }
     val bgDetailC1 = androidx.compose.ui.graphics.lerp(animDetailC1, GradientBaseGray, detailFade)
     val bgDetailC2 = androidx.compose.ui.graphics.lerp(animDetailC2, GradientBaseGray, detailFade)
     // 选中的剧集索引（点击选集只选中加框，不进播放器；点播放按钮才进）

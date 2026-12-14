@@ -92,10 +92,9 @@ fun posterColors(hue: Float): Pair<Color, Color> {
 val GradientBaseGray = Color(0xFFEFF0F2)
 
 /** 渐变主题页底：海报底边色相 → 深色渐变两档（同色相，只压暗；白字可读）。 */
-fun gradientBgColors(hue: Float): Pair<Color, Color> {
-    val c1 = Color.hsl(hue, 0.5f, 0.30f)
-    val c2 = Color.hsl(hue, 0.55f, 0.16f)
-    return c1 to c2
+fun gradientBgColors(bg: Color): Pair<Color, Color> {
+    // 背景原色不压暗；下档往浅灰靠一点，渐变往下变淡
+    return bg to androidx.compose.ui.graphics.lerp(bg, GradientBaseGray, 0.35f)
 }
 
 /** 渐变主题：黑白海报的浅灰底（两档，底色浅灰系；浅底配深字）。 */
