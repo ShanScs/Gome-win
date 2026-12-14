@@ -963,10 +963,19 @@ private fun BannerCarousel(
                     modifier = Modifier
                         .fillMaxSize()
                         .background(
-                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                0.67f to Color.Transparent,
-                                1f to if (GomeTheme.gradient) gradientTopColor else if (GomeTheme.modern) Color(0xFF0A0C10) else Color.White
-                            )
+                            // 淡化走平滑曲线（smoothstep 多档），不走直线——直线两头有折痕看得出分界
+                            run {
+                                val target = if (GomeTheme.gradient) gradientTopColor else if (GomeTheme.modern) Color(0xFF0A0C10) else Color.White
+                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                    0.60f to target.copy(alpha = 0f),
+                                    0.70f to target.copy(alpha = 0.10f),
+                                    0.78f to target.copy(alpha = 0.28f),
+                                    0.85f to target.copy(alpha = 0.52f),
+                                    0.91f to target.copy(alpha = 0.76f),
+                                    0.96f to target.copy(alpha = 0.92f),
+                                    1f to target
+                                )
+                            }
                         )
                 )
                 // 剧名/评分/年份/类型/简介（左下角一列，左对齐）
