@@ -985,7 +985,7 @@ private fun BannerCarousel(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 20.dp, end = 20.dp, bottom = 8.dp + infoLift)
+                        .padding(start = 20.dp, end = 20.dp, bottom = (infoLift - 32.dp).coerceAtLeast(8.dp))
                 ) {
                     Text(
                         item.name,
