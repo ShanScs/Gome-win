@@ -143,6 +143,16 @@ object GomeTheme {
     var gradientLight by mutableStateOf(false)
         private set
 
+    /** 渐变文字进度：0=深底浅字，1=浅底深字，随背景亮度连续变化（文字也做渐变，不硬切） */
+    var gradientTextT by mutableStateOf(0f)
+        private set
+
+    fun updateGradientTextT(t: Float) {
+        val v = t.coerceIn(0f, 1f)
+        if (kotlin.math.abs(v - gradientTextT) > 0.01f) gradientTextT = v
+        gradientLight = v > 0.5f
+    }
+
     /** 渐变主题下当前是否深色底子（未滚出第一屏时；深色态按原版为底子，不再借现代值） */
     private val gradientDark: Boolean
         get() = gradient && !gradientLight
@@ -163,11 +173,11 @@ object GomeTheme {
     val CardBg: Color
         get() = if (modern) Color(0xFF1C2027) else if (gradientDark) Color(0xFF1E242C) else Color.White
     val TextPrimary: Color
-        get() = if (modern) Color(0xFFF5F7FA) else if (gradientDark) Color.White else Color(0xFF1A1A1A)
+        get() = if (modern) Color(0xFFF5F7FA) else if (gradient) androidx.compose.ui.graphics.lerp(Color.White, Color(0xFF1A1A1A), gradientTextT) else Color(0xFF1A1A1A)
     val TextSecondary: Color
-        get() = if (modern || gradientDark) Color(0x99FFFFFF) else if (gradient) Color(0xFF555555) else Color(0xFF8A8A8A)
+        get() = if (modern) Color(0x99FFFFFF) else if (gradient) androidx.compose.ui.graphics.lerp(Color(0xCCFFFFFF), Color(0xFF555555), gradientTextT) else Color(0xFF8A8A8A)
     val Accent: Color
-        get() = if (modern) Color(0xFFE5484D) else if (gradientDark) Color.White else Color(0xFF2F6FED)
+        get() = if (modern) Color(0xFFE5484D) else if (gradient) androidx.compose.ui.graphics.lerp(Color.White, Color(0xFF2F6FED), gradientTextT) else Color(0xFF2F6FED)
     val SidebarBg: Color
         get() = if (modern) Color(0xFF101318) else if (gradientDark) Color(0xFF12161B) else Color(0xFFECEDEF)
 
@@ -549,7 +559,7 @@ fun HomeScreen(
             // 滚出第一屏后背景从海报色淡到原版浅底（第一屏内不变）；文字随背景深浅自动切换
             val homeListState = listState ?: rememberLazyListState()
             val homeFade = rememberScrollFadeProgress(homeListState)
-            androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight((bannerBgDone && bannerBg == null) || lightenToGray(animHomeC1, homeFade).luminance() > 0.45f) }
+            androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (bannerBgDone && bannerBg == null) 1f else ((lightenToGray(animHomeC1, homeFade).luminance() - 0.18f) / 0.35f).coerceIn(0f, 1f)) }
             val lightBg = GradientBaseGray // 渐变主题APP底色浅灰(用户定), 滚动淡出到此
             val bgHomeC1 = lightenToGray(animHomeC1, homeFade)
             val bgHomeC2 = lightenToGray(animHomeC2, homeFade)
@@ -4679,7 +4689,7 @@ fun DetailScreen(
     // 滚出第一屏后背景从海报色淡到原版浅底（第一屏内不变）；文字随背景深浅自动切换
     val detailListState = rememberLazyListState()
     val detailFade = rememberScrollFadeProgress(detailListState)
-    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight((headerBgDone && headerBg == null) || lightenToGray(animDetailC1, detailFade).luminance() > 0.45f) }
+    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (headerBgDone && headerBg == null) 1f else ((lightenToGray(animDetailC1, detailFade).luminance() - 0.18f) / 0.35f).coerceIn(0f, 1f)) }
     val bgDetailC1 = lightenToGray(animDetailC1, detailFade)
     val bgDetailC2 = lightenToGray(animDetailC2, detailFade)
     // 选中的剧集索引（点击选集只选中加框，不进播放器；点播放按钮才进）
