@@ -4827,25 +4827,41 @@ fun DetailScreen(
                                 val (c1, c2) = posterColors(it.hue)
                                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c1, c2))))
                             }
-                            // 底部深色渐变（保证白色文字可读，对齐安卓）
-                            Box(
-                                Modifier.fillMaxSize().background(
-                                    Brush.verticalGradient(
-                                        0.35f to Color.Transparent,
-                                        0.75f to Color(0xD9000000),
-                                        1f to Color(0xD9000000)
+                            if (GomeTheme.gradient) {
+                                // 渐变主题：不压暗，海报下部平滑淡化到背景原色（同轮播）
+                                Box(
+                                    Modifier.fillMaxSize().background(
+                                        Brush.verticalGradient(
+                                            0.60f to animDetailC1.copy(alpha = 0f),
+                                            0.70f to animDetailC1.copy(alpha = 0.10f),
+                                            0.78f to animDetailC1.copy(alpha = 0.28f),
+                                            0.85f to animDetailC1.copy(alpha = 0.52f),
+                                            0.91f to animDetailC1.copy(alpha = 0.76f),
+                                            0.96f to animDetailC1.copy(alpha = 0.92f),
+                                            1f to animDetailC1
+                                        )
                                     )
                                 )
-                            )
-                            // 底部淡出：海报最底部渐变为背景色（在深色渐变之上，只占最底边）
-                            Box(
-                                Modifier.fillMaxSize().background(
-                                    Brush.verticalGradient(
-                                        0.85f to Color.Transparent,
-                                        1f to if (GomeTheme.gradient) animDetailC1 else GomeTheme.Bg
+                            } else {
+                                // 底部深色渐变（保证白色文字可读，对齐安卓）
+                                Box(
+                                    Modifier.fillMaxSize().background(
+                                        Brush.verticalGradient(
+                                            0.35f to Color.Transparent,
+                                            0.75f to Color(0xD9000000),
+                                            1f to Color(0xD9000000)
+                                        )
                                     )
                                 )
-                            )
+                                Box(
+                                    Modifier.fillMaxSize().background(
+                                        Brush.verticalGradient(
+                                            0.85f to Color.Transparent,
+                                            1f to GomeTheme.Bg
+                                        )
+                                    )
+                                )
+                            }
                             // 叠加内容：标题 + 5白圆按钮 + 播放/简介行
                             Column(
                                 Modifier.align(Alignment.BottomStart)
