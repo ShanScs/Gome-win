@@ -821,22 +821,45 @@ private fun BannerCarousel(
     gradientTopColor: Color = Color.Transparent
 ) {
     if (items.isEmpty()) return
-    val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { items.size })
-    // 后台预加载全部轮播海报（下一页优先、顺序执行不抢带宽）：翻页时图已在缓存，
-    // 不现加载。key 用条目 id 列表，数据刷新换批才重跑；已缓存的 load 直接命中跳过
-    androidx.compose.runtime.LaunchedEffect(items.map { it.id }) {
-        val start = pagerState.currentPage
-        val ordered = (1..items.size).map { items[(start + it) % items.size] }
-        EmbyImageLoader.preloadBannerCandidates(
-            ordered.map { listOfNotNull(it.thumbUrl, it.backdropUrl, it.imageUrl).distinct() }
-        )
+    // 轮播只上横图（用户规矩）：Thumb/Backdrop 里有横板海报/横板剧照才上；
+    // 只有竖版、什么图都没有、图加载失败的条目一律不上，不留空白/占位页。
+    // 横竖要加载后看尺寸才知道：判定在后台做、结果缓存（EmbyImageLoader），
+    // 判定通过的条目才进轮播列表——未判定/判定不过的先不显示，
+    // 不会先闪竖图/空白再消失；判定完的横图条目陆续补上
+    var verdicts by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
+    // 可见列表 = 判定通过的条目；判定缓存里已有的（换批/重进首页）同步命中不等待
+    fun bannerChain(item: UiMediaItem) = listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
+    val visibleItems = items.filter {
+        verdicts[it.id] == true || EmbyImageLoader.cachedBannerLandscape(bannerChain(it)) == true
     }
+    val checking = items.any {
+        it.id !in verdicts && EmbyImageLoader.cachedBannerLandscape(bannerChain(it)) == null
+    }
+    // 后台判定+预加载+预取主色：条目顺序判定（第一页先出），判定通过的
+    // 一并预取渐变主色，翻页时图和色都已在缓存。key 用条目 id 列表，
+    // 数据刷新换批才重跑；已判定过的直接命中缓存不重复判定
+    androidx.compose.runtime.LaunchedEffect(items.map { it.id }) {
+        for (item in items) {
+            val ok = EmbyImageLoader.checkBannerLandscape(bannerChain(item))
+            if (verdicts[item.id] != ok) verdicts = verdicts + (item.id to ok)
+            if (ok) {
+                // firstHue 与展示逻辑一致（试到第一张横图为止），把主色预取进
+                // hueCache：只预加载图不预取色的话，换页后还要异步取色，渐变慢一拍
+                EmbyImageLoader.firstHue(
+                    listOfNotNull(item.thumbUrl, item.backdropUrl).distinct(),
+                    landscapeOnly = true
+                )
+            }
+        }
+    }
+    // pager 状态在提前 return 之前声明，避免条件组合让 remember 槽位错位
+    val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { visibleItems.size })
     // 渐变主题：当前页变化时取该页海报主色，上报给主页背景
     // 用 targetPage 而非 currentPage：翻页动画一开始就报目标页主色，
     // 等 currentPage 过半才报的话背景比海报慢半拍；主色已预取时同步命中不走异步
-    androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, items) {
-        val item = items.getOrNull(pagerState.targetPage)
-        val urls = if (item == null) emptyList() else listOfNotNull(item.thumbUrl, item.backdropUrl, item.imageUrl).distinct()
+    androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, visibleItems) {
+        val item = visibleItems.getOrNull(pagerState.targetPage)
+        val urls = if (item == null) emptyList() else listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
         val cached = EmbyImageLoader.cachedFirstHue(urls, landscapeOnly = true)
         if (cached != null || urls.isEmpty()) {
             if (urls.isNotEmpty()) onBannerHueChange(cached)
@@ -855,35 +878,41 @@ private fun BannerCarousel(
             }
         }
     }
-    // 自动轮播：每 5 秒切换
+    // 自动轮播：每 5 秒切换；可见列表判定期间会陆续变长，用 updatedState 读最新页数
+    val visibleCount by androidx.compose.runtime.rememberUpdatedState(visibleItems.size)
     androidx.compose.runtime.LaunchedEffect(pagerState) {
         while (true) {
             kotlinx.coroutines.delay(5000)
-            if (!autoPaused) {
-                val next = (pagerState.currentPage + 1) % items.size
+            if (!autoPaused && visibleCount > 1) {
+                val next = (pagerState.currentPage + 1) % visibleCount
                 pagerState.animateScrollToPage(next)
             }
         }
+    }
+    if (visibleItems.isEmpty()) {
+        // 还在判定且一页都没通过：先占住轮播高度，判定出横图后原地出现、不顶动下面内容；
+        // 全部判定完都没有横图（全竖版/无图）则整块不显示
+        if (checking) Box(modifier = Modifier.fillMaxWidth().height(640.dp))
+        return
     }
     Box(modifier = Modifier.fillMaxWidth()) {
         androidx.compose.foundation.pager.HorizontalPager(
             state = pagerState,
             // 按条目 id 做 key，列表变化时页面不串位
-            key = { items[it].id },
+            key = { visibleItems[it].id },
             modifier = Modifier
                 .fillMaxWidth()
                 .height(640.dp)
         ) { page ->
-            val item = items[page]
+            val item = visibleItems[page]
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .clickable { onItemClick(item) }
             ) {
-                // 背景大图：横板海报(Thumb) → 剧照(Backdrop) → 竖版海报(Primary)
-                // 三个 URL 都是恒拼出来的非空 URL（服务器上没有对应图时请求直接失败），
-                // 用去重后的候选链依次尝试，全部失败才留白。
-                val bannerUrls = listOfNotNull(item.thumbUrl, item.backdropUrl, item.imageUrl).distinct()
+                // 背景大图：只上横板海报(Thumb) → 横板剧照(Backdrop)，不拿竖版海报兜底；
+                // 能进轮播的条目判定阶段已确认其中一张是横图且已进缓存
+                val bannerUrls = listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
                 EmbyImage(
                     url = bannerUrls.getOrNull(0),
                     contentDescription = null,
@@ -950,7 +979,7 @@ private fun BannerCarousel(
                 .padding(bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            items.forEachIndexed { index, _ ->
+            visibleItems.forEachIndexed { index, _ ->
                 Box(
                     modifier = Modifier
                         .size(if (index == pagerState.currentPage) 8.dp else 6.dp)

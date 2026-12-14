@@ -344,19 +344,35 @@ object EmbyImageLoader {
         return deferred.await()
     }
 
+    // 轮播横图判定缓存：候选链（Thumb/Backdrop）→ 是否有横图。
+    // 规矩：轮播只上横板海报/横板剧照，只有竖版的条目不上轮播；
+    // 横竖要加载后看尺寸才知道，判定结果缓存住，同条目不重复判定
+    private val bannerLandscapeCache = HashMap<String, Boolean>()
+
+    private fun bannerKey(chain: List<String>): String =
+        chain.filter { it.isNotBlank() }.distinct().joinToString("\n")
+
+    /** 同步查轮播横图判定缓存：null=还没判定过，true=有横图可上轮播，false=只有竖版不上 */
+    fun cachedBannerLandscape(chain: List<String>): Boolean? =
+        synchronized(lock) { bannerLandscapeCache[bannerKey(chain)] }
+
     /**
-     * 后台预加载轮播候选链：每条链依次试到第一张横图为止（与展示逻辑一致），
-     * 顺序执行不抢带宽、不阻塞 UI；已缓存的直接跳过（load 命中缓存即返回）。
+     * 判定轮播候选链（只传 Thumb/Backdrop，不传 Primary 竖版海报）里有没有横图：
+     * 依次加载，任一张宽>=高即有横图；全是竖图/加载失败（服务器上没这张图）即没有。
+     * 加载本身把图进缓存，判定通过的条目上轮播时图已在缓存、不现加载。
      */
-    fun preloadBannerCandidates(chains: List<List<String>>) {
-        if (chains.isEmpty()) return
-        loadScope.launch {
-            for (chain in chains) {
-                // firstHue 与展示逻辑一致（试到第一张横图为止），且一并把主色预取进
-                // hueCache：只预加载图不预取色的话，换页后还要异步取色，渐变慢一拍
-                firstHue(chain.distinct(), landscapeOnly = true)
+    suspend fun checkBannerLandscape(chain: List<String>): Boolean {
+        cachedBannerLandscape(chain)?.let { return it }
+        var result = false
+        for (u in chain.filter { it.isNotBlank() }.distinct()) {
+            val bmp = load(u) ?: continue
+            if (bmp.width >= bmp.height) {
+                result = true
+                break
             }
         }
+        synchronized(lock) { bannerLandscapeCache[bannerKey(chain)] = result }
+        return result
     }
 
     private suspend fun loadInternal(url: String): ImageBitmap? {
@@ -433,6 +449,7 @@ object EmbyImageLoader {
         bmpRefs.clear()
         cacheBytes = 0L
         hueCache.clear()
+        bannerLandscapeCache.clear()
     }
 }
 
