@@ -26,7 +26,7 @@ import java.security.MessageDigest
 /**
  * Emby 图片加载器（桌面版）。
  * 用 HttpURLConnection 拉取（imageUrl 已带 token 查询参数，无需额外 header），
- * ImageIO/Skia 解码，内存 LRU 缓存。
+ * ImageIO/Skia 解码，内存 LRU + 磁盘缓存（~/.gome/image-cache，重启不重下）。
  * 不引入 Coil/Kamel（避免新依赖的仓库解析问题）。
  * 代理用系统默认（不强制 NO_PROXY，尊重系统代理/VPN，与其它请求统一）。
  */
@@ -68,6 +68,82 @@ object EmbyImageLoader {
 
     private fun negativePut(url: String, ttlMs: Long) {
         synchronized(lock) { negativeCache[url] = System.currentTimeMillis() + ttlMs }
+    }
+
+    // 磁盘缓存：原始字节存 ~/.gome/image-cache/（与 home_cache 同在 .gome 下），
+    // 上限 600MB，超了按 mtime 最旧删到 540MB。旧版只有内存缓存，APP 重启全没，
+    // 轮播 12 张 2560 大图每次启动重下（2026-12-14 日志启动后密集下载约 25 秒）。
+    private const val MAX_DISK_BYTES = 600L * 1024 * 1024
+    private const val DISK_TRIM_TARGET = 540L * 1024 * 1024
+    private val diskDir: java.io.File by lazy {
+        val home = System.getProperty("user.home") ?: "."
+        java.io.File(home, ".gome/image-cache").apply { mkdirs() }
+    }
+    private val diskTrimLock = Any()
+    @Volatile private var lastDiskTrimMs = 0L
+
+    /**
+     * 磁盘缓存键：URL 去掉全部 X-Emby-* 参数（token/设备名/设备 ID/版本都会变，
+     * 带进 key 的话换 token 缓存全废），保留服务器地址+路径（itemId/图片类型/序号）
+     * +maxWidth（800 判定图与 2560 展示图是两份文件，各存各的）。
+     */
+    private fun diskFile(url: String): java.io.File {
+        val q = url.indexOf('?')
+        val stable = if (q < 0) url else {
+            val kept = url.substring(q + 1).split('&')
+                .filter { it.isNotEmpty() && !it.startsWith("X-Emby-") }
+            if (kept.isEmpty()) url.substring(0, q)
+            else url.substring(0, q) + "?" + kept.joinToString("&")
+        }
+        return java.io.File(diskDir, sha256Hex(stable.toByteArray(Charsets.UTF_8)))
+    }
+
+    /** 读磁盘缓存字节：不存在/空/超限返回 null。调用方在 IO 线程。 */
+    private fun readDisk(url: String): ByteArray? = try {
+        val f = diskFile(url)
+        if (f.isFile && f.length() in 1..MAX_BYTES.toLong()) {
+            val bytes = f.readBytes()
+            // mtime 当最近访问时间用（淘汰按它排）：节流更新，1 小时内命中不重写
+            val now = System.currentTimeMillis()
+            if (now - f.lastModified() > 3_600_000L) f.setLastModified(now)
+            bytes
+        } else null
+    } catch (_: Exception) { null }
+
+    /** 写磁盘缓存：临时文件+改名防写一半被读；失败静默，不影响显示。调用方在 IO 线程。 */
+    private fun writeDisk(url: String, bytes: ByteArray) {
+        try {
+            val f = diskFile(url)
+            if (f.isFile && f.length() == bytes.size.toLong()) return
+            val tmp = java.io.File(diskDir, f.name + ".tmp" + Thread.currentThread().id)
+            tmp.writeBytes(bytes)
+            if (!tmp.renameTo(f)) {
+                // Windows 上目标已存在时改名会失败：删目标再改名，还不行就清临时文件
+                f.delete()
+                if (!tmp.renameTo(f)) tmp.delete()
+            }
+            trimDiskIfNeeded()
+        } catch (_: Exception) { }
+    }
+
+    /** 磁盘超上限时按 mtime 最旧删到目标线；60 秒内只扫一次目录。调用方在 IO 线程。 */
+    private fun trimDiskIfNeeded() {
+        val now = System.currentTimeMillis()
+        if (now - lastDiskTrimMs < 60_000L) return
+        synchronized(diskTrimLock) {
+            if (System.currentTimeMillis() - lastDiskTrimMs < 60_000L) return
+            lastDiskTrimMs = System.currentTimeMillis()
+            try {
+                val files = diskDir.listFiles()?.filter { it.isFile } ?: return
+                var total = files.sumOf { it.length() }
+                if (total <= MAX_DISK_BYTES) return
+                for (f in files.sortedBy { it.lastModified() }) {
+                    if (total <= DISK_TRIM_TARGET) break
+                    val len = f.length()
+                    if (f.delete()) total -= len
+                }
+            } catch (_: Exception) { }
+        }
     }
 
     // 预编译正则：hueKey/bannerKey 在组合期被反复调用（轮播过滤 100 条候选），
@@ -419,6 +495,23 @@ object EmbyImageLoader {
         return loadSemaphore.withPermit {
         try {
             withContext(Dispatchers.IO) {
+                // 磁盘缓存命中直接解码，不发请求（重启后轮播大图不用重下）；
+                // 文件损坏解不出就删掉，继续走网络
+                readDisk(url)?.let { diskBytes ->
+                    val hashKey = "sha256:${sha256Hex(diskBytes)}"
+                    getByHash(hashKey)?.let {
+                        putCached(url, it, hashKey)
+                        return@withContext it
+                    }
+                    val bmp = try {
+                        SkiaImage.makeFromEncoded(diskBytes).toComposeImageBitmap()
+                    } catch (_: Exception) { null }
+                    if (bmp != null) {
+                        putCached(url, bmp, hashKey)
+                        return@withContext bmp
+                    }
+                    try { diskFile(url).delete() } catch (_: Exception) { }
+                }
                 // 系统默认代理（不强制 NO_PROXY）
                 val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
                     requestMethod = "GET"
@@ -449,6 +542,7 @@ object EmbyImageLoader {
                     val hashKey = "sha256:${sha256Hex(bytes)}"
                     getByHash(hashKey)?.let {
                         putCached(url, it, hashKey)
+                        writeDisk(url, bytes)
                         return@withContext it
                     }
                     val bmp = try {
@@ -456,6 +550,7 @@ object EmbyImageLoader {
                     } catch (_: Exception) { null }
                     if (bmp != null) {
                         putCached(url, bmp, hashKey)
+                        writeDisk(url, bytes)
                     } else {
                         logLoadFail(url, "解码失败 ${bytes.size}B")
                         negativePut(url, 600_000L)
@@ -490,14 +585,19 @@ object EmbyImageLoader {
         } catch (_: Exception) { null }
     }
 
-    fun clear() = synchronized(lock) {
-        cache.clear()
-        hashIndex.clear()
-        bmpRefs.clear()
-        cacheBytes = 0L
-        hueCache.clear()
-        bannerLandscapeCache.clear()
-        negativeCache.clear()
+    fun clear() {
+        synchronized(lock) {
+            cache.clear()
+            hashIndex.clear()
+            bmpRefs.clear()
+            cacheBytes = 0L
+            hueCache.clear()
+            bannerLandscapeCache.clear()
+            negativeCache.clear()
+        }
+        loadScope.launch {
+            try { diskDir.listFiles()?.forEach { it.delete() } } catch (_: Exception) { }
+        }
     }
 }
 
