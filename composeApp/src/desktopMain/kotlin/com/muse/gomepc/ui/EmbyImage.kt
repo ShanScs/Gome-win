@@ -349,8 +349,13 @@ object EmbyImageLoader {
     // 横竖要加载后看尺寸才知道，判定结果缓存住，同条目不重复判定
     private val bannerLandscapeCache = HashMap<String, Boolean>()
 
+    // 判定键去掉 maxWidth：判定用 800 小图、展示用 2560 大图，同一张图判定结果通用
     private fun bannerKey(chain: List<String>): String =
-        chain.filter { it.isNotBlank() }.distinct().joinToString("\n")
+        chain.filter { it.isNotBlank() }.map { hueKey(it) }.distinct().joinToString("\n")
+
+    /** 判定用小图地址：同图 maxWidth 降到 800，只判横竖不用下 2560 大图 */
+    private fun bannerCheckUrl(url: String): String =
+        if (url.contains("maxWidth=")) url.replace(Regex("maxWidth=\\d+"), "maxWidth=800") else url
 
     /** 同步查轮播横图判定缓存：null=还没判定过，true=有横图可上轮播，false=只有竖版不上 */
     fun cachedBannerLandscape(chain: List<String>): Boolean? =
@@ -359,13 +364,14 @@ object EmbyImageLoader {
     /**
      * 判定轮播候选链（只传 Thumb/Backdrop，不传 Primary 竖版海报）里有没有横图：
      * 依次加载，任一张宽>=高即有横图；全是竖图/加载失败（服务器上没这张图）即没有。
-     * 加载本身把图进缓存，判定通过的条目上轮播时图已在缓存、不现加载。
+     * 判定只看尺寸，用 800 宽小图判（展示仍 2560 大图，判定通过后另行预加载）；
+     * 2560 大图已在缓存时直接用缓存尺寸，不再下小图。
      */
     suspend fun checkBannerLandscape(chain: List<String>): Boolean {
         cachedBannerLandscape(chain)?.let { return it }
         var result = false
         for (u in chain.filter { it.isNotBlank() }.distinct()) {
-            val bmp = load(u) ?: continue
+            val bmp = getCached(u) ?: load(bannerCheckUrl(u)) ?: continue
             if (bmp.width >= bmp.height) {
                 result = true
                 break

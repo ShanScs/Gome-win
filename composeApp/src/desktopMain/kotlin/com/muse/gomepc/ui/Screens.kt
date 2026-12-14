@@ -566,7 +566,7 @@ fun HomeScreen(
             // 轮播图置顶全宽，顶栏悬浮在轮播图上方
             // 按 id 去重：轮播 Pager 以条目 id 做 key，源数据出现重复 id 会直接崩
             val bannerItems = (if (!latest.isNullOrEmpty()) latest!!
-                else libs?.firstOrNull()?.let { libItems[it.id]?.take(8) } ?: emptyList())
+                else libs?.firstOrNull()?.let { libItems[it.id]?.take(40) } ?: emptyList())
                 .distinctBy { it.id }
             // 轮播图置顶全宽、直通顶边；顶栏已统一为透明悬浮标题栏（Main.GomeApp 叠加）
             if (bannerItems.isNotEmpty()) {
@@ -827,28 +827,45 @@ private fun BannerCarousel(
     // 判定通过的条目才进轮播列表——未判定/判定不过的先不显示，
     // 不会先闪竖图/空白再消失；判定完的横图条目陆续补上
     var verdicts by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
-    // 可见列表 = 判定通过的条目；判定缓存里已有的（换批/重进首页）同步命中不等待
+    // 可见列表 = 判定通过的前 12 条（候选池 40 条最新入库，最新优先）；
+    // 判定缓存里已有的（换批/重进首页）同步命中不等待
     fun bannerChain(item: UiMediaItem) = listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
     val visibleItems = items.filter {
         verdicts[it.id] == true || EmbyImageLoader.cachedBannerLandscape(bannerChain(it)) == true
-    }
-    val checking = items.any {
+    }.take(12)
+    val checking = visibleItems.size < 12 && items.any {
         it.id !in verdicts && EmbyImageLoader.cachedBannerLandscape(bannerChain(it)) == null
     }
-    // 后台判定+预加载+预取主色：条目顺序判定（第一页先出），判定通过的
-    // 一并预取渐变主色，翻页时图和色都已在缓存。key 用条目 id 列表，
-    // 数据刷新换批才重跑；已判定过的直接命中缓存不重复判定
+    // 后台判定+预加载+预取主色：4 条并行判定（判定用 800 小图，见
+    // EmbyImageLoader.checkBannerLandscape），按候选顺序收结果保持最新优先，
+    // 凑满 12 条横图就停、后面的不再判定省流量；通过的前 12 条预加载
+    // 2560 展示图并预取渐变主色（firstHue 与展示逻辑一致，试到第一张横图
+    // 为止），翻页时图和色都已在缓存。key 用条目 id 列表，数据刷新换批
+    // 才重跑；已判定过的直接命中缓存不重复判定
     androidx.compose.runtime.LaunchedEffect(items.map { it.id }) {
-        for (item in items) {
-            val ok = EmbyImageLoader.checkBannerLandscape(bannerChain(item))
-            if (verdicts[item.id] != ok) verdicts = verdicts + (item.id to ok)
-            if (ok) {
-                // firstHue 与展示逻辑一致（试到第一张横图为止），把主色预取进
-                // hueCache：只预加载图不预取色的话，换页后还要异步取色，渐变慢一拍
-                EmbyImageLoader.firstHue(
-                    listOfNotNull(item.thumbUrl, item.backdropUrl).distinct(),
-                    landscapeOnly = true
-                )
+        kotlinx.coroutines.coroutineScope {
+            var passed = 0
+            var index = 0
+            while (index < items.size && passed < 12) {
+                val window = items.subList(index, minOf(index + 4, items.size))
+                val deferreds = window.map { item ->
+                    async { EmbyImageLoader.checkBannerLandscape(bannerChain(item)) }
+                }
+                for ((item, deferred) in window.zip(deferreds)) {
+                    if (passed >= 12) {
+                        deferred.cancel()
+                        continue
+                    }
+                    val ok = deferred.await()
+                    if (verdicts[item.id] != ok) verdicts = verdicts + (item.id to ok)
+                    if (ok) {
+                        passed++
+                        launch {
+                            EmbyImageLoader.firstHue(bannerChain(item), landscapeOnly = true)
+                        }
+                    }
+                }
+                index += window.size
             }
         }
     }
