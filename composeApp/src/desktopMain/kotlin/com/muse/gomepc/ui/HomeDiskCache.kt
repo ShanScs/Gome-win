@@ -143,4 +143,34 @@ object HomeDiskCache {
             loadItems(serverKey, "lib_${sha256Hex(libId)}.json")
         } catch (_: Exception) { null }
     }
+
+    // ---------- 媒体库全量页（LibraryScreen，分页取全的那份） ----------
+
+    /**
+     * 全量页缓存文件名：libId + 排序一起哈希，每种排序各自一份。
+     * 与首页 lib_*.json（每库 12 条横排）分开存，互不覆盖。
+     */
+    private fun libraryPageFile(libId: String, sortBy: String, sortOrder: String): String =
+        "libpage_${sha256Hex("$libId|$sortBy|$sortOrder")}.json"
+
+    fun saveLibraryPage(
+        serverKey: String, libId: String, sortBy: String, sortOrder: String,
+        items: List<UiMediaItem>
+    ) {
+        try {
+            saveItems(serverKey, libraryPageFile(libId, sortBy, sortOrder), items)
+        } catch (_: Exception) {}
+    }
+
+    /** 读全量页缓存：无文件返回 null；空库缓存为 [] 时返回空列表（与无缓存区分） */
+    fun loadLibraryPage(
+        serverKey: String, libId: String, sortBy: String, sortOrder: String
+    ): List<UiMediaItem>? {
+        return try {
+            val f = File(dir(serverKey), libraryPageFile(libId, sortBy, sortOrder))
+            if (!f.exists()) return null
+            val arr = JSONArray(f.readText())
+            (0 until arr.length()).map { itemFromJson(arr.getJSONObject(it)) }
+        } catch (_: Exception) { null }
+    }
 }

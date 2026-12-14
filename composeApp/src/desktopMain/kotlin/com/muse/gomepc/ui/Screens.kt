@@ -69,7 +69,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
 import com.muse.gomepc.emby.Prefs
 import com.muse.gomepc.emby.YambyClient
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.withTimeoutOrNull
@@ -1149,19 +1151,51 @@ fun LibraryScreen(
     /** 标题栏排序图标点击时递增，触发排序弹窗（统一透明标题栏用） */
     sortRequestKey: Int = 0
 ) {
-    var libItems by remember { mutableStateOf<List<UiMediaItem>?>(null) }
     var selectedSort by remember { mutableStateOf(4) }  // 默认：首映日期 ↓（对齐 Android；去重后索引 4）
     var showSortDialog by remember { mutableStateOf(false) }
+    // 内存缓存命中直接秒开（同库同排序再进不转圈）；磁盘缓存在 effect 里 IO 线程读
+    var libItems by remember(libId, selectedSort) {
+        val triple = librarySortOptions[selectedSort].second
+        mutableStateOf(
+            LibraryPageCache.get(LibraryPageCache.serverKey(), libId, triple.first, triple.second)
+        )
+    }
 
     LaunchedEffect(libId, selectedSort) {
-        libItems = null
+        val triple = librarySortOptions[selectedSort].second
+        val serverKey = LibraryPageCache.serverKey()
+        // 1) 先显示缓存：内存没有就读磁盘（全量 JSON 解析放 IO 线程，不卡界面）
+        var shown = libItems
+        if (shown == null) {
+            shown = withContext(Dispatchers.IO) {
+                HomeDiskCache.loadLibraryPage(serverKey, libId, triple.first, triple.second)
+            }
+            if (shown != null) {
+                LibraryPageCache.put(serverKey, libId, triple.first, triple.second, shown)
+                libItems = shown
+            }
+        }
+        // 2) 后台增量核对：分页拉全量与缓存比对，没变化不刷新界面、不写缓存；
+        //    有变化才更新并落缓存。无缓存首进就是正常加载+落缓存
         try {
-            val (_, triple) = librarySortOptions[selectedSort]
-            // 分页取全量，不再只取 60 条；libName 由调用方透传，不再为查名字多发 libraries 请求
-            libItems = Repo.libraryItems(libId, triple.first, triple.second, libName = libName)
+            val fresh = Repo.libraryItems(libId, triple.first, triple.second, libName = libName)
+            // 切服务器/换排序后旧返回丢弃（effect 已取消的走 CancellationException）
+            if (serverKey != LibraryPageCache.serverKey()) return@LaunchedEffect
+            // 拉回空但缓存有内容：大概率网络失败半路断了，保留缓存不清空
+            if (fresh.isEmpty() && !shown.isNullOrEmpty()) return@LaunchedEffect
+            if (!HomeDataCache.sameItems(shown, fresh)) {
+                libItems = fresh
+                LibraryPageCache.put(serverKey, libId, triple.first, triple.second, fresh)
+                withContext(Dispatchers.IO) {
+                    HomeDiskCache.saveLibraryPage(serverKey, libId, triple.first, triple.second, fresh)
+                }
+            }
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
-        } catch (_: Exception) { libItems = emptyList() }
+        } catch (_: Exception) {
+            // 有缓存就继续显示缓存；没缓存才显示空
+            if (libItems == null) libItems = emptyList()
+        }
     }
     // 统一透明标题栏的排序图标 → 打开排序弹窗
     LaunchedEffect(sortRequestKey) {

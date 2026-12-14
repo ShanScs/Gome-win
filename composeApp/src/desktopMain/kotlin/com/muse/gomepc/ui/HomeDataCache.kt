@@ -66,7 +66,8 @@ object HomeDataCache {
             // people/seriesId/backdropCount 不落磁盘缓存（读回为空/0），
             // 参与比对会永远判变化，故不比；详情页按需自取
 
-    private fun sameItems(a: List<UiMediaItem>?, b: List<UiMediaItem>): Boolean =
+    /** 媒体库全量页缓存增量比对复用（Screens.LibraryScreen） */
+    internal fun sameItems(a: List<UiMediaItem>?, b: List<UiMediaItem>): Boolean =
         a != null && a.size == b.size && a.zip(b).all { (x, y) -> sameItem(x, y) }
 
     private fun sameLibs(a: List<UiLibrary>?, b: List<UiLibrary>): Boolean =
