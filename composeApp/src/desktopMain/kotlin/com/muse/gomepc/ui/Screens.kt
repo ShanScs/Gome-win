@@ -1032,7 +1032,7 @@ private fun BannerCarousel(
                         .size(if (index == pagerState.currentPage) 8.dp else 6.dp)
                         .clip(CircleShape)
                         .background(
-                            if (GomeTheme.modern) {
+                            if (GomeTheme.modern || GomeTheme.gradient) {
                                 if (index == pagerState.currentPage) Color.White
                                 else Color(0x66FFFFFF)
                             } else {
