@@ -991,7 +991,7 @@ private fun BannerCarousel(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 20.dp, end = 20.dp, bottom = 18.dp + infoLift)
+                        .padding(start = 20.dp, end = 20.dp, bottom = 8.dp + infoLift)
                 ) {
                     Text(
                         item.name,
@@ -1031,7 +1031,7 @@ private fun BannerCarousel(
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(bottom = 12.dp),
+                .padding(bottom = 2.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             visibleItems.forEachIndexed { index, _ ->
