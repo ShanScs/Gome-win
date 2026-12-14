@@ -295,12 +295,13 @@ fun GomeApp(
     val uiBeat = remember { java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis()) }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         Thread {
+            com.muse.gomepc.player.DebugLog.d("Freeze", "看门狗启动")
             var dumpedFor = 0L
             while (true) {
                 Thread.sleep(1000)
                 val beat = uiBeat.get()
                 val stall = System.currentTimeMillis() - beat
-                if (stall > 4000 && dumpedFor != beat) {
+                if (stall > 3000 && dumpedFor != beat) {
                     dumpedFor = beat
                     val sb = StringBuilder("主线程卡死超 ${stall}ms，线程堆栈：\n")
                     for ((t, frames) in Thread.getAllStackTraces()) {
