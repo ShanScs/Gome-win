@@ -37,7 +37,7 @@ object EmbyImageLoader {
     // 轮播海报被挤出缓存、翻回来重新下载解码（「老在加载」真因）。
     // 现在 hash 只做别名索引、不占条目名额；同一位图被多个 URL 引用只计一份字节。
     private const val MAX_CACHE = 600
-    private const val MAX_CACHE_BYTES = 192L * 1024 * 1024
+    private const val MAX_CACHE_BYTES = 96L * 1024 * 1024
     private const val MAX_BYTES = 20 * 1024 * 1024
 
     private class CacheEntry(val bmp: ImageBitmap, val hashKey: String?)
