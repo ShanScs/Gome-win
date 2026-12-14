@@ -204,7 +204,8 @@ object Repo {
                 libraries().find { it.id == libId }?.name ?: ""
             } catch (_: Exception) { "" }
         }
-        return YambyClient.getItems(libId, limit = count).map { it.toUi(name) }
+        // 首页各库行显示最新添加的（DateCreated倒序），不是按名称排
+        return YambyClient.getItems(libId, limit = count, sortBy = "DateCreated", sortOrder = "Descending").map { it.toUi(name) }
     }
 
     /**
