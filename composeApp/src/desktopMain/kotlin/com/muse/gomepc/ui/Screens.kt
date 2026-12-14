@@ -560,7 +560,9 @@ fun HomeScreen(
             // 滚出第一屏后背景从海报色淡到原版浅底（第一屏内不变）；文字随背景深浅自动切换
             val homeListState = listState ?: rememberLazyListState()
             val homeFade = rememberScrollFadeProgress(homeListState)
-            androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (bannerBgDone && bannerBg == null) 1f else ((lightenToGray(animHomeC1, homeFade).luminance() - 0.22f) / 0.12f).coerceIn(0f, 1f)) }
+            val homeTextTarget = if (bannerBgDone && bannerBg == null) 1f else if (!homeListState.isScrollInProgress) (if (lightenToGray(animHomeC1, homeFade).luminance() > 0.30f) 1f else 0f) else ((lightenToGray(animHomeC1, homeFade).luminance() - 0.22f) / 0.12f).coerceIn(0f, 1f)
+            val homeTextT by androidx.compose.animation.core.animateFloatAsState(homeTextTarget, androidx.compose.animation.core.tween(250), label = "homeTextT")
+            androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(homeTextT) }
             val lightBg = GradientBaseGray // 渐变主题APP底色浅灰(用户定), 滚动淡出到此
             val bgHomeC1 = lightenToGray(animHomeC1, homeFade)
             val bgHomeC2 = lightenToGray(animHomeC2, homeFade)
@@ -4706,7 +4708,9 @@ fun DetailScreen(
     // 滚出第一屏后背景从海报色淡到原版浅底（第一屏内不变）；文字随背景深浅自动切换
     val detailListState = rememberLazyListState()
     val detailFade = rememberScrollFadeProgress(detailListState)
-    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (headerBgDone && headerBg == null) 1f else ((lightenToGray(animDetailC1, detailFade).luminance() - 0.22f) / 0.12f).coerceIn(0f, 1f)) }
+    val detailTextTarget = if (headerBgDone && headerBg == null) 1f else if (!detailListState.isScrollInProgress) (if (lightenToGray(animDetailC1, detailFade).luminance() > 0.30f) 1f else 0f) else ((lightenToGray(animDetailC1, detailFade).luminance() - 0.22f) / 0.12f).coerceIn(0f, 1f)
+    val detailTextT by androidx.compose.animation.core.animateFloatAsState(detailTextTarget, androidx.compose.animation.core.tween(250), label = "detailTextT")
+    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(detailTextT) }
     val bgDetailC1 = lightenToGray(animDetailC1, detailFade)
     val bgDetailC2 = lightenToGray(animDetailC2, detailFade)
     // 选中的剧集索引（点击选集只选中加框，不进播放器；点播放按钮才进）
