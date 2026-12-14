@@ -384,7 +384,8 @@ fun GomeApp(
 
     // 主界面：内容区 + 底部悬浮 Dock（Dock 永远在最上方，页面切换在 Dock 下面）
     val homeListState = androidx.compose.foundation.lazy.rememberLazyListState()
-    val libraryGridState = androidx.compose.foundation.lazy.grid.rememberLazyGridState()
+    // 每个媒体库各自的滚动位置（共用一个的话进别的库会停在上个库滚到的位置）
+    val libraryGridStates = remember { mutableMapOf<String, androidx.compose.foundation.lazy.grid.LazyGridState>() }
     // 媒体库排序请求：标题栏排序图标点击时递增，LibraryScreen 监听后弹排序框
     var libSortRequest by remember { mutableStateOf(0) }
     // 点播导航 Job：快速连点时取消旧导航，只保留最后一次（防多路并发导航）
@@ -407,7 +408,7 @@ fun GomeApp(
                     libName = s.libName,
                     onItemClick = { openDetail(it) { s -> screen = s } },
                     onBack = { screen = Screen.Home },
-                    gridState = libraryGridState,
+                    gridState = libraryGridStates.getOrPut(s.libId) { androidx.compose.foundation.lazy.grid.LazyGridState() },
                     sortRequestKey = libSortRequest
                 )
                 is Screen.Search -> SearchScreen(onItemClick = { openDetail(it) { s -> screen = s } })
