@@ -597,7 +597,7 @@ fun HomeScreen(
             // 继续观看（放媒体库上面）
             if (!resume.isNullOrEmpty()) {
                 item {
-                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 30.dp)) {
+                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 36.dp)) {
                         SectionHeader("继续观看", "更多", onAction = onResumeMore)
                         ArrowScrollRow(itemCount = resume!!.size) { idx ->
                             ResumeCard(resume!![idx], onClick = { onItemClick(resume!![idx]) })
@@ -985,7 +985,7 @@ private fun BannerCarousel(
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomStart)
-                        .padding(start = 20.dp, end = 20.dp, bottom = (infoLift - 12.dp).coerceAtLeast(8.dp))
+                        .padding(start = 20.dp, end = 20.dp, bottom = (infoLift - 24.dp).coerceAtLeast(8.dp))
                 ) {
                     Text(
                         item.name,
@@ -1025,7 +1025,7 @@ private fun BannerCarousel(
         Row(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .layout { measurable, constraints -> val placeable = measurable.measure(constraints); layout(placeable.width, placeable.height) { placeable.place(0, 22.dp.roundToPx()) } }.padding(bottom = 12.dp),
+                .layout { measurable, constraints -> val placeable = measurable.measure(constraints); layout(placeable.width, placeable.height) { placeable.place(0, 36.dp.roundToPx()) } }.padding(bottom = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
