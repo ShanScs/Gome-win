@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.toComposeImageBitmap
@@ -548,7 +549,7 @@ fun HomeScreen(
             // 滚出第一屏后背景从海报色淡到原版浅底（第一屏内不变）；文字随背景深浅自动切换
             val homeListState = listState ?: rememberLazyListState()
             val homeFade = rememberScrollFadeProgress(homeListState)
-            androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight(homeFade > 0.35f || (bannerBgDone && bannerBg == null)) }
+            androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight((bannerBgDone && bannerBg == null) || lightenToGray(animHomeC1, homeFade).luminance() > 0.45f) }
             val lightBg = GradientBaseGray // 渐变主题APP底色浅灰(用户定), 滚动淡出到此
             val bgHomeC1 = lightenToGray(animHomeC1, homeFade)
             val bgHomeC2 = lightenToGray(animHomeC2, homeFade)
@@ -4678,7 +4679,7 @@ fun DetailScreen(
     // 滚出第一屏后背景从海报色淡到原版浅底（第一屏内不变）；文字随背景深浅自动切换
     val detailListState = rememberLazyListState()
     val detailFade = rememberScrollFadeProgress(detailListState)
-    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight(detailFade > 0.35f || (headerBgDone && headerBg == null)) }
+    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight((headerBgDone && headerBg == null) || lightenToGray(animDetailC1, detailFade).luminance() > 0.45f) }
     val bgDetailC1 = lightenToGray(animDetailC1, detailFade)
     val bgDetailC2 = lightenToGray(animDetailC2, detailFade)
     // 选中的剧集索引（点击选集只选中加框，不进播放器；点播放按钮才进）

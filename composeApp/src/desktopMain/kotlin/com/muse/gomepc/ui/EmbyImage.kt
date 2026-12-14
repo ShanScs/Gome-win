@@ -374,7 +374,12 @@ object EmbyImageLoader {
                 a[0]++; a[1] += r; a[2] += g; a[3] += b
             }
         }
-        val best = counts.values.maxByOrNull { it[0] } ?: return null
+        val best = counts.values.maxByOrNull { a ->
+            val r = a[1] / a[0]; val g = a[2] / a[0]; val b = a[3] / a[0]
+            val mx = maxOf(r, g, b); val mn = minOf(r, g, b)
+            val sat = if (mx == 0) 0f else (mx - mn).toFloat() / mx
+            a[0] * (0.25f + sat)
+        } ?: return null
         if (best[0] < 12) return null
         val r = best[1] / best[0]; val g = best[2] / best[0]; val b = best[3] / best[0]
         return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
