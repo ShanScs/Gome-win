@@ -46,7 +46,7 @@ object HomeDataCache {
     /** 第一次调用时后台加载一次；已加载过则直接返回缓存；服务器变了则重载 */
     fun ensureLoaded() {
         val key = currentServerKey()
-        // 切服务器/换登录（非首次启动）：走原逻辑全量刷新；首次启动有缓存只更新最近添加+继续观看
+        // 切服务器/换登录（非首次启动）：走原逻辑全量刷新；首次启动有缓存错峰后台更新
         val serverSwitched = serverKey.isNotEmpty() && key != serverKey
         if (key != serverKey) {
             // 服务器变了，清空重载
@@ -72,9 +72,9 @@ object HomeDataCache {
             }
             libItems = map
             loaded = true
-            // 后台刷新，不阻塞 UI：平时只更新最近添加+继续观看（媒体库/各库列表
-            // 直接用缓存，不再每次全量拉）；切服务器/换登录才全量刷新
-            if (serverSwitched) refreshInBackground(key) else refreshLatestAndResume(key)
+            // 后台刷新，不阻塞 UI：启动时全部更新但错峰（先最近添加+继续观看，
+            // 再媒体库、各库列表逐个）；切服务器/换登录走原全量刷新
+            if (serverSwitched) refreshInBackground(key) else refreshStaggered(key, cachedLibs)
             return
         }
         // 无缓存，走网络首载
@@ -92,11 +92,17 @@ object HomeDataCache {
     }
 
     /**
-     * 只更新最近添加（轮播候选池）+ 继续观看：媒体库/各库列表用磁盘缓存，
-     * 不发网络请求。两项并行拉取，失败/超时各自保留旧缓存，不清空、互不影响。
+     * 启动时错峰后台更新（有磁盘缓存秒开后）：全部更新但不一窝蜂冲，
+     * 防启动卡顿。顺序：
+     * 1) 最近添加（轮播候选池）+ 继续观看并行拉取；
+     * 2) 媒体库列表；
+     * 3) 各库列表逐个拉取（单并发），拉完一个更新一个。
+     * 每项成功才更新 UI 并覆写磁盘缓存，失败/超时保留旧缓存不清空；
+     * 切服务器后旧返回一律丢弃并中止后续阶段。
      */
-    private fun refreshLatestAndResume(key: String) {
+    private fun refreshStaggered(key: String, cachedLibs: List<UiLibrary>) {
         scope.launch {
+            // 第一阶段：最近添加 + 继续观看并行（用户最先看到的两块）
             coroutineScope {
                 val latestDef = async {
                     try { withTimeoutOrNull(15000) { Repo.latestItems(100) } }
@@ -118,6 +124,30 @@ object HomeDataCache {
                     withContext(Dispatchers.Main) { resume = r }
                     HomeDiskCache.saveResume(key, r)
                 }
+            }
+            if (!keyStillValid(key)) return@launch
+            // 第二阶段：媒体库列表；拉不到就用缓存的库列表继续下一阶段
+            val freshLibs = try { withTimeoutOrNull(15000) { Repo.libraries() } }
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { null }
+            if (!keyStillValid(key)) return@launch
+            val libsForItems = if (!freshLibs.isNullOrEmpty()) {
+                withContext(Dispatchers.Main) { libs = freshLibs }
+                HomeDiskCache.saveLibraries(key, freshLibs)
+                freshLibs
+            } else cachedLibs
+            // 第三阶段：各库列表逐个更新（单并发错峰，不与图片加载抢资源）
+            for (lib in libsForItems) {
+                if (!keyStillValid(key)) return@launch
+                val items = try { withTimeoutOrNull(15000) { Repo.items(lib.id, 12, libName = lib.name) } }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                if (items.isNullOrEmpty()) continue // 失败/超时：保留该库旧缓存
+                if (!keyStillValid(key)) return@launch
+                withContext(Dispatchers.Main) {
+                    libItems = libItems.toMutableMap().also { it[lib.id] = items }
+                }
+                HomeDiskCache.saveLibItems(key, lib.id, items)
             }
         }
     }
