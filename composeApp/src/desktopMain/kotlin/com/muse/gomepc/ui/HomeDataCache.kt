@@ -109,7 +109,8 @@ object HomeDataCache {
                     catch (_: Exception) { null }
                 }
                 val latestDef = async {
-                    try { withTimeoutOrNull(15000) { Repo.latestItems(40) // 轮播候选池40条：过滤掉只有竖版/没海报的后凑满12张横图 } }
+                    // 轮播候选池40条：过滤掉只有竖版/没海报的后凑满12张横图
+                    try { withTimeoutOrNull(15000) { Repo.latestItems(40) } }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { null }
                 }
