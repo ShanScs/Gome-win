@@ -1024,7 +1024,8 @@ private fun BannerCarousel(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .layout { measurable, constraints -> val placeable = measurable.measure(constraints); layout(placeable.width, placeable.height) { placeable.place(0, 22.dp.roundToPx()) } }.padding(bottom = 12.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             visibleItems.forEachIndexed { index, _ ->
                 Box(
