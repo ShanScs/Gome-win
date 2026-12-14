@@ -570,7 +570,7 @@ fun HomeScreen(
             val homeBgModifier = if (GomeTheme.gradient) {
                 // 顶部色保持到 70% 再压暗：背景渐变是按整列高度画的，横幅底边（640dp）处背景已暗过淡出目标色，
                 // 会留一条横线；保持顶部色过横幅底边，淡出目标色与背景在接缝处才一致
-                Modifier.background(Brush.verticalGradient(listOf(bgHomeC1, bgHomeC2)))
+                Modifier.background(Brush.verticalGradient(0.0f to bgHomeC1, 0.9f to bgHomeC1, 1.0f to bgHomeC2))
             } else {
                 Modifier.background(if (GomeTheme.modern) GomeTheme.Bg else Color.White)
             }
@@ -590,7 +590,7 @@ fun HomeScreen(
             if (bannerItems.isNotEmpty()) {
                 item {
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        BannerCarousel(items = bannerItems, onItemClick = onItemClick, onBannerBgChange = { bannerBg = it; bannerBgDone = true }, gradientTopColor = androidx.compose.ui.graphics.lerp(bgHomeC1, bgHomeC2, 0.65f))
+                        BannerCarousel(items = bannerItems, onItemClick = onItemClick, onBannerBgChange = { bannerBg = it; bannerBgDone = true }, gradientTopColor = bgHomeC1)
                     }
                 }
             }
@@ -4798,7 +4798,7 @@ fun DetailScreen(
             Box(
                 Modifier.fillMaxSize().then(
                     // 顶部色保持到 70% 再压暗：与主页同理，头图底边（640dp）处背景已暗过淡出目标色会留横线
-                    if (GomeTheme.gradient) Modifier.background(Brush.verticalGradient(listOf(bgDetailC1, bgDetailC2)))
+                    if (GomeTheme.gradient) Modifier.background(Brush.verticalGradient(0.0f to bgDetailC1, 0.9f to bgDetailC1, 1.0f to bgDetailC2))
                     else Modifier.background(if (GomeTheme.modern) GomeTheme.Bg else Color.White)
                 )
             ) {
