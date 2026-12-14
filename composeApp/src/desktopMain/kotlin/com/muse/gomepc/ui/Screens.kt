@@ -54,9 +54,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.ImageBitmap
@@ -82,26 +79,6 @@ import kotlinx.coroutines.withTimeoutOrNull
 import androidx.compose.runtime.rememberCoroutineScope
 import com.muse.gomepc.emby.ServerEntry
 
-// 海报底部透明淡化：海报自己变透明露出背景，不盖颜色不压暗
-fun Modifier.fadeBottomAlpha(): Modifier = drawWithContent {
-    with(drawContext.canvas) {
-        saveLayer(Rect(0f, 0f, size.width, size.height), androidx.compose.ui.graphics.Paint())
-        drawContent()
-        drawRect(
-            brush = Brush.verticalGradient(
-                0.60f to Color.Black.copy(alpha = 0f),
-                0.70f to Color.Black.copy(alpha = 0.10f),
-                0.78f to Color.Black.copy(alpha = 0.28f),
-                0.85f to Color.Black.copy(alpha = 0.52f),
-                0.91f to Color.Black.copy(alpha = 0.76f),
-                0.96f to Color.Black.copy(alpha = 0.92f),
-                1f to Color.Black
-            ),
-            blendMode = BlendMode.DstOut
-        )
-        restore()
-    }
-}
 
 import androidx.compose.foundation.border
 import androidx.compose.material3.OutlinedTextField
