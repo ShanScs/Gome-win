@@ -137,12 +137,12 @@ object GomeTheme {
         private set
 
     /** 渐变主题下背景是否已变浅（主页/详情页按滚动进度设置；浅底时文字等用原版值） */
-    var gradientLight by mutableStateOf(true)
+    var gradientLight by mutableStateOf(false)
         private set
 
-    /** 渐变主题全程浅色（用户定：APP 底色浅灰，第一屏也不深色）；保留字段免动各处分支 */
+    /** 渐变主题下当前是否深色底子（未滚出第一屏时；深色态按原版为底子，不再借现代值） */
     private val gradientDark: Boolean
-        get() = false
+        get() = gradient && !gradientLight
 
     fun updateGradientLight(light: Boolean) { gradientLight = light }
 
@@ -156,7 +156,7 @@ object GomeTheme {
 
     // 渐变深色态（第一屏）不再借现代的值：按原版为底子，深底用白字/白提醒色，弹窗沿用原版白底黑字
     val Bg: Color
-        get() = if (modern) Color(0xFF0A0C10) else if (gradient) GradientBaseGray else Color(0xFFF5F6F8)
+        get() = if (modern) Color(0xFF0A0C10) else if (gradientDark) Color(0xFF12161B) else if (gradient) GradientBaseGray else Color(0xFFF5F6F8)
     val CardBg: Color
         get() = if (modern) Color(0xFF1C2027) else if (gradientDark) Color(0xFF1E242C) else Color.White
     val TextPrimary: Color
@@ -344,7 +344,8 @@ fun ResumeCard(
                 Text(
                     item.badge,
                     fontSize = 11.sp,
-                    color = GomeTheme.Accent,
+                    // 固定原版蓝字配浅蓝底: 渐变深色态Accent为白, 白字压浅蓝看不清; 现代保持其强调色
+                    color = if (GomeTheme.modern) GomeTheme.Accent else Color(0xFF2F6FED),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(8.dp)
@@ -538,20 +539,23 @@ fun HomeScreen(
                     sorted + remaining
                 }
             }
-            // 渐变主题：主页底色浅灰（不跟海报色走）
+            // 渐变主题：主页背景 = 当前轮播海报主色的深色渐变（换图时颜色平滑过渡）；黑白海报用浅灰底
             val homeGrad = if (GomeTheme.gradient && bannerHueDone) bannerHue?.let { gradientBgColors(it) } ?: gradientGrayColors() else null
             val animHomeC1 by androidx.compose.animation.animateColorAsState(homeGrad?.first ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
             val animHomeC2 by androidx.compose.animation.animateColorAsState(homeGrad?.second ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
+            // 滚出第一屏后背景从海报色淡到原版浅底（第一屏内不变）；文字随背景深浅自动切换
             val homeListState = listState ?: rememberLazyListState()
-            // 底色浅灰全程不变，滚动不再变色
-            val bgHomeC1 = animHomeC1
-            val bgHomeC2 = animHomeC2
+            val homeFade = rememberScrollFadeProgress(homeListState)
+            androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight(homeFade > 0.5f || (bannerHueDone && bannerHue == null)) }
+            val lightBg = GradientBaseGray // 渐变主题APP底色浅灰(用户定), 滚动淡出到此
+            val bgHomeC1 = androidx.compose.ui.graphics.lerp(animHomeC1, lightBg, homeFade)
+            val bgHomeC2 = androidx.compose.ui.graphics.lerp(animHomeC2, lightBg, homeFade)
             val homeBgModifier = if (GomeTheme.gradient) {
                 // 顶部色保持到 70% 再压暗：背景渐变是按整列高度画的，横幅底边（640dp）处背景已暗过淡出目标色，
                 // 会留一条横线；保持顶部色过横幅底边，淡出目标色与背景在接缝处才一致
                 Modifier.background(Brush.verticalGradient(0.0f to bgHomeC1, 0.7f to bgHomeC1, 1.0f to bgHomeC2))
             } else {
-                Modifier.background(if (GomeTheme.modern || GomeTheme.gradient) GomeTheme.Bg else Color.White)
+                Modifier.background(if (GomeTheme.modern) GomeTheme.Bg else Color.White)
             }
             LazyColumn(
             modifier = Modifier.fillMaxSize().then(homeBgModifier),
@@ -957,8 +961,7 @@ private fun BannerCarousel(
                         item.name,
                         fontSize = 32.sp,
                         fontWeight = FontWeight.Bold,
-                        // 渐变主题底边淡出到浅灰，剧名用深字；原版/现代保持白字
-                        color = if (GomeTheme.gradient) Color(0xFF1A1A1A) else Color.White,
+                        color = Color.White,
                         maxLines = 1
                     )
                     val meta = listOfNotNull(
@@ -1069,7 +1072,7 @@ fun LibraryCard(
                 Text(
                     "TV",
                     fontSize = 10.sp,
-                    color = if (GomeTheme.gradient) Color(0xB31A1A1A) else Color(0xB3FFFFFF),
+                    color = Color(0xB3FFFFFF),
                     modifier = Modifier.padding(top = 2.dp)
                 )
             }
@@ -1452,7 +1455,8 @@ private fun ServerCardsGrid(
                 .padding(end = 20.dp, bottom = if (compact) 16.dp else 112.dp)
                 .size(60.dp)
                 .clip(androidx.compose.foundation.shape.CircleShape)
-                .background(GomeTheme.Accent)
+                // 渐变深色态 Accent 为白色，白底白字看不见（同 408 重试按钮），改原版蓝底
+                .background(if (GomeTheme.gradient && !GomeTheme.gradientLight) Color(0xFF2F6FED) else GomeTheme.Accent)
                 .clickable { showAddDialog = true },
             contentAlignment = Alignment.Center
         ) {
@@ -4409,8 +4413,6 @@ private fun PosterCircleBtn(
         "字幕" -> 18.sp
         else -> 26.sp
     }
-    // 渐变主题头图底边淡出到浅灰，圆按钮用深色；原版/现代保持白色
-    val fg = if (GomeTheme.gradient) Color(0xFF1A1A1A) else Color.White
     Column(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier.clickable(onClick = onClick)
@@ -4419,14 +4421,14 @@ private fun PosterCircleBtn(
             modifier = Modifier.size(62.dp)
                 .shadow(4.dp, CircleShape)
                 .clip(CircleShape)
-                .background(if (GomeTheme.gradient) Color(0x14000000) else Color(0x26FFFFFF)) // 环内毛玻璃
-                .border(2.5.dp, fg, CircleShape),
+                .background(Color(0x26FFFFFF)) // 环内毛玻璃（半透明白）
+                .border(2.5.dp, Color.White, CircleShape), // 白色圆环
             contentAlignment = Alignment.Center
         ) {
-            Text(iconText, fontSize = iconSize, color = fg)
+            Text(iconText, fontSize = iconSize, color = Color.White)
         }
         Spacer(Modifier.height(4.dp))
-        Text(desc, fontSize = 12.sp, color = fg)
+        Text(desc, fontSize = 12.sp, color = Color.White)
     }
 }
 
@@ -4623,10 +4625,12 @@ fun DetailScreen(
     var albumBitmaps by remember(itemId) { mutableStateOf<List<Pair<String, ImageBitmap>>>(emptyList()) }
     val animDetailC1 by androidx.compose.animation.animateColorAsState(detailGrad?.first ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
     val animDetailC2 by androidx.compose.animation.animateColorAsState(detailGrad?.second ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
+    // 滚出第一屏后背景从海报色淡到原版浅底（第一屏内不变）；文字随背景深浅自动切换
     val detailListState = rememberLazyListState()
-    // 底色浅灰全程不变，滚动不再变色
-    val bgDetailC1 = animDetailC1
-    val bgDetailC2 = animDetailC2
+    val detailFade = rememberScrollFadeProgress(detailListState)
+    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight(detailFade > 0.5f || (headerHueDone && headerHue == null)) }
+    val bgDetailC1 = androidx.compose.ui.graphics.lerp(animDetailC1, GradientBaseGray, detailFade)
+    val bgDetailC2 = androidx.compose.ui.graphics.lerp(animDetailC2, GradientBaseGray, detailFade)
     // 选中的剧集索引（点击选集只选中加框，不进播放器；点播放按钮才进）
     var selectedEpIndex by remember(itemId) { mutableStateOf(0) }
     // 自动选中只做一次：首次进详情页时选中带进度的那集；切季/刷新时不再自动重选，避免覆盖用户选择
@@ -4716,7 +4720,7 @@ fun DetailScreen(
                 Modifier.fillMaxSize().then(
                     // 顶部色保持到 70% 再压暗：与主页同理，头图底边（640dp）处背景已暗过淡出目标色会留横线
                     if (GomeTheme.gradient) Modifier.background(Brush.verticalGradient(0.0f to bgDetailC1, 0.7f to bgDetailC1, 1.0f to bgDetailC2))
-                    else Modifier.background(if (GomeTheme.modern || GomeTheme.gradient) GomeTheme.Bg else Color.White)
+                    else Modifier.background(if (GomeTheme.modern) GomeTheme.Bg else Color.White)
                 )
             ) {
                 LazyColumn(
@@ -4750,15 +4754,10 @@ fun DetailScreen(
                                 val (c1, c2) = posterColors(it.hue)
                                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c1, c2))))
                             }
-                            // 底部渐变：原版/现代深色保证白字可读（对齐安卓）；
-                            // 渐变主题淡出到浅灰底，叠加文字改深色
+                            // 底部深色渐变（保证白色文字可读，对齐安卓）
                             Box(
                                 Modifier.fillMaxSize().background(
-                                    if (GomeTheme.gradient) Brush.verticalGradient(
-                                        0.45f to Color.Transparent,
-                                        0.8f to GradientBaseGray.copy(alpha = 0.92f),
-                                        1f to GradientBaseGray
-                                    ) else Brush.verticalGradient(
+                                    Brush.verticalGradient(
                                         0.35f to Color.Transparent,
                                         0.75f to Color(0xD9000000),
                                         1f to Color(0xD9000000)
@@ -4783,7 +4782,7 @@ fun DetailScreen(
                                     it.name,
                                     fontSize = 30.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (GomeTheme.gradient) Color(0xFF1A1A1A) else Color.White,
+                                    color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -5019,7 +5018,7 @@ fun DetailScreen(
                                             Text(
                                                 "第${selEp.index}集",
                                                 fontSize = 12.sp,
-                                                color = if (GomeTheme.gradient) Color(0xE61A1A1A) else Color(0xE6FFFFFF)
+                                                color = Color(0xE6FFFFFF)
                                             )
                                         }
                                     }
@@ -5032,7 +5031,7 @@ fun DetailScreen(
                                                 it.rating?.let { r -> "★$r" }
                                             ).joinToString(" · "),
                                             fontSize = 13.sp,
-                                            color = if (GomeTheme.gradient) Color(0xE61A1A1A) else Color(0xE6FFFFFF),
+                                            color = Color(0xE6FFFFFF),
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )

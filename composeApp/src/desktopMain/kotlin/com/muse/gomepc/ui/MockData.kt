@@ -88,15 +88,17 @@ fun posterColors(hue: Float): Pair<Color, Color> {
     return c1 to c2
 }
 
-/** 渐变主题 APP 底色：浅灰（用户定：整个 APP 底色浅灰，不跟海报色走、滚动不变色）。 */
+/** 渐变主题 APP 底色：浅灰（用户定；渐变本身保留，第一屏仍海报主色，滚动淡出到此底）。 */
 val GradientBaseGray = Color(0xFFEFF0F2)
 
-/** 渐变主题页底：浅灰底（hue 不再用，保留签名免改调用处）。 */
+/** 渐变主题页底：海报底边色相 → 深色渐变两档（同色相，只压暗；白字可读）。 */
 fun gradientBgColors(hue: Float): Pair<Color, Color> {
-    return GradientBaseGray to GradientBaseGray
+    val c1 = Color.hsl(hue, 0.5f, 0.30f)
+    val c2 = Color.hsl(hue, 0.55f, 0.16f)
+    return c1 to c2
 }
 
-/** 渐变主题：黑白海报同浅灰底。 */
+/** 渐变主题：黑白海报的浅灰底（两档，底色浅灰系；浅底配深字）。 */
 fun gradientGrayColors(): Pair<Color, Color> {
-    return GradientBaseGray to GradientBaseGray
+    return GradientBaseGray to Color(0xFFE8EAED)
 }
