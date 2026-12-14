@@ -46,7 +46,7 @@ object HomeDataCache {
     /** 第一次调用时后台加载一次；已加载过则直接返回缓存；服务器变了则重载 */
     fun ensureLoaded() {
         val key = currentServerKey()
-        // 切服务器/换登录（非首次启动）：走原逻辑全量刷新；首次启动有缓存只更新最近添加
+        // 切服务器/换登录（非首次启动）：走原逻辑全量刷新；首次启动有缓存只更新最近添加+继续观看
         val serverSwitched = serverKey.isNotEmpty() && key != serverKey
         if (key != serverKey) {
             // 服务器变了，清空重载
@@ -72,9 +72,9 @@ object HomeDataCache {
             }
             libItems = map
             loaded = true
-            // 后台刷新，不阻塞 UI：平时只更新最近添加（媒体库/继续观看/各库列表
+            // 后台刷新，不阻塞 UI：平时只更新最近添加+继续观看（媒体库/各库列表
             // 直接用缓存，不再每次全量拉）；切服务器/换登录才全量刷新
-            if (serverSwitched) refreshInBackground(key) else refreshLatestOnly(key)
+            if (serverSwitched) refreshInBackground(key) else refreshLatestAndResume(key)
             return
         }
         // 无缓存，走网络首载
@@ -92,19 +92,33 @@ object HomeDataCache {
     }
 
     /**
-     * 只更新最近添加（轮播候选池）：媒体库/继续观看/各库列表用磁盘缓存，
-     * 不发网络请求。拉取失败/超时保留旧缓存，不清空。
+     * 只更新最近添加（轮播候选池）+ 继续观看：媒体库/各库列表用磁盘缓存，
+     * 不发网络请求。两项并行拉取，失败/超时各自保留旧缓存，不清空、互不影响。
      */
-    private fun refreshLatestOnly(key: String) {
+    private fun refreshLatestAndResume(key: String) {
         scope.launch {
-            try {
-                val lat = withTimeoutOrNull(15000) { Repo.latestItems(100) } ?: return@launch
-                if (!keyStillValid(key)) return@launch
-                withContext(Dispatchers.Main) { latest = lat }
-                HomeDiskCache.saveLatest(key, lat)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (_: Exception) { }
+            coroutineScope {
+                val latestDef = async {
+                    try { withTimeoutOrNull(15000) { Repo.latestItems(100) } }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                }
+                val resumeDef = async {
+                    try { withTimeoutOrNull(15000) { Repo.resumeItems() } }
+                    catch (e: CancellationException) { throw e }
+                    catch (_: Exception) { null }
+                }
+                latestDef.await()?.let { lat ->
+                    if (!keyStillValid(key)) return@let
+                    withContext(Dispatchers.Main) { latest = lat }
+                    HomeDiskCache.saveLatest(key, lat)
+                }
+                resumeDef.await()?.let { r ->
+                    if (!keyStillValid(key)) return@let
+                    withContext(Dispatchers.Main) { resume = r }
+                    HomeDiskCache.saveResume(key, r)
+                }
+            }
         }
     }
 
