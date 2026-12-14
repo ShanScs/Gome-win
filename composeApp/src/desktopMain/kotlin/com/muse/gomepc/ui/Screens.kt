@@ -4832,13 +4832,13 @@ fun DetailScreen(
                                 Box(
                                     Modifier.fillMaxSize().background(
                                         Brush.verticalGradient(
-                                            0.60f to animDetailC1.copy(alpha = 0f),
-                                            0.70f to animDetailC1.copy(alpha = 0.10f),
-                                            0.78f to animDetailC1.copy(alpha = 0.28f),
-                                            0.85f to animDetailC1.copy(alpha = 0.52f),
-                                            0.91f to animDetailC1.copy(alpha = 0.76f),
-                                            0.96f to animDetailC1.copy(alpha = 0.92f),
-                                            1f to animDetailC1
+                                            0.60f to bgDetailC1.copy(alpha = 0f),
+                                            0.70f to bgDetailC1.copy(alpha = 0.10f),
+                                            0.78f to bgDetailC1.copy(alpha = 0.28f),
+                                            0.85f to bgDetailC1.copy(alpha = 0.52f),
+                                            0.91f to bgDetailC1.copy(alpha = 0.76f),
+                                            0.96f to bgDetailC1.copy(alpha = 0.92f),
+                                            1f to bgDetailC1
                                         )
                                     )
                                 )
