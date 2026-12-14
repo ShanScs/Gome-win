@@ -46,6 +46,8 @@ object HomeDataCache {
     /** 第一次调用时后台加载一次；已加载过则直接返回缓存；服务器变了则重载 */
     fun ensureLoaded() {
         val key = currentServerKey()
+        // 切服务器/换登录（非首次启动）：走原逻辑全量刷新；首次启动有缓存只更新最近添加
+        val serverSwitched = serverKey.isNotEmpty() && key != serverKey
         if (key != serverKey) {
             // 服务器变了，清空重载
             serverKey = key
@@ -70,8 +72,9 @@ object HomeDataCache {
             }
             libItems = map
             loaded = true
-            // 后台刷新，不阻塞 UI
-            refreshInBackground(key)
+            // 后台刷新，不阻塞 UI：平时只更新最近添加（媒体库/继续观看/各库列表
+            // 直接用缓存，不再每次全量拉）；切服务器/换登录才全量刷新
+            if (serverSwitched) refreshInBackground(key) else refreshLatestOnly(key)
             return
         }
         // 无缓存，走网络首载
@@ -81,10 +84,27 @@ object HomeDataCache {
         }
     }
 
-    /** 后台刷新：拉新数据，更新 UI 并覆写磁盘缓存 */
+    /** 后台全量刷新：拉新数据，更新 UI 并覆写磁盘缓存（切服务器/手动重试用） */
     private fun refreshInBackground(key: String) {
         scope.launch {
             loadFromNetwork(key, isRefresh = true)
+        }
+    }
+
+    /**
+     * 只更新最近添加（轮播候选池）：媒体库/继续观看/各库列表用磁盘缓存，
+     * 不发网络请求。拉取失败/超时保留旧缓存，不清空。
+     */
+    private fun refreshLatestOnly(key: String) {
+        scope.launch {
+            try {
+                val lat = withTimeoutOrNull(15000) { Repo.latestItems(100) } ?: return@launch
+                if (!keyStillValid(key)) return@launch
+                withContext(Dispatchers.Main) { latest = lat }
+                HomeDiskCache.saveLatest(key, lat)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) { }
         }
     }
 
@@ -172,17 +192,20 @@ object HomeDataCache {
         }
     }
 
-    /** 手动重试（仅出错时用） */
+    /** 手动重试（仅出错时用）：绕过磁盘缓存，全量网络刷新 */
     fun retry() {
-        serverKey = currentServerKey()
+        val key = currentServerKey()
+        serverKey = key
         loaded = false
-        loading = false
+        loading = true
         error = null
         libs = null
         resume = null
         latest = null
         libItems = emptyMap()
-        ensureLoaded()
+        scope.launch {
+            loadFromNetwork(key)
+        }
     }
 
     /** 只刷新"继续观看"一行，不碰首页其它数据（播放器退出后调用） */
