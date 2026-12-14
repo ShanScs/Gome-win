@@ -43,6 +43,36 @@ object HomeDataCache {
     private fun keyStillValid(key: String): Boolean =
         key == serverKey && key == currentServerKey()
 
+
+    /**
+     * 增量比对：只更新有变化的，不重新全量加载。拉回的数据与当前缓存
+     * 逐项比对（id 序列 + 关键字段），没变化就不赋值 UI、不写磁盘缓存，
+     * 免得无谓重组、轮播重新判定/预加载。图片 URL 不参与比对（URL 含
+     * token，换 token 不算内容变化；图本身走磁盘缓存不重下）。
+     * 继续观看的进度/剩余徽章参与比对，进度变了算变化。
+     */
+    private fun sameItem(a: UiMediaItem, b: UiMediaItem): Boolean =
+        a.id == b.id && a.name == b.name && a.year == b.year &&
+            a.rating == b.rating && a.overview == b.overview &&
+            a.libName == b.libName &&
+            // 进度经磁盘缓存 Double 往返有微小误差，容差比对；剩余徽章文案兜底
+            ((a.progress == null && b.progress == null) ||
+                (a.progress != null && b.progress != null &&
+                    kotlin.math.abs(a.progress - b.progress) < 0.001f)) &&
+            a.badge == b.badge && a.subtitle == b.subtitle &&
+            a.episodeCount == b.episodeCount && a.isFavorite == b.isFavorite &&
+            a.type == b.type && a.played == b.played &&
+            a.genres == b.genres
+            // people/seriesId/backdropCount 不落磁盘缓存（读回为空/0），
+            // 参与比对会永远判变化，故不比；详情页按需自取
+
+    private fun sameItems(a: List<UiMediaItem>?, b: List<UiMediaItem>): Boolean =
+        a != null && a.size == b.size && a.zip(b).all { (x, y) -> sameItem(x, y) }
+
+    private fun sameLibs(a: List<UiLibrary>?, b: List<UiLibrary>): Boolean =
+        a != null && a.size == b.size &&
+            a.zip(b).all { (x, y) -> x.id == y.id && x.name == y.name }
+
     /** 第一次调用时后台加载一次；已加载过则直接返回缓存；服务器变了则重载 */
     fun ensureLoaded() {
         val key = currentServerKey()
@@ -115,12 +145,12 @@ object HomeDataCache {
                     catch (_: Exception) { null }
                 }
                 latestDef.await()?.let { lat ->
-                    if (!keyStillValid(key)) return@let
+                    if (!keyStillValid(key) || sameItems(latest, lat)) return@let
                     withContext(Dispatchers.Main) { latest = lat }
                     HomeDiskCache.saveLatest(key, lat)
                 }
                 resumeDef.await()?.let { r ->
-                    if (!keyStillValid(key)) return@let
+                    if (!keyStillValid(key) || sameItems(resume, r)) return@let
                     withContext(Dispatchers.Main) { resume = r }
                     HomeDiskCache.saveResume(key, r)
                 }
@@ -132,8 +162,10 @@ object HomeDataCache {
                 catch (_: Exception) { null }
             if (!keyStillValid(key)) return@launch
             val libsForItems = if (!freshLibs.isNullOrEmpty()) {
-                withContext(Dispatchers.Main) { libs = freshLibs }
-                HomeDiskCache.saveLibraries(key, freshLibs)
+                if (!sameLibs(libs, freshLibs)) {
+                    withContext(Dispatchers.Main) { libs = freshLibs }
+                    HomeDiskCache.saveLibraries(key, freshLibs)
+                }
                 freshLibs
             } else cachedLibs
             // 第三阶段：各库列表逐个更新（单并发错峰，不与图片加载抢资源）
@@ -143,7 +175,7 @@ object HomeDataCache {
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { null }
                 if (items.isNullOrEmpty()) continue // 失败/超时：保留该库旧缓存
-                if (!keyStillValid(key)) return@launch
+                if (!keyStillValid(key) || sameItems(libItems[lib.id], items)) continue
                 withContext(Dispatchers.Main) {
                     libItems = libItems.toMutableMap().also { it[lib.id] = items }
                 }
@@ -183,8 +215,10 @@ object HomeDataCache {
             if (!keyStillValid(key)) return
             val l = firstBatch.first
             if (!l.isNullOrEmpty()) {
-                withContext(Dispatchers.Main) { libs = l }
-                HomeDiskCache.saveLibraries(key, l)
+                if (!sameLibs(libs, l)) {
+                    withContext(Dispatchers.Main) { libs = l }
+                    HomeDiskCache.saveLibraries(key, l)
+                }
             } else if (!isRefresh) {
                 // 首载且媒体库为空：大概率是网络失败，不要标记 loaded（否则 UI 一直空列表无错误）
                 withContext(Dispatchers.Main) {
@@ -194,12 +228,16 @@ object HomeDataCache {
                 return
             }
             firstBatch.second?.let { r ->
-                withContext(Dispatchers.Main) { resume = r }
-                HomeDiskCache.saveResume(key, r)
+                if (!sameItems(resume, r)) {
+                    withContext(Dispatchers.Main) { resume = r }
+                    HomeDiskCache.saveResume(key, r)
+                }
             }
             firstBatch.third?.let { lat ->
-                withContext(Dispatchers.Main) { latest = lat }
-                HomeDiskCache.saveLatest(key, lat)
+                if (!sameItems(latest, lat)) {
+                    withContext(Dispatchers.Main) { latest = lat }
+                    HomeDiskCache.saveLatest(key, lat)
+                }
             }
             // 库列表出来就标记完成，UI 先显示；剧集后台并行填
             withContext(Dispatchers.Main) {
@@ -219,7 +257,7 @@ object HomeDataCache {
                 for ((id, def) in itemsDefs) {
                     val items = def.await() ?: continue // 超时/失败：跳过，不覆盖旧数据
                     if (!keyStillValid(key)) return@coroutineScope
-                    if (items.isNotEmpty()) {
+                    if (items.isNotEmpty() && !sameItems(libItems[id], items)) {
                         withContext(Dispatchers.Main) {
                             libItems = libItems.toMutableMap().also { it[id] = items }
                         }
@@ -259,7 +297,7 @@ object HomeDataCache {
             try {
                 val data = Repo.resumeItems()
                 // 切服务器后返回的旧数据丢弃；状态赋值切 Main 线程
-                if (key != currentServerKey()) return@launch
+                if (key != currentServerKey() || sameItems(resume, data)) return@launch
                 withContext(Dispatchers.Main) {
                     resume = data
                 }
