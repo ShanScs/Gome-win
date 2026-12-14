@@ -93,8 +93,30 @@ val GradientBaseGray = Color(0xFFEFF0F2)
 
 /** 渐变主题页底：海报底边色相 → 深色渐变两档（同色相，只压暗；白字可读）。 */
 fun gradientBgColors(bg: Color): Pair<Color, Color> {
-    // 背景原色不压暗；下档往浅灰靠一点，渐变往下变淡
-    return bg to androidx.compose.ui.graphics.lerp(bg, GradientBaseGray, 0.35f)
+    // 背景原色不压暗；下档同色相提亮，渐变往下变淡
+    return bg to lightenToGray(bg, 0.35f)
+}
+
+/** 往浅灰淡出：同色相提亮+降饱和，不走 RGB 混色（混出来是脏灰绿）。f=0 原色，f=1 浅灰底。 */
+fun lightenToGray(c: Color, f: Float): Color {
+    if (f <= 0f) return c
+    if (f >= 1f) return GradientBaseGray
+    val r = c.red; val g = c.green; val b = c.blue
+    val mx = maxOf(r, g, b); val mn = minOf(r, g, b); val d = mx - mn
+    var hue = 0f
+    if (d > 0f) {
+        hue = when (mx) {
+            r -> 60f * (((g - b) / d) % 6f)
+            g -> 60f * ((b - r) / d + 2f)
+            else -> 60f * ((r - g) / d + 4f)
+        }
+        if (hue < 0f) hue += 360f
+    }
+    val l = (mx + mn) / 2f
+    val sat = if (d == 0f) 0f else d / (1f - kotlin.math.abs(2f * l - 1f)).coerceAtLeast(0.001f)
+    val nl = l + (0.94f - l) * f
+    val ns = sat * (1f - f) * (1f - f)
+    return Color.hsl(hue, ns.coerceIn(0f, 1f), nl.coerceIn(0f, 1f))
 }
 
 /** 渐变主题：黑白海报的浅灰底（两档，底色浅灰系；浅底配深字）。 */

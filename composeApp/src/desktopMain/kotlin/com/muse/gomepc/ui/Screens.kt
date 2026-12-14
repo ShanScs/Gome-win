@@ -164,7 +164,7 @@ object GomeTheme {
     val TextPrimary: Color
         get() = if (modern) Color(0xFFF5F7FA) else if (gradientDark) Color.White else Color(0xFF1A1A1A)
     val TextSecondary: Color
-        get() = if (modern || gradientDark) Color(0x99FFFFFF) else Color(0xFF8A8A8A)
+        get() = if (modern || gradientDark) Color(0x99FFFFFF) else if (gradient) Color(0xFF555555) else Color(0xFF8A8A8A)
     val Accent: Color
         get() = if (modern) Color(0xFFE5484D) else if (gradientDark) Color.White else Color(0xFF2F6FED)
     val SidebarBg: Color
@@ -550,8 +550,8 @@ fun HomeScreen(
             val homeFade = rememberScrollFadeProgress(homeListState)
             androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight(homeFade > 0.35f || (bannerBgDone && bannerBg == null)) }
             val lightBg = GradientBaseGray // 渐变主题APP底色浅灰(用户定), 滚动淡出到此
-            val bgHomeC1 = androidx.compose.ui.graphics.lerp(animHomeC1, lightBg, homeFade)
-            val bgHomeC2 = androidx.compose.ui.graphics.lerp(animHomeC2, lightBg, homeFade)
+            val bgHomeC1 = lightenToGray(animHomeC1, homeFade)
+            val bgHomeC2 = lightenToGray(animHomeC2, homeFade)
             val homeBgModifier = if (GomeTheme.gradient) {
                 // 顶部色保持到 70% 再压暗：背景渐变是按整列高度画的，横幅底边（640dp）处背景已暗过淡出目标色，
                 // 会留一条横线；保持顶部色过横幅底边，淡出目标色与背景在接缝处才一致
@@ -4679,8 +4679,8 @@ fun DetailScreen(
     val detailListState = rememberLazyListState()
     val detailFade = rememberScrollFadeProgress(detailListState)
     androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientLight(detailFade > 0.35f || (headerBgDone && headerBg == null)) }
-    val bgDetailC1 = androidx.compose.ui.graphics.lerp(animDetailC1, GradientBaseGray, detailFade)
-    val bgDetailC2 = androidx.compose.ui.graphics.lerp(animDetailC2, GradientBaseGray, detailFade)
+    val bgDetailC1 = lightenToGray(animDetailC1, detailFade)
+    val bgDetailC2 = lightenToGray(animDetailC2, detailFade)
     // 选中的剧集索引（点击选集只选中加框，不进播放器；点播放按钮才进）
     var selectedEpIndex by remember(itemId) { mutableStateOf(0) }
     // 自动选中只做一次：首次进详情页时选中带进度的那集；切季/刷新时不再自动重选，避免覆盖用户选择
