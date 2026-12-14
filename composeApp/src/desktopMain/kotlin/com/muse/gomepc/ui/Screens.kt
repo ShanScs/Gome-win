@@ -991,7 +991,8 @@ private fun BannerCarousel(
                         Text(
                             meta,
                             fontSize = 13.sp,
-                            color = GomeTheme.TextPrimary,
+                            // 压在海报上：渐变/现代用白字，原版淡出到白底用深字
+                            color = if (GomeTheme.gradient || GomeTheme.modern) Color.White else GomeTheme.TextPrimary,
                             maxLines = 1,
                             modifier = Modifier.padding(top = 6.dp)
                         )
@@ -1000,7 +1001,7 @@ private fun BannerCarousel(
                         Text(
                             item.overview,
                             fontSize = 13.sp,
-                            color = GomeTheme.TextSecondary,
+                            color = if (GomeTheme.gradient || GomeTheme.modern) Color(0xE6FFFFFF) else GomeTheme.TextSecondary,
                             maxLines = 2,
                             modifier = Modifier.padding(top = 6.dp)
                         )
