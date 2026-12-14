@@ -1178,9 +1178,20 @@ fun LibraryScreen(
         // 2) 后台增量核对：分页拉全量与缓存比对，没变化不刷新界面、不写缓存；
         //    有变化才更新并落缓存。无缓存首进就是正常加载+落缓存
         try {
-            val fresh = Repo.libraryItems(libId, triple.first, triple.second, libName = libName)
+            // 无缓存首进：第一页拉到就先上屏，后续页追加，不等全量；
+            // 有缓存时不发半截列表（会把已显示的完整列表缩短），后台核对完再换
+            val result = Repo.libraryItems(
+                libId, triple.first, triple.second, libName = libName,
+                onPartial = if (shown == null) ({ partial -> libItems = partial }) else null
+            )
+            val fresh = result.items
             // 切服务器/换排序后旧返回丢弃（effect 已取消的走 CancellationException）
             if (serverKey != LibraryPageCache.serverKey()) return@LaunchedEffect
+            // 没拉全（中途失败）：不写半截缓存；有缓存保留缓存，无缓存保留已上屏的部分
+            if (!result.complete) {
+                if (shown.isNullOrEmpty() && libItems == null) libItems = fresh
+                return@LaunchedEffect
+            }
             // 拉回空但缓存有内容：大概率网络失败半路断了，保留缓存不清空
             if (fresh.isEmpty() && !shown.isNullOrEmpty()) return@LaunchedEffect
             if (!HomeDataCache.sameItems(shown, fresh)) {

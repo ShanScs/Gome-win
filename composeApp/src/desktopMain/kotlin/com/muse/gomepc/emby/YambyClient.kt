@@ -394,6 +394,9 @@ object YambyClient {
         return out
     }
 
+    /** 一页条目 + 服务器总数（TotalRecordCount），分页并行拉取用，省一次单独查总数 */
+    data class ItemsPage(val items: List<Item>, val total: Int)
+
     suspend fun getItems(
         parentId: String,
         limit: Int = 60,
@@ -401,17 +404,34 @@ object YambyClient {
         sortOrder: String = "Ascending",
         minimal: Boolean = false,
         startIndex: Int = 0,
-        mediaSourceId: String = ""
-    ): List<Item> {
-        val fields = if (minimal) "" else
-            "&Fields=Overview,ProductionYear,RunTimeTicks,ChildCount,RecursiveItemCount,CommunityRating,SeriesName,Status,Genres,PremiereDate,DateCreated,DateLastContentAdded,CriticRating,OfficialRating,UserData"
+        mediaSourceId: String = "",
+        fields: String? = null
+    ): List<Item> = getItemsPage(parentId, limit, sortBy, sortOrder, minimal, startIndex, mediaSourceId, fields).items
+
+    suspend fun getItemsPage(
+        parentId: String,
+        limit: Int = 60,
+        sortBy: String = "SortName",
+        sortOrder: String = "Ascending",
+        minimal: Boolean = false,
+        startIndex: Int = 0,
+        mediaSourceId: String = "",
+        fields: String? = null
+    ): ItemsPage {
+        // fields 非空时用调用方给的瘦身字段表（媒体库列表页用，去掉 Overview 等大文本）
+        val fieldsPart = when {
+            fields != null -> "&Fields=$fields"
+            minimal -> ""
+            else -> "&Fields=Overview,ProductionYear,RunTimeTicks,ChildCount,RecursiveItemCount,CommunityRating,SeriesName,Status,Genres,PremiereDate,DateCreated,DateLastContentAdded,CriticRating,OfficialRating,UserData"
+        }
         val u = url(
             "/Users/${Prefs.userId}/Items",
             "ParentId=$parentId&Recursive=true&IncludeItemTypes=Movie,Series" +
-                fields +
+                fieldsPart +
                 "&SortBy=$sortBy&SortOrder=$sortOrder&Limit=$limit&StartIndex=$startIndex"
         )
-        return parseItems(getJson(u, "获取列表"), mediaSourceId)
+        val json = getJson(u, "获取列表")
+        return ItemsPage(parseItems(json, mediaSourceId), json.optInt("TotalRecordCount", 0))
     }
 
     suspend fun getItemsTotal(parentId: String): Int {

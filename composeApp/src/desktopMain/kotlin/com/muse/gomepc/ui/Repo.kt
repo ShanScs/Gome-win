@@ -2,8 +2,16 @@ package com.muse.gomepc.ui
 
 import com.muse.gomepc.emby.Prefs
 import com.muse.gomepc.emby.YambyClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import java.util.concurrent.ConcurrentHashMap
 
 /**
@@ -208,49 +216,112 @@ object Repo {
         return YambyClient.getItems(libId, limit = count, sortBy = "DateCreated", sortOrder = "Descending").map { it.toUi(name) }
     }
 
+    /** 媒体库全量结果：complete=false 表示中途失败只拉到一部分，不能写缓存 */
+    data class LibraryResult(val items: List<UiMediaItem>, val complete: Boolean)
+
     /**
      * 媒体库全量列表（分页取全，对齐 Android 的排序参数）。
-     * 分页不依赖 total：total<=0 时用“页满继续、页不满停止”；total>0 时取到总数即停。
-     * 按 Id 去重，避免服务器重复返回同一条目。
+     * 首进优化：第一页（500 条）拉到就回调 onPartial 先上屏，后续页后台续拉追加；
+     * 第一页响应带 TotalRecordCount，已知总数时后续页按 StartIndex 并行拉（限并发 3），
+     * 总数未知保持顺序拉。Fields 瘦身：列表页只留显示/徽章/跳转需要的字段，
+     * 去掉 Overview/Genres/日期等大文本（详情页自取）。
+     * 按 Id 去重；中途失败返回已拉到的部分且 complete=false，调用方不写半截缓存。
      */
     suspend fun libraryItems(
         libId: String,
         sortBy: String = "PremiereDate",
         sortOrder: String = "Descending",
         maxItems: Int = 2000,
-        libName: String = ""
-    ): List<UiMediaItem> {
+        libName: String = "",
+        onPartial: ((List<UiMediaItem>) -> Unit)? = null
+    ): LibraryResult {
         if (demoMode) {
             val lib = mockLibraries.find { it.id == libId } ?: mockLibraries.first()
-            return mockItems(lib, 120).map { it.toUi() }
+            val demo = mockItems(lib, 120).map { it.toUi() }
+            onPartial?.let { cb -> withContext(Dispatchers.Main) { cb(demo) } }
+            return LibraryResult(demo, true)
         }
         val name = libName.ifBlank {
             try {
                 libraries().find { it.id == libId }?.name ?: ""
             } catch (_: Exception) { "" }
         }
-        val total = try { YambyClient.getItemsTotal(libId) } catch (_: Exception) { 0 }
-        val pageSize = 200
-        val out = mutableListOf<YambyClient.Item>()
-        val seenIds = mutableSetOf<String>()
-        var start = 0
-        // total<=0 时不依赖总数：页满继续、页不满停止；total>0 时取到总数即停
-        val useTotal = total > 0
-        while (start < maxItems) {
-            if (start > 0 && useTotal && start >= total) break
-            val page = try {
-                YambyClient.getItems(
-                    libId, limit = pageSize,
-                    sortBy = sortBy, sortOrder = sortOrder,
-                    startIndex = start
-                )
-            } catch (_: Exception) { break }
-            if (page.isEmpty()) break
-            for (item in page) if (seenIds.add(item.id)) out.add(item)
-            if (page.size < pageSize) break  // 最后一页
-            start += pageSize
+        // 瘦身字段：年份/评分/集数徽章/收藏已看/剧照数；ImageTags 服务器默认返回（hasThumb 判定用）
+        val slimFields = "ProductionYear,ChildCount,RecursiveItemCount,CommunityRating,BackdropImageTags,UserData"
+        val pageSize = 500
+        suspend fun fetchPage(start: Int): YambyClient.ItemsPage =
+            YambyClient.getItemsPage(
+                libId, limit = pageSize,
+                sortBy = sortBy, sortOrder = sortOrder,
+                startIndex = start, fields = slimFields
+            )
+        // 第一页：拉到立即上屏，不等全量
+        val first = try { fetchPage(0) } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            return LibraryResult(emptyList(), false)
         }
-        return out.map { it.toUi(name) }
+        val pages = sortedMapOf(0 to first.items)
+        suspend fun emitPartial() {
+            val cb = onPartial ?: return
+            // 只发连续前缀，保证顺序与服务器排序一致
+            val prefix = mutableListOf<YambyClient.Item>()
+            var start = 0
+            while (true) {
+                val page = pages[start] ?: break
+                prefix += page
+                if (page.size < pageSize) break
+                start += pageSize
+            }
+            val ui = prefix.distinctBy { it.id }.map { it.toUi(name) }
+            withContext(Dispatchers.Main) { cb(ui) }
+        }
+        emitPartial()
+        if (first.items.size < pageSize) {
+            return LibraryResult(first.items.distinctBy { it.id }.map { it.toUi(name) }, true)
+        }
+        val total = first.total
+        var complete = true
+        if (total > pageSize) {
+            // 已知总数：后续页并行拉（限并发 3），哪页先到先拼连续前缀上屏
+            val starts = (pageSize until minOf(total, maxItems) step pageSize).toList()
+            val sem = Semaphore(3)
+            coroutineScope {
+                val jobs = starts.map { start ->
+                    async {
+                        sem.withPermit {
+                            try { start to fetchPage(start).items }
+                            catch (e: Exception) {
+                                if (e is kotlinx.coroutines.CancellationException) throw e
+                                start to null
+                            }
+                        }
+                    }
+                }
+                for (job in jobs) {
+                    val (start, items) = job.await()
+                    if (items == null) { complete = false; continue }
+                    pages[start] = items
+                    emitPartial()
+                }
+            }
+        } else {
+            // 总数未知：顺序续拉，页不满即最后一页
+            var start = pageSize
+            while (start < maxItems) {
+                currentCoroutineContext().ensureActive()
+                val page = try { fetchPage(start).items } catch (e: Exception) {
+                    if (e is kotlinx.coroutines.CancellationException) throw e
+                    complete = false; break
+                }
+                if (page.isEmpty()) break
+                pages[start] = page
+                emitPartial()
+                if (page.size < pageSize) break
+                start += pageSize
+            }
+        }
+        val all = pages.values.flatten().distinctBy { it.id }.take(maxItems)
+        return LibraryResult(all.map { it.toUi(name) }, complete)
     }
 
     suspend fun resumeItems(): List<UiMediaItem> {
