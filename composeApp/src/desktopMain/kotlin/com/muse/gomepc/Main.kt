@@ -411,7 +411,7 @@ fun GomeApp(
                 is Screen.Search -> SearchScreen(onItemClick = { openDetail(it) { s -> screen = s } })
                 is Screen.Favorites -> FavoritesScreen(onItemClick = { openDetail(it) { s -> screen = s } })
                 is Screen.Settings -> SettingsScreen(
-                    onServerSelected = { screen = Screen.Home },
+                    onServerSelected = { screen = Screen.Home; HomeDataCache.ensureLoaded() },
                     onLogout = {
                         loggedIn = false
                         demoMode = false
@@ -573,7 +573,7 @@ fun GomeApp(
             when (overlayCard ?: lastOverlayCard) {
                 "server" -> ServerPopupContent(
                     onDismiss = { overlayCard = null },
-                    onServerSelected = { overlayCard = null; screen = Screen.Home },
+                    onServerSelected = { overlayCard = null; screen = Screen.Home; HomeDataCache.ensureLoaded() },
                     onSortClick = { overlayCard = "libsort"; lastOverlayCard = "libsort" }
                 )
                 "libsort" -> LibSortContent(
@@ -582,7 +582,7 @@ fun GomeApp(
                 else -> SettingsScreen(
                     compact = true,
                     onClose = { overlayCard = null },
-                    onServerSelected = { overlayCard = null; screen = Screen.Home },
+                    onServerSelected = { overlayCard = null; screen = Screen.Home; HomeDataCache.ensureLoaded() },
                     onLogout = {
                         overlayCard = null
                         loggedIn = false
