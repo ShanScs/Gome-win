@@ -96,9 +96,9 @@ fun YambyClient.Item.toUi(libName: String = ""): UiMediaItem {
         libName = libName,
         imageUrl = YambyClient.imageUrl(posterId, "Primary", 400),
         // 背景大图用剧的 Backdrop（单集自己通常没有 Backdrop）
-        backdropUrl = YambyClient.imageUrl(posterId, "Backdrop", 800),
+        backdropUrl = YambyClient.imageUrl(posterId, "Backdrop", 2560),
         // 横板海报用剧的 Thumb（单集自己通常没有 Thumb）
-        thumbUrl = YambyClient.imageUrl(posterId, "Thumb", 800),
+        thumbUrl = YambyClient.imageUrl(posterId, "Thumb", 2560),
         progress = progress,
         badge = badge,
         subtitle = if (isEp) epLabel() else "",

@@ -4557,9 +4557,9 @@ fun DetailScreen(
     // 进门第一帧背景就是对的色，不再先白/灰再变
     val headerUrls = remember(itemId) {
         listOf(
-            YambyClient.imageUrl(itemId, "Thumb", 1280),
-            YambyClient.imageUrl(itemId, "Backdrop", 1280),
-            YambyClient.imageUrl(itemId, "Primary", 1280)
+            YambyClient.imageUrl(itemId, "Thumb", 2560),
+            YambyClient.imageUrl(itemId, "Backdrop", 2560),
+            YambyClient.imageUrl(itemId, "Primary", 2560)
         ).distinct()
     }
     val cachedHeaderHue = remember(itemId) { EmbyImageLoader.cachedFirstHue(headerUrls, landscapeOnly = true) }
@@ -4687,9 +4687,9 @@ fun DetailScreen(
                             if (it.imageUrl != null) {
                                 // 头图：横板海报(Thumb) → 剧照(Backdrop) → 竖版海报(Primary)
                                 val headerUrls = listOf(
-                                    YambyClient.imageUrl(it.id, "Thumb", 1280),
-                                    YambyClient.imageUrl(it.id, "Backdrop", 1280),
-                                    YambyClient.imageUrl(it.id, "Primary", 1280)
+                                    YambyClient.imageUrl(it.id, "Thumb", 2560),
+                                    YambyClient.imageUrl(it.id, "Backdrop", 2560),
+                                    YambyClient.imageUrl(it.id, "Primary", 2560)
                                 ).distinct()
                                 EmbyImage(
                                     url = headerUrls.getOrNull(0),

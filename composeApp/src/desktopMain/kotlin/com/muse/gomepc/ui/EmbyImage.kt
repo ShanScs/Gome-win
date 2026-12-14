@@ -30,12 +30,12 @@ import java.security.MessageDigest
  */
 object EmbyImageLoader {
 
-    // 缓存上限：条目 600 + 解码像素总量 256MB（宽*高*4），双上限 LRU 淘汰。
+    // 缓存上限：条目 600 + 解码像素总量 384MB（宽*高*4），双上限 LRU 淘汰。
     // 旧版上限 120 且每张图存 url+hash 两份键，实际只装约 60 张，首页海报远超 60 张，
     // 轮播海报被挤出缓存、翻回来重新下载解码（「老在加载」真因）。
     // 现在 hash 只做别名索引、不占条目名额；同一位图被多个 URL 引用只计一份字节。
     private const val MAX_CACHE = 600
-    private const val MAX_CACHE_BYTES = 256L * 1024 * 1024
+    private const val MAX_CACHE_BYTES = 384L * 1024 * 1024
     private const val MAX_BYTES = 20 * 1024 * 1024
 
     private class CacheEntry(val bmp: ImageBitmap, val hashKey: String?)
@@ -131,7 +131,7 @@ object EmbyImageLoader {
     // 海报主色相缓存（渐变主题用）：URL → 主色相（度，0..360）；NaN 表示该图是黑白灰、没有主色
     private val hueCache = mutableMapOf<String, Float>()
 
-    // 取色缓存键去掉 maxWidth：同一张图 800 宽（轮播预取）和 1280 宽（详情头图）
+    // 取色缓存键去掉 maxWidth：同一张图不同 maxWidth（轮播/详情 2560 宽、相册 800 宽）
     // 主色一样，键不归一化的话详情页进门还要重新下载取色，渐变慢一拍
     private fun hueKey(url: String): String =
         url.replace(Regex("([?&])maxWidth=\\d+&?"), "$1").trimEnd('&', '?')
@@ -167,7 +167,7 @@ object EmbyImageLoader {
             val h = synchronized(lock) { hueCache[hueKey(u)] }
             val bmp = getCached(u)
             if (bmp == null) {
-                // 图没缓存但色已预取（如轮播 800 宽预取、详情 1280 宽查）：色在即展示图已定
+                // 图没缓存但色已预取（如轮播预取、详情查）：色在即展示图已定
                 if (h != null) return if (h.isNaN()) null else h
                 continue
             }
