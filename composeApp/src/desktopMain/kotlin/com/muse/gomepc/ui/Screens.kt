@@ -4744,7 +4744,9 @@ fun DetailScreen(
             LaunchedEffect(eps) {
                 if (!autoSelected && eps.isNotEmpty()) {
                     autoSelected = true
-                    val idx = eps.indexOfFirst { it.playTicks > 0 }.takeIf { it >= 0 } ?: 0
+                    // 有进度且没看完的那集优先（看完的集 playTicks 也是满的，不能选它）；没有则第一集没看的
+                    val idx = eps.indexOfFirst { it.playTicks > 0 && !it.played }.takeIf { it >= 0 }
+                        ?: eps.indexOfFirst { !it.played }.takeIf { it >= 0 } ?: 0
                     selectedEpIndex = idx.coerceIn(0, eps.size - 1)
                 }
             }
