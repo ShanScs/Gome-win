@@ -17,6 +17,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import org.jetbrains.skia.Image as SkiaImage
 import java.security.MessageDigest
@@ -48,6 +50,30 @@ object EmbyImageLoader {
     private val bmpRefs = java.util.IdentityHashMap<ImageBitmap, Int>()
     private var cacheBytes = 0L
     private val lock = Any()
+
+    // 并发上限：图片下载+解码最多 4 路、取色采样最多 2 路。
+    // 旧版无上限：轮播 12 张 2560 预加载+取色、判定、首页列表图同时解码，
+    // 4 核机器 CPU 被抢满、内存峰值冲高，界面像卡死（2026-12-14 用户日志）。
+    private val loadSemaphore = Semaphore(4)
+    private val hueSemaphore = Semaphore(2)
+
+    // 失败负缓存：URL → 过期时间。404（服务器没这张图）10 分钟内不再请求，
+    // 其它失败 30 秒。旧版无负缓存：没 Thumb 的条目每次翻页/进详情都重发 404 请求。
+    private val negativeCache = HashMap<String, Long>()
+
+    private fun negativeHit(url: String): Boolean = synchronized(lock) {
+        val exp = negativeCache[url] ?: return false
+        if (System.currentTimeMillis() < exp) true else { negativeCache.remove(url); false }
+    }
+
+    private fun negativePut(url: String, ttlMs: Long) {
+        synchronized(lock) { negativeCache[url] = System.currentTimeMillis() + ttlMs }
+    }
+
+    // 预编译正则：hueKey/bannerKey 在组合期被反复调用（轮播过滤 100 条候选），
+    // 每次现编译 Regex 是纯浪费
+    private val maxWidthRegex = Regex("([?&])maxWidth=\\d+&?")
+    private val maxWidthValueRegex = Regex("maxWidth=\\d+")
 
     private fun bmpBytes(bmp: ImageBitmap): Long = bmp.width.toLong() * bmp.height.toLong() * 4L
 
@@ -134,7 +160,7 @@ object EmbyImageLoader {
     // 取色缓存键去掉 maxWidth：同一张图不同 maxWidth（轮播/详情 2560 宽、相册 800 宽）
     // 主色一样，键不归一化的话详情页进门还要重新下载取色，渐变慢一拍
     private fun hueKey(url: String): String =
-        url.replace(Regex("([?&])maxWidth=\\d+&?"), "$1").trimEnd('&', '?')
+        url.replace(maxWidthRegex, "$1").trimEnd('&', '?')
 
     fun getHue(url: String): Float? = synchronized(lock) { hueCache[hueKey(url)]?.takeUnless { it.isNaN() } }
 
@@ -143,7 +169,7 @@ object EmbyImageLoader {
         if (url.isBlank()) return null
         synchronized(lock) { hueCache[hueKey(url)] }?.let { return if (it.isNaN()) null else it }
         val bmp = load(url) ?: return null
-        val h = withContext(Dispatchers.IO) { posterHue(bmp) }
+        val h = withContext(Dispatchers.IO) { hueSemaphore.withPermit { posterHue(bmp) } }
         val kind = when {
             url.contains("Thumb") -> "Thumb"
             url.contains("Backdrop") -> "Backdrop"
@@ -244,23 +270,28 @@ object EmbyImageLoader {
         }
         val cols = 64
         val rows = 64
-        val buf = IntArray(w * stripH)
-        val bulkOk = try {
-            bmp.readPixels(buf, 0, stripTop, w, stripH, 0, w)
-            true
-        } catch (_: Exception) {
-            false
-        }
-        if (bulkOk) {
-            for (gy in 0 until rows) {
-                val y = ((gy + 0.5f) * stripH / rows).toInt().coerceIn(0, stripH - 1)
-                for (gx in 0 until cols) {
-                    val x = ((gx + 0.5f) * w / cols).toInt().coerceIn(0, w - 1)
-                    val px = buf[y * w + x]
-                    accept((px shr 16) and 0xFF, (px shr 8) and 0xFF, px and 0xFF)
-                }
+        // 逐行读采样行：旧版整条读进内存（2560x1440 整张 14.7MB 一次分配+拷贝，
+        // 底部取不到还要再来一遍整张），12 张轮播预取色时内存/GC 峰值很高。
+        // 采样点不变，只读 64 行、复用一行缓冲。
+        val rowBuf = IntArray(w)
+        var bulkOk = true
+        for (gy in 0 until rows) {
+            val y = stripTop + ((gy + 0.5f) * stripH / rows).toInt().coerceIn(0, stripH - 1)
+            try {
+                bmp.readPixels(rowBuf, 0, y, w, 1, 0, w)
+            } catch (_: Exception) {
+                bulkOk = false
+                break
             }
-        } else {
+            for (gx in 0 until cols) {
+                val x = ((gx + 0.5f) * w / cols).toInt().coerceIn(0, w - 1)
+                val px = rowBuf[x]
+                accept((px shr 16) and 0xFF, (px shr 8) and 0xFF, px and 0xFF)
+            }
+        }
+        if (!bulkOk) {
+            // 逐行读中途失败时已采的点作废，避免和小块采样重复计数
+            bucketCount.fill(0); bucketSx.fill(0.0); bucketSy.fill(0.0); bucketWsum.fill(0.0)
             com.muse.gomepc.player.DebugLog.d("Hue", "整块读失败，退回小块采样 yFrom=$yFrom")
             val patch = 4
             val pbuf = IntArray(patch * patch)
@@ -326,6 +357,7 @@ object EmbyImageLoader {
     suspend fun load(url: String): ImageBitmap? {
         if (url.isBlank()) return null
         getCached(url)?.let { return it }
+        if (negativeHit(url)) return null
         val (deferred, isNew) = synchronized(lock) {
             inFlight[url]?.let { it to false }
                 ?: (CompletableDeferred<ImageBitmap?>().also { inFlight[url] = it } to true)
@@ -355,7 +387,7 @@ object EmbyImageLoader {
 
     /** 判定用小图地址：同图 maxWidth 降到 800，只判横竖不用下 2560 大图 */
     private fun bannerCheckUrl(url: String): String =
-        if (url.contains("maxWidth=")) url.replace(Regex("maxWidth=\\d+"), "maxWidth=800") else url
+        if (url.contains("maxWidth=")) url.replace(maxWidthValueRegex, "maxWidth=800") else url
 
     /** 同步查轮播横图判定缓存：null=还没判定过，true=有横图可上轮播，false=只有竖版不上 */
     fun cachedBannerLandscape(chain: List<String>): Boolean? =
@@ -383,7 +415,9 @@ object EmbyImageLoader {
 
     private suspend fun loadInternal(url: String): ImageBitmap? {
         getCached(url)?.let { return it }
-        return try {
+        if (negativeHit(url)) return null
+        return loadSemaphore.withPermit {
+        try {
             withContext(Dispatchers.IO) {
                 // 系统默认代理（不强制 NO_PROXY）
                 val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
@@ -394,16 +428,20 @@ object EmbyImageLoader {
                 try {
                     if (c.responseCode !in 200..299) {
                         logLoadFail(url, "HTTP ${c.responseCode}")
+                        // 404=服务器没这张图，10 分钟不再请求；其它状态 30 秒
+                        negativePut(url, if (c.responseCode == 404) 600_000L else 30_000L)
                         // 消费错误流，否则连接无法复用
                         try { c.errorStream?.use { it.readAllBytes() } } catch (_: Exception) { }
                         return@withContext null
                     }
                     val bytes = c.inputStream.use { readUpTo(it, MAX_BYTES) } ?: run {
                         logLoadFail(url, "读取失败或超限")
+                        negativePut(url, 30_000L)
                         return@withContext null
                     }
                     if (bytes.isEmpty()) {
                         logLoadFail(url, "空响应")
+                        negativePut(url, 30_000L)
                         return@withContext null
                     }
                     // 按字节去重：同一张图换了 URL（token/尺寸参数不同）时命中内容哈希，不重复解码；
@@ -420,6 +458,7 @@ object EmbyImageLoader {
                         putCached(url, bmp, hashKey)
                     } else {
                         logLoadFail(url, "解码失败 ${bytes.size}B")
+                        negativePut(url, 600_000L)
                     }
                     bmp
                 } finally {
@@ -428,7 +467,9 @@ object EmbyImageLoader {
             }
         } catch (e: Exception) {
             logLoadFail(url, "异常 ${e.javaClass.simpleName}: ${e.message}")
+            negativePut(url, 30_000L)
             null
+        }
         }
     }
 
@@ -456,6 +497,7 @@ object EmbyImageLoader {
         cacheBytes = 0L
         hueCache.clear()
         bannerLandscapeCache.clear()
+        negativeCache.clear()
     }
 }
 
