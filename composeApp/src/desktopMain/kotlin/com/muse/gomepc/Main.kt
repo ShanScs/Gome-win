@@ -312,11 +312,18 @@ fun GomeApp(
             }
         }.apply { isDaemon = true; name = "ui-watchdog" }.start()
     }
+    // 帧心跳：渲染卡住时帧回调停，看门狗靠这个发现（delay 心跳在渲染卡死时还会跳，测不出来）
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            androidx.compose.runtime.withFrameMillis { }
+            uiBeat.set(System.currentTimeMillis())
+            kotlinx.coroutines.delay(500)
+        }
+    }
     androidx.compose.runtime.LaunchedEffect(Unit) {
         var last = System.currentTimeMillis()
         while (true) {
             kotlinx.coroutines.delay(1000)
-            uiBeat.set(System.currentTimeMillis())
             val now = System.currentTimeMillis()
             val gap = now - last
             if (gap > 2000) {
