@@ -928,7 +928,7 @@ private fun BannerCarousel(
     if (visibleItems.isEmpty()) {
         // 还在判定且一页都没通过：先占住轮播高度，判定出横图后原地出现、不顶动下面内容；
         // 全部判定完都没有横图（全竖版/无图）则整块不显示
-        if (checking) Box(modifier = Modifier.fillMaxWidth().aspectRatio(16f / 9f))
+        if (checking) Box(modifier = Modifier.fillMaxWidth().height(640.dp))
         return
     }
     Box(modifier = Modifier.fillMaxWidth()) {
@@ -938,7 +938,11 @@ private fun BannerCarousel(
             key = { visibleItems[it].id },
             modifier = Modifier
                 .fillMaxWidth()
-                .aspectRatio(16f / 9f)
+                .androidx.compose.ui.layout.layout { measurable, constraints ->
+                    val posterH = constraints.maxWidth * 9 / 16
+                    val placeable = measurable.measure(constraints.copy(minHeight = posterH, maxHeight = posterH))
+                    layout(constraints.maxWidth, 640.dp.roundToPx()) { placeable.place(0, 0) }
+                }
         ) { page ->
             val item = visibleItems[page]
             androidx.compose.foundation.layout.BoxWithConstraints(
@@ -4805,7 +4809,13 @@ fun DetailScreen(
                 ) {
                     // 海报头 640dp（1:1 安卓：标题/5圆按钮/播放/简介叠在海报上）
                     item {
-                        androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth().aspectRatio(16f / 9f)) {
+                        androidx.compose.foundation.layout.BoxWithConstraints(
+                                Modifier.fillMaxWidth().androidx.compose.ui.layout.layout { measurable, constraints ->
+                                    val posterH = constraints.maxWidth * 9 / 16
+                                    val placeable = measurable.measure(constraints.copy(minHeight = posterH, maxHeight = posterH))
+                                    layout(constraints.maxWidth, 640.dp.roundToPx()) { placeable.place(0, 0) }
+                                }
+                            ) {
                                 val infoLift = (maxWidth * 9f / 16f - 640.dp).coerceAtLeast(0.dp)
                             if (it.imageUrl != null) {
                                 // 头图：横板海报(Thumb) → 剧照(Backdrop) → 竖版海报(Primary)
