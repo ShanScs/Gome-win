@@ -643,7 +643,7 @@ fun HomeScreen(
 @Composable
 private fun SectionHeader(title: String, action: String, onAction: (() -> Unit)? = null) {
     Row(
-        modifier = Modifier.fillMaxWidth().height(24.dp).padding(bottom = 12.dp),
+        modifier = Modifier.fillMaxWidth().height(36.dp).padding(bottom = 12.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         Text(title, fontSize = 18.sp, fontWeight = FontWeight.Bold, color = GomeTheme.TextPrimary)
