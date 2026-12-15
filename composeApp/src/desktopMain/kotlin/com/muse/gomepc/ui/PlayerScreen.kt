@@ -518,6 +518,9 @@ fun PlayerScreen(
     var pendingCanvas by remember(episodeId) { mutableStateOf<java.awt.Canvas?>(null) }
     var danmakuPanelRef by remember { mutableStateOf<com.muse.gomepc.danmaku.AwtDanmakuPanel?>(null) }
     var danmakuWindowRef by remember { mutableStateOf<javax.swing.JWindow?>(null) }
+    var loadingWindowRef by remember { mutableStateOf<javax.swing.JWindow?>(null) }
+    var loadingLabelRef by remember { mutableStateOf<javax.swing.JLabel?>(null) }
+    var loadingTimerRef by remember { mutableStateOf<javax.swing.Timer?>(null) }
     // 弹幕位置同步 Timer：保存引用，退出/切集时 stop，避免每个 Canvas 建一个永不停的 Timer
     var danmakuPosTimer by remember { mutableStateOf<javax.swing.Timer?>(null) }
     // GPU 弹幕层状态：Windows + gpu-next 时先试 libmpv D3D11 render API 同帧合成，
@@ -742,6 +745,14 @@ fun PlayerScreen(
         }
     }
 
+    LaunchedEffect(timePos) {
+        if (timePos > 0.1) {
+            try { loadingTimerRef?.stop() } catch (_: Throwable) { }
+            try { loadingWindowRef?.isVisible = false; loadingWindowRef?.dispose() } catch (_: Throwable) { }
+            loadingWindowRef = null
+        }
+    }
+    LaunchedEffect(netSpeedText) { loadingLabelRef?.text = if (netSpeedText.isBlank()) "加载中…" else "加载中…  $netSpeedText" }
     // canvas 有实际尺寸 + 拿到播放地址后才 init mpv（0x0 时无法渲染）
     // 监听器跟随当前 episode 的 player：切集时旧 player 销毁、新 player 重新挂监听
     var initializing by remember(episodeId) { mutableStateOf(false) }
@@ -1324,12 +1335,38 @@ fun PlayerScreen(
                     gpuActiveRef.set(false)
                     // 非 GPU 路径（非 Windows / 用户改了 vo）立即建 AWT 覆盖层；
                     // GPU 路径等 tryInitPlayer 结果：成功不建，失败回退时再建。
-                    if (!gpuEligible) {
-                        createAwtOverlay(canvas)
-                    }
-                    // 工具栏：单例复用，首建/切集都走 refreshToolbar 刷新回调
-                    toolbarRoot = root
-                    refreshToolbar()
+                    // 先黑屏转圈网速，之后再建弹幕工具栏
+                    try {
+                        val lw = javax.swing.JWindow(root)
+                        lw.background = java.awt.Color.BLACK
+                        val label = javax.swing.JLabel("加载中…", javax.swing.SwingConstants.CENTER)
+                        label.foreground = java.awt.Color.WHITE
+                        label.font = java.awt.Font("SansSerif", java.awt.Font.PLAIN, 20)
+                        lw.contentPane.background = java.awt.Color.BLACK
+                        lw.contentPane.add(label)
+                        val loc = canvas.locationOnScreen
+                        lw.setBounds(loc.x, loc.y, canvas.width, canvas.height)
+                        lw.isVisible = true
+                        loadingWindowRef = lw
+                        loadingLabelRef = label
+                        var dots = 0
+                        val t = javax.swing.Timer(400) {
+                            dots = (dots + 1) % 4
+                            val speed = netSpeedText
+                            label.text = "加载中" + ".".repeat(dots) + if (speed.isBlank()) "" else "  $speed"
+                            try {
+                                val l2 = canvas.locationOnScreen
+                                lw.setBounds(l2.x, l2.y, canvas.width, canvas.height)
+                            } catch (_: Throwable) { }
+                        }
+                        t.start()
+                        loadingTimerRef = t
+                    } catch (_: Throwable) { }
+                    javax.swing.Timer(400) {
+                        if (!gpuEligible) createAwtOverlay(canvas)
+                        toolbarRoot = root
+                        refreshToolbar()
+                    }.apply { isRepeats = false; start() }
                 }
             } catch (_: Throwable) { }
             pendingCanvas = canvas
