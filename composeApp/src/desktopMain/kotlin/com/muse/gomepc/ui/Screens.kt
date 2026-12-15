@@ -4713,6 +4713,7 @@ fun DetailScreen(
     var selectedEpIndex by remember(itemId) { mutableStateOf(0) }
     // 自动选中只做一次：首次进详情页时选中带进度的那集；切季/刷新时不再自动重选，避免覆盖用户选择
     var autoSelected by remember(itemId) { mutableStateOf(false) }
+    var manualSelected by remember(itemId) { mutableStateOf(false) }
 
     LaunchedEffect(itemId, reloadKey) {
         try {
@@ -4770,7 +4771,7 @@ fun DetailScreen(
             }
             // 进入详情页时，自动选中当前有进度的那集（没有则第一集）；只做一次
             LaunchedEffect(eps) {
-                if (!autoSelected && eps.isNotEmpty()) {
+                if (!manualSelected && eps.isNotEmpty()) {
                     autoSelected = true
                     // 有进度且没看完的那集优先（看完的集 playTicks 也是满的，不能选它）；没有则第一集没看的
                     val idx = eps.indexOfLast { it.playTicks > 0 && !it.played && (it.runTicks <= 0 || it.runTicks - it.playTicks > 1800000000L && it.playTicks < it.runTicks * if (it.runTicks < 12000000000L) 7 / 10 else 9 / 10) }.takeIf { it >= 0 }
@@ -5223,6 +5224,7 @@ fun DetailScreen(
                                     isSelected = idx == selectedEpIndex,
                                     onClick = {
                                         // 点击选集只选中加框，不进播放器
+                                        manualSelected = true
                                         selectedEpIndex = idx
                                     }
                                 )
