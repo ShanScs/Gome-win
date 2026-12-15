@@ -745,8 +745,9 @@ fun PlayerScreen(
         }
     }
 
-    LaunchedEffect(timePos) {
-        if (timePos > 0.1) {
+    LaunchedEffect(fileLoaded) {
+        if (fileLoaded) {
+            kotlinx.coroutines.delay(500)
             try { loadingTimerRef?.stop() } catch (_: Throwable) { }
             try { loadingWindowRef?.isVisible = false; loadingWindowRef?.dispose() } catch (_: Throwable) { }
             loadingWindowRef = null
