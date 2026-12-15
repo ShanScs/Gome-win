@@ -753,6 +753,19 @@ fun PlayerScreen(
             loadingWindowRef = null
         }
     }
+    LaunchedEffect(initError, urlError) {
+        if (initError != null || urlError != null) {
+            try { loadingTimerRef?.stop() } catch (_: Throwable) { }
+            try { loadingWindowRef?.isVisible = false; loadingWindowRef?.dispose() } catch (_: Throwable) { }
+            loadingWindowRef = null
+        }
+    }
+    DisposableEffect(episodeId) {
+        onDispose {
+            try { loadingTimerRef?.stop() } catch (_: Throwable) { }
+            try { loadingWindowRef?.isVisible = false; loadingWindowRef?.dispose() } catch (_: Throwable) { }
+        }
+    }
     LaunchedEffect(netSpeedText) { loadingLabelRef?.text = if (netSpeedText.isBlank()) "加载中…" else "加载中…  $netSpeedText" }
     // canvas 有实际尺寸 + 拿到播放地址后才 init mpv（0x0 时无法渲染）
     // 监听器跟随当前 episode 的 player：切集时旧 player 销毁、新 player 重新挂监听
