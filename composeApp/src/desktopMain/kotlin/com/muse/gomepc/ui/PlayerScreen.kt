@@ -1387,7 +1387,7 @@ fun PlayerScreen(
                         loadingLabelRef = label
                         var dots = 0
                         val t = javax.swing.Timer(100) {
-                            angle = (angle - 30 + 360) % 360
+                            angle = (angle - 18 + 360) % 360
                             spinner.repaint()
                             dots = (dots + 1) % 4
                             val speed = netSpeedText
