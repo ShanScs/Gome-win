@@ -291,6 +291,8 @@ fun PlayerScreen(
     // 用于退出时上报：DisposableEffect 捕获的是旧值，用 ref 存最新位置
     val timePosRef = remember { java.util.concurrent.atomic.AtomicReference(0.0) }
     androidx.compose.runtime.LaunchedEffect(timePos) { timePosRef.set(timePos) }
+    val durationRef = remember { java.util.concurrent.atomic.AtomicReference(0.0) }
+    androidx.compose.runtime.LaunchedEffect(duration) { durationRef.set(duration) }
     var duration by remember(episodeId) { mutableStateOf(0.0) }
     // 跳过片头/片尾状态
     var showSkipIntro by remember(episodeId) { mutableStateOf(false) }
@@ -872,6 +874,10 @@ fun PlayerScreen(
                     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                         try {
                             com.muse.gomepc.emby.YambyClient.reportStopped(episodeId, ticks)
+                            val dur = durationRef.get()
+                            if (dur > 0 && timePosRef.get() / dur > 0.9) {
+                                com.muse.gomepc.emby.YambyClient.setPlayed(episodeId, true)
+                            }
                         } catch (_: Throwable) { }
                     }
                     com.muse.gomepc.ui.Repo.updateEpisodeProgress(itemId, episodeId, ticks)
