@@ -737,6 +737,7 @@ fun PlayerScreen(
                 val measured = if (pos >= 0 && lastPos >= 0 && pos > lastPos && now > lastAt) (pos - lastPos) * 1000.0 / (now - lastAt) else 0.0
                 if (pos >= 0) { lastPos = pos; lastAt = now }
                 val total = measured.takeIf { it > 0 } ?: (player.getPropertyLong("cache-speed") ?: 0L).toDouble()
+                com.muse.gomepc.player.DebugLog.d("UI", "网速 pos=$pos measured=$measured cache=${player.getPropertyLong("cache-speed")}")
                 netSpeedText = if (total >= 0) {
                     when {
                         total > 1024 * 1024 -> "%.1f MB/s".format(total / 1024 / 1024)
