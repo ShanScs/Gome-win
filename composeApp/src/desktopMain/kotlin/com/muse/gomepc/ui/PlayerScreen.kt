@@ -729,7 +729,7 @@ fun PlayerScreen(
         while (true) {
             try {
                 kotlinx.coroutines.delay(500)
-                val total = (player.getPropertyLong("cache-speed") ?: 0L).toDouble()
+                val total = (player.getPropertyLong("cache-speed") ?: 0L).toDouble().takeIf { it > 0 } ?: ((player.getPropertyDouble("video-bitrate") ?: 0.0) + (player.getPropertyDouble("audio-bitrate") ?: 0.0)) / 8
                 netSpeedText = if (total >= 0) {
                     when {
                         total > 1024 * 1024 -> "%.1f MB/s".format(total / 1024 / 1024)
@@ -1376,7 +1376,7 @@ fun PlayerScreen(
                         loadingLabelRef = label
                         var dots = 0
                         val t = javax.swing.Timer(100) {
-                            angle = (angle + 30) % 360
+                            angle = (angle - 30 + 360) % 360
                             spinner.repaint()
                             dots = (dots + 1) % 4
                             val speed = netSpeedText
