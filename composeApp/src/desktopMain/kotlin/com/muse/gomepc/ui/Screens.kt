@@ -4775,7 +4775,8 @@ fun DetailScreen(
                 if (!manualSelected && eps.isNotEmpty()) {
                     autoSelected = true
                     // 有进度且没看完的那集优先（看完的集 playTicks 也是满的，不能选它）；没有则第一集没看的
-                    val idx = eps.indexOfLast { it.playTicks > 0 && !it.played && (it.runTicks <= 0 || it.runTicks - it.playTicks > 1800000000L && it.playTicks < it.runTicks * if (it.runTicks < 12000000000L) 7 / 10 else 9 / 10) }.takeIf { it >= 0 }
+                    val lastProg = eps.indexOfLast { it.playTicks > 0 }
+                    val idx = if (lastProg >= 0 && eps[lastProg].played && lastProg + 1 < eps.size) lastProg + 1 else lastProg.takeIf { it >= 0 }
                         ?: eps.indexOfFirst { !it.played }.takeIf { it >= 0 } ?: 0
                     selectedEpIndex = idx.coerceIn(0, eps.size - 1)
                     com.muse.gomepc.player.DebugLog.d("UI", "自动选集 idx=$idx 集=${eps.getOrNull(idx)?.index} ticks=${eps.map { it.playTicks }}")
