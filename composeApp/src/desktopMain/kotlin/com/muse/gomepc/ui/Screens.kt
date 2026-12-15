@@ -597,7 +597,7 @@ fun HomeScreen(
             // 继续观看（放媒体库上面）
             if (!resume.isNullOrEmpty()) {
                 item {
-                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 36.dp)) {
+                    Column(Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.padding(start = 20.dp, end = 20.dp, top = 36.dp)) {
                         SectionHeader("继续观看", "更多", onAction = onResumeMore)
                         ArrowScrollRow(itemCount = resume!!.size) { idx ->
                             ResumeCard(resume!![idx], onClick = { onItemClick(resume!![idx]) })
@@ -608,7 +608,7 @@ fun HomeScreen(
             // 媒体库横排（对齐 Android：tvLibTitle + rvLibs）
             if (orderedLibs.isNotEmpty()) {
                 item {
-                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+                    Column(Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
                         SectionHeader("媒体库", "")
                         ArrowScrollRow(
                             itemCount = orderedLibs.size,
@@ -628,7 +628,7 @@ fun HomeScreen(
                 val items = libItems[lib.id] ?: emptyList()
                 if (items.isNotEmpty()) {
                     item {
-                        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+                        Column(Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
                             SectionHeader(lib.name, "更多", onAction = { onLibraryClick(lib) })
                             ArrowScrollRow(itemCount = items.size) { idx ->
                                 ItemCard(items[idx], onClick = { onItemClick(items[idx]) })
