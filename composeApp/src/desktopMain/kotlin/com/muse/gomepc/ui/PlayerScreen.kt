@@ -728,10 +728,15 @@ fun PlayerScreen(
     var netSpeedText by remember(episodeId) { mutableStateOf("") }
     LaunchedEffect(videoUrl) {
         if (videoUrl == null) return@LaunchedEffect
+        var lastPos = -1L; var lastAt = 0L
         while (true) {
             try {
                 kotlinx.coroutines.delay(500)
-                val total = (player.getPropertyLong("cache-speed") ?: 0L).toDouble().takeIf { it > 0 } ?: ((player.getPropertyDouble("video-bitrate") ?: 0.0) + (player.getPropertyDouble("audio-bitrate") ?: 0.0)) / 8
+                val pos = player.getPropertyLong("stream-pos") ?: -1L
+                val now = System.currentTimeMillis()
+                val measured = if (pos >= 0 && lastPos >= 0 && pos > lastPos && now > lastAt) (pos - lastPos) * 1000.0 / (now - lastAt) else 0.0
+                if (pos >= 0) { lastPos = pos; lastAt = now }
+                val total = measured.takeIf { it > 0 } ?: (player.getPropertyLong("cache-speed") ?: 0L).toDouble()
                 netSpeedText = if (total >= 0) {
                     when {
                         total > 1024 * 1024 -> "%.1f MB/s".format(total / 1024 / 1024)
