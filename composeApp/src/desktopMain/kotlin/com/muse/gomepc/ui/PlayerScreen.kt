@@ -1364,7 +1364,7 @@ fun PlayerScreen(
                         loadingWindowRef = lw
                         loadingLabelRef = label
                         var dots = 0
-                        val t = javax.swing.Timer(400) {
+                        val t = javax.swing.Timer(100) {
                             dots = (dots + 1) % 4
                             val speed = netSpeedText
                             label.text = "加载中" + ".".repeat(dots) + if (speed.isBlank()) "" else "  $speed"
@@ -1377,6 +1377,7 @@ fun PlayerScreen(
                         loadingTimerRef = t
                     } catch (_: Throwable) { }
                     javax.swing.Timer(400) {
+                        if (!canvas.isShowing) return@Timer
                         if (!gpuEligible) createAwtOverlay(canvas)
                         toolbarRoot = root
                         refreshToolbar()
