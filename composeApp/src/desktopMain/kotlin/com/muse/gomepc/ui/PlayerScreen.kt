@@ -1315,7 +1315,7 @@ fun PlayerScreen(
                 if (next != null) onSwitchEpisode(next.id, next.index, next.playTicks / 10_000_000.0)
             }
         } else null,
-        onPlaylist = if (onSwitchEpisode != null && episodeList.isNotEmpty()) {
+        onPlaylist = if (onSwitchEpisode != null && episodeList.isNotEmpty()) { com.muse.gomepc.player.DebugLog.d("UI", "选集按钮可用 集数=${episodeList.size}")
             {
                 javax.swing.SwingUtilities.invokeLater {
                     val infos = episodeList.map {
