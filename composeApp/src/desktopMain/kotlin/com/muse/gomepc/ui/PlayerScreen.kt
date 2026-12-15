@@ -729,8 +729,8 @@ fun PlayerScreen(
         while (true) {
             try {
                 kotlinx.coroutines.delay(500)
-                val total = player.getPropertyDouble("cache-speed") ?: 0.0
-                netSpeedText = if (total > 0) {
+                val total = (player.getPropertyLong("cache-speed") ?: 0L).toDouble()
+                netSpeedText = if (total >= 0) {
                     when {
                         total > 1024 * 1024 -> "%.1f MB/s".format(total / 1024 / 1024)
                         total > 1024 -> "%.0f KB/s".format(total / 1024)
@@ -1355,7 +1355,20 @@ fun PlayerScreen(
                         label.foreground = java.awt.Color.WHITE
                         label.font = java.awt.Font("SansSerif", java.awt.Font.PLAIN, 20)
                         lw.contentPane.background = java.awt.Color.BLACK
-                        lw.contentPane.add(label)
+                        var angle = 0
+                        val spinner = object : javax.swing.JPanel() {
+                            override fun paintComponent(g: java.awt.Graphics) {
+                                super.paintComponent(g)
+                                val g2 = g as java.awt.Graphics2D
+                                g2.color = java.awt.Color.WHITE
+                                g2.stroke = java.awt.BasicStroke(4f)
+                                g2.drawArc(width / 2 - 24, height / 2 - 70, 48, 48, angle, 270)
+                            }
+                        }
+                        spinner.background = java.awt.Color.BLACK
+                        spinner.layout = java.awt.BorderLayout()
+                        spinner.add(label, java.awt.BorderLayout.CENTER)
+                        lw.contentPane.add(spinner)
                         val loc = canvas.locationOnScreen
                         lw.setBounds(loc.x, loc.y, canvas.width, canvas.height)
                         lw.isVisible = true
@@ -1363,6 +1376,8 @@ fun PlayerScreen(
                         loadingLabelRef = label
                         var dots = 0
                         val t = javax.swing.Timer(100) {
+                            angle = (angle + 30) % 360
+                            spinner.repaint()
                             dots = (dots + 1) % 4
                             val speed = netSpeedText
                             label.text = "加载中" + ".".repeat(dots) + if (speed.isBlank()) "" else "  $speed"
