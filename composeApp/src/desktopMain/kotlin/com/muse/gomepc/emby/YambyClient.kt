@@ -579,7 +579,7 @@ object YambyClient {
         // 注意：不再加 _t 时间戳防缓存（P2-E4）；getJson 已带 Cache-Control: no-cache
         val u = url(
             "/Shows/$seriesId/Episodes",
-            "SeasonId=$seasonId&UserId=${Prefs.userId}&Fields=Overview,RunTimeTicks,SeriesName,MediaSources,UserData"
+            "SeasonId=$seasonId&UserId=${Prefs.userId}&Fields=Overview,RunTimeTicks,SeriesName,MediaSources,UserData&EnableUserData=true"
         )
         return parseItems(getJson(u, "获取剧集"), mediaSourceId)
     }
@@ -589,7 +589,7 @@ object YambyClient {
         return try {
             val u = url(
                 "/Users/${Prefs.userId}/Items",
-                "ParentId=$seriesId&Filters=IsResumable&Recursive=true&Fields=RunTimeTicks,UserData"
+                "ParentId=$seriesId&Filters=IsResumable&Recursive=true&Fields=RunTimeTicks,UserData&EnableUserData=true"
             )
             com.muse.gomepc.player.DebugLog.d("UI", "取可续播集开始: seriesId=$seriesId")
             val items = parseItems(getJson(u, "取可续播剧集"))
