@@ -400,8 +400,7 @@ object Repo {
      * 返回 Pair(剧集列表, 季列表)——季列表用于多季切换，演示模式为空。
      */
     suspend fun episodes(itemId: String): EpisodeData {
-        // 先查缓存
-        getCachedEpisodes(itemId)?.let { return it }
+        // 播放记录要最新，每次重拉
         val result: EpisodeData = if (demoMode) {
             val libId = itemId.substringBefore("-")
             val lib = mockLibraries.find { it.id == libId }
