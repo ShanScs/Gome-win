@@ -728,10 +728,8 @@ fun PlayerScreen(
         if (videoUrl == null) return@LaunchedEffect
         while (true) {
             try {
-                kotlinx.coroutines.delay(2000)
-                val v = player.getPropertyDouble("video-bitrate") ?: 0.0
-                val a = player.getPropertyDouble("audio-bitrate") ?: 0.0
-                val total = v + a
+                kotlinx.coroutines.delay(500)
+                val total = player.getPropertyDouble("cache-speed") ?: 0.0
                 netSpeedText = if (total > 0) {
                     when {
                         total > 1024 * 1024 -> "%.1f MB/s".format(total / 1024 / 1024)
@@ -1151,7 +1149,7 @@ fun PlayerScreen(
         // 兜底：Canvas 就绪回调若一直没触发，pendingCanvas 恒为 null（或持有已移除的旧 Canvas），
         // tryInitPlayer 会静默早退、永不报错。2s 后仍无可用 Canvas 时给真实错误，不静默卡死。
         if (videoUrl != null && (pendingCanvas == null || pendingCanvas?.parent == null)) {
-            kotlinx.coroutines.delay(2000)
+            kotlinx.coroutines.delay(500)
             if ((pendingCanvas == null || pendingCanvas?.parent == null) && videoUrl != null && initError == null && urlError == null) {
                 initError = "视频画布未创建（Canvas 未就绪），请点重试"
             }
