@@ -4716,6 +4716,7 @@ fun DetailScreen(
     var manualSelected by remember(itemId) { mutableStateOf(false) }
 
     LaunchedEffect(itemId, reloadKey) {
+        manualSelected = false
         try {
             error = null; item = null; epData = null
             // 并行取详情、选集，比串行快

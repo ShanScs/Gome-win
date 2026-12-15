@@ -330,6 +330,7 @@ fun PlayerScreen(
     var episodeSeasons by remember { mutableStateOf<List<UiSeason>>(emptyList()) }
     var cachedSeasonId by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(itemId) {
+        Repo.getCachedEpisodes(itemId)?.let { episodeList = it.episodes; episodeSeasons = it.seasons; cachedSeasonId = it.currentSeasonId }
         try {
             val data = Repo.episodes(itemId)
             episodeList = data.episodes
@@ -726,6 +727,7 @@ fun PlayerScreen(
 
     // 网速监测：用 mpv 的音视频码率估算
     var netSpeedText by remember(episodeId) { mutableStateOf("") }
+    val netSpeedRef = remember { java.util.concurrent.atomic.AtomicReference("") }
     LaunchedEffect(videoUrl) {
         if (videoUrl == null) return@LaunchedEffect
         var lastPos = -1L; var lastAt = 0L
@@ -745,6 +747,7 @@ fun PlayerScreen(
                         else -> "%.0f B/s".format(total)
                     }
                 } else ""
+                netSpeedRef.set(netSpeedText)
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Exception) { break }
@@ -1391,7 +1394,7 @@ fun PlayerScreen(
                             angle = (angle - 5.76 + 360) % 360
                             spinner.repaint()
                             dots = ((System.currentTimeMillis() / 500) % 4).toInt()
-                            val speed = netSpeedText
+                            val speed = netSpeedRef.get()
                             label.text = "加载中" + ".".repeat(dots) + if (speed.isBlank()) "" else "  $speed"
                             try {
                                 val l2 = canvas.locationOnScreen
