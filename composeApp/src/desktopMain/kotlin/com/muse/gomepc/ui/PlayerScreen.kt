@@ -875,7 +875,7 @@ fun PlayerScreen(
                         try {
                             com.muse.gomepc.emby.YambyClient.reportStopped(episodeId, ticks)
                             val dur = durationRef.get()
-                            if (dur > 0 && timePosRef.get() / dur > if (dur < 1200) 0.7 else 0.9) {
+                            if (dur > 0 && (dur - timePosRef.get() <= 180 || timePosRef.get() / dur > if (dur < 1200) 0.7 else 0.9)) {
                                 com.muse.gomepc.emby.YambyClient.setPlayed(episodeId, true)
                             }
                         } catch (_: Throwable) { }
