@@ -291,9 +291,9 @@ fun PlayerScreen(
     // 用于退出时上报：DisposableEffect 捕获的是旧值，用 ref 存最新位置
     val timePosRef = remember { java.util.concurrent.atomic.AtomicReference(0.0) }
     androidx.compose.runtime.LaunchedEffect(timePos) { timePosRef.set(timePos) }
+    var duration by remember(episodeId) { mutableStateOf(0.0) }
     val durationRef = remember { java.util.concurrent.atomic.AtomicReference(0.0) }
     androidx.compose.runtime.LaunchedEffect(duration) { durationRef.set(duration) }
-    var duration by remember(episodeId) { mutableStateOf(0.0) }
     // 跳过片头/片尾状态
     var showSkipIntro by remember(episodeId) { mutableStateOf(false) }
     var showNextEp by remember(episodeId) { mutableStateOf(false) }
