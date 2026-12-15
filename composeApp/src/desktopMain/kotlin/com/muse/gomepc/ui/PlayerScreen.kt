@@ -1366,14 +1366,14 @@ fun PlayerScreen(
                         label.foreground = java.awt.Color.WHITE
                         label.font = java.awt.Font("SansSerif", java.awt.Font.PLAIN, 20)
                         lw.contentPane.background = java.awt.Color.BLACK
-                        var angle = 0
+                        var angle = 0.0
                         val spinner = object : javax.swing.JPanel() {
                             override fun paintComponent(g: java.awt.Graphics) {
                                 super.paintComponent(g)
                                 val g2 = g as java.awt.Graphics2D
                                 g2.color = java.awt.Color.WHITE
                                 g2.stroke = java.awt.BasicStroke(4f)
-                                g2.drawArc(width / 2 - 24, height / 2 - 70, 48, 48, angle, 270)
+                                g2.drawArc(width / 2 - 16, height / 2 - 62, 32, 32, angle.toInt(), 270)
                             }
                         }
                         spinner.background = java.awt.Color.BLACK
@@ -1386,10 +1386,10 @@ fun PlayerScreen(
                         loadingWindowRef = lw
                         loadingLabelRef = label
                         var dots = 0
-                        val t = javax.swing.Timer(100) {
-                            angle = (angle - 18 + 360) % 360
+                        val t = javax.swing.Timer(16) {
+                            angle = (angle - 5.76 + 360) % 360
                             spinner.repaint()
-                            dots = (dots + 1) % 4
+                            dots = ((System.currentTimeMillis() / 500) % 4).toInt()
                             val speed = netSpeedText
                             label.text = "加载中" + ".".repeat(dots) + if (speed.isBlank()) "" else "  $speed"
                             try {
