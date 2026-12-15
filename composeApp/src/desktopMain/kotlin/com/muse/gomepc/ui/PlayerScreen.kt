@@ -1342,6 +1342,7 @@ fun PlayerScreen(
     // 播放状态（videoUrl/mpvInitDone/initError/timePos 等）已由 remember(episodeId)
     // 在重组时原子重置，不再用一个并发的 LaunchedEffect 重置——旧写法里重置与取地址
     // 两个 LaunchedEffect(episodeId) 并发，取地址先完成再被重置清掉 videoUrl 时切集永不播放。
+    LaunchedEffect(episodeList) { if (episodeList.isNotEmpty()) refreshToolbar() }
     LaunchedEffect(episodeId) {
         controlsVisible = true
         toolbarVisibleFlag.set(true)
