@@ -4733,6 +4733,8 @@ fun DetailScreen(
             val eps = epResult.episodes
             // episodes 接口已带 playTicks，无需额外 getResumableEpisodes
             epData = epResult
+            val sIdx = epResult.seasons.indexOfFirst { it.id == epResult.currentSeasonId }
+            if (sIdx >= 0) { seasonIdx = sIdx; seasonEps = null }
             // 1:1 安卓：重置版本/音轨/字幕选择
             selectedMediaSourceId = ""
             selectedAudioIndex = -1
@@ -4792,7 +4794,7 @@ fun DetailScreen(
             LaunchedEffect(seasonIdx) {
                 val data = epData ?: return@LaunchedEffect
                 if (seasons.isEmpty()) return@LaunchedEffect
-                if (seasonEps == null && seasonIdx == 0) return@LaunchedEffect
+                if (seasonEps == null && seasons.getOrNull(seasonIdx)?.id == data.currentSeasonId) return@LaunchedEffect
                 val s = seasons.getOrNull(seasonIdx) ?: return@LaunchedEffect
                 seasonLoading = true
                 try {

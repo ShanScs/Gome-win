@@ -425,8 +425,10 @@ object Repo {
                         // 默认季：getSeasons 已按“seasonIdx>=1 在前、按季号升序”排好序
                         // （YambyClient.getSeasons），first() 即 seasonIdx>=1 的第一季，
                         // 不会默认取到特别篇（P1-E10 已确认）。
-                        val first = seasons.first()
-                        val resumable = YambyClient.getResumableEpisodes(itemId).associateBy { it.id }
+                        val resumableList = YambyClient.getResumableEpisodes(itemId)
+                        val resumable = resumableList.associateBy { it.id }
+                        // 默认打开最近观看所在季，没有记录才第一季
+                        val first = seasons.firstOrNull { it.seasonIdx == resumableList.maxByOrNull { r -> r.seasonIdx }?.seasonIdx } ?: seasons.first()
                         val eps = YambyClient.getEpisodes(itemId, first.id).map {
                             val r = resumable[it.id]
                             UiEpisode(
