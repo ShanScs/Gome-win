@@ -454,6 +454,21 @@ object Repo {
         return result
     }
 
+    /** 只更新观看记录：用可续播进度合并进缓存选集，不重拉详情/选集/季列表 */
+    suspend fun updateWatchRecord(itemId: String, cached: EpisodeData): EpisodeData? {
+        if (demoMode) return cached
+        val resumable = YambyClient.getResumableEpisodes(itemId).associateBy { it.id }
+        // 最近观看不在缓存季里：返回 null，调用方全量加载定位所在季
+        if (resumable.keys.any { id -> cached.episodes.none { it.id == id } }) return null
+        if (resumable.isEmpty()) return cached
+        val eps = cached.episodes.map { ep ->
+            val r = resumable[ep.id]
+            if (r != null) ep.copy(playTicks = r.playTicks, played = r.played) else ep
+        }
+        // 不重写缓存时间，避免选集列表被无限续期永不更新
+        return cached.copy(episodes = eps)
+    }
+
     suspend fun seasonEpisodes(seriesId: String, seasonId: String): List<UiEpisode> {
         if (demoMode) return emptyList()
         return YambyClient.getEpisodes(seriesId, seasonId).map {

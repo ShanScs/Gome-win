@@ -4721,7 +4721,20 @@ fun DetailScreen(
             error = null
             // 先显示缓存，后台只更新观看记录等变化，不重拉整个详情页等
             item = Repo.getCachedItem(itemId); epData = Repo.getCachedEpisodes(itemId)
-            // 并行取详情、选集，比串行快
+            val cachedItem = item; val cachedEps = epData
+            if (cachedItem != null && cachedEps != null) {
+                // 有缓存：只更新观看记录，不刷新详情和选集列表
+                isWatched = cachedItem.played; isFav = cachedItem.isFavorite
+                val updated = Repo.updateWatchRecord(itemId, cachedEps)
+                if (updated != null) {
+                    epData = updated
+                    val sIdx = updated.seasons.indexOfFirst { it.id == updated.currentSeasonId }
+                    if (sIdx >= 0) { seasonIdx = sIdx; seasonEps = null }
+                    selectedMediaSourceId = ""; selectedAudioIndex = -1; selectedSubtitleIndex = -2
+                    return@LaunchedEffect
+                }
+            }
+            // 无缓存才全量取详情、选集
             val dDeferred = async { Repo.itemDetailCached(itemId) }
             val epDeferred = async { Repo.episodes(itemId) }
             val d = dDeferred.await()
