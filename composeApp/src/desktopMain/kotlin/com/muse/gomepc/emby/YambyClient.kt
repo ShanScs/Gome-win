@@ -605,7 +605,7 @@ object YambyClient {
     }
 
     suspend fun getItem(id: String, mediaSourceId: String = ""): Item {
-        val u = url("/Users/${Prefs.userId}/Items/$id", "Fields=Overview,ProductionYear,RunTimeTicks,People,Genres,ChildCount,CommunityRating,SeriesName,Status,UserData,BackdropImageTags")
+        val u = url("/Users/${Prefs.userId}/Items/$id", "Fields=Overview,ProductionYear,RunTimeTicks,People,Genres,ChildCount,CommunityRating,SeriesName,Status,UserData,BackdropImageTags&EnableUserData=true")
         val o = getJson(u, "获取详情")
         return parseItem(o, mediaSourceId)
     }

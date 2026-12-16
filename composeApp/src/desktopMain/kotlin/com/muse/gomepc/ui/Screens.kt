@@ -4659,9 +4659,9 @@ fun DetailScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
     var showFullOverview by remember { mutableStateOf(false) }
-    var seasonIdx by remember { mutableStateOf(0) }
-    var seasonEps by remember { mutableStateOf<List<UiEpisode>?>(null) }
-    var seasonLoading by remember { mutableStateOf(false) }
+    var seasonIdx by remember(itemId) { mutableStateOf(0) }
+    var seasonEps by remember(itemId) { mutableStateOf<List<UiEpisode>?>(null) }
+    var seasonLoading by remember(itemId) { mutableStateOf(false) }
     var showSeasonMenu by remember { mutableStateOf(false) }
     // 5 功能按钮状态（1:1 安卓 DetailActivity）
     var isWatched by remember(itemId) { mutableStateOf(false) }
@@ -4720,12 +4720,18 @@ fun DetailScreen(
         try {
             error = null
             // 先显示缓存，后台只更新观看记录等变化，不重拉整个详情页等
-            item = Repo.getCachedItem(itemId); epData = Repo.getCachedEpisodes(itemId)
+            val cachedEps0 = Repo.getCachedEpisodes(itemId)
+            // 先同步季号再显示缓存，避免季 effect 按旧季号刷新选集转圈
+            if (cachedEps0 != null) {
+                val s0 = cachedEps0.seasons.indexOfFirst { it.id == cachedEps0.currentSeasonId }
+                if (s0 >= 0) seasonIdx = s0
+            }
+            item = Repo.getCachedItem(itemId); epData = cachedEps0
             val cachedItem = item; val cachedEps = epData
             if (cachedItem != null && cachedEps != null) {
                 // 有缓存：只更新观看记录，不刷新详情和选集列表
                 isWatched = cachedItem.played; isFav = cachedItem.isFavorite
-                val updated = Repo.updateWatchRecord(itemId, cachedEps)
+                val updated = try { Repo.updateWatchRecord(itemId, cachedEps) } catch (_: Exception) { cachedEps }
                 if (updated != null) {
                     epData = updated
                     val sIdx = updated.seasons.indexOfFirst { it.id == updated.currentSeasonId }
@@ -4807,8 +4813,9 @@ fun DetailScreen(
             LaunchedEffect(seasonIdx) {
                 val data = epData ?: return@LaunchedEffect
                 if (seasons.isEmpty()) return@LaunchedEffect
-                if (seasonEps == null && seasons.getOrNull(seasonIdx)?.id == data.currentSeasonId) return@LaunchedEffect
                 val s = seasons.getOrNull(seasonIdx) ?: return@LaunchedEffect
+                // 已有这一季的选集就不刷新
+                if (s.id == data.currentSeasonId) { seasonEps = null; seasonLoading = false; return@LaunchedEffect }
                 seasonLoading = true
                 try {
                     seasonEps = Repo.seasonEpisodes(itemId, s.id)

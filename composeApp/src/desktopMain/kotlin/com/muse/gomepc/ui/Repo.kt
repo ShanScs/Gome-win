@@ -460,9 +460,11 @@ object Repo {
         val resumable = YambyClient.getResumableEpisodes(itemId).associateBy { it.id }
         // 最近观看不在缓存季里：返回 null，调用方全量加载定位所在季
         if (resumable.keys.any { id -> cached.episodes.none { it.id == id } }) return null
-        if (resumable.isEmpty()) return cached
+        // 缓存有进度但可续播里没有：可能已看完清零，单独取这一集记录更新
+        val stale = cached.episodes.filter { it.playTicks > 0 && resumable[it.id] == null }
+        val fresh = stale.associate { it.id to YambyClient.getItem(it.id) }
         val eps = cached.episodes.map { ep ->
-            val r = resumable[ep.id]
+            val r = resumable[ep.id] ?: fresh[ep.id]
             if (r != null) ep.copy(playTicks = r.playTicks, played = r.played) else ep
         }
         // 不重写缓存时间，避免选集列表被无限续期永不更新
