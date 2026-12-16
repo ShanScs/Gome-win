@@ -870,6 +870,10 @@ fun PlayerScreen(
             }
         }
     }
+    // 播放时防息屏，暂停时恢复；息屏唤醒后音视频时钟错位会倍速追赶
+    LaunchedEffect(episodeId, paused) {
+        try { com.sun.jna.platform.win32.Kernel32.INSTANCE.SetThreadExecutionState(if (paused) -2147483648 else -2147483645) } catch (_: Throwable) { }
+    }
     DisposableEffect(episodeId) {
         val p = player
         setupPlayerListener(p)
@@ -895,6 +899,7 @@ fun PlayerScreen(
             // destroy 放后台线程：mpv_terminate_destroy + 事件线程 join(2000) 是同步阻塞，
             // 放组合线程会冻住新集的组合/布局/新 Canvas peer 创建，切集白白多等 2 秒+。
             // 旧 player 与新 player 是不同实例，mpv ctx 独立，后台销毁不影响新集 init。
+            try { com.sun.jna.platform.win32.Kernel32.INSTANCE.SetThreadExecutionState(-2147483648) } catch (_: Throwable) { }
             Thread({
                 try { p.destroy() } catch (_: Throwable) { }
             }, "mpv-destroy-$episodeId").apply { isDaemon = true; start() }
