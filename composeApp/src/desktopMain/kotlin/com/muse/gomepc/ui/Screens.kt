@@ -4718,7 +4718,9 @@ fun DetailScreen(
     LaunchedEffect(itemId, reloadKey) {
         manualSelected = false
         try {
-            error = null; item = null; epData = null
+            error = null
+            // 先显示缓存，后台只更新观看记录等变化，不重拉整个详情页等
+            item = Repo.getCachedItem(itemId); epData = Repo.getCachedEpisodes(itemId)
             // 并行取详情、选集，比串行快
             val dDeferred = async { Repo.itemDetailCached(itemId) }
             val epDeferred = async { Repo.episodes(itemId) }
