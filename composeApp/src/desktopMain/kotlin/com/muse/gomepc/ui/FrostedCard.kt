@@ -133,10 +133,10 @@ fun FrostedCardSurface(
                 // 四周多画一圈模糊半径，避免 blur 边缘在卡内淡出。
                 Box(
                     Modifier.matchParentSize()
-                        .blur(24.dp)
+                        .blur(12.dp)
                         .drawBehind {
                             val bmp = backdrop.bitmap
-                            val expand = 24.dp.toPx()
+                            val expand = 12.dp.toPx()
                             // 目标矩形（卡片本地物理像素，四周扩张 expand）
                             var dstLeft = -expand
                             var dstTop = -expand
@@ -340,9 +340,11 @@ fun GlassAlertDialog(
             }
             if (confirmButton != null || dismissButton != null) {
                 Spacer(Modifier.height(16.dp))
-                Row(Modifier.fillMaxWidth()) {
-                    Spacer(Modifier.weight(1f))
-                    if (dismissButton != null) dismissButton()
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    // dismiss 占剩余宽度但不挤出 confirm（添加服务器的 dismiss 是整行，
+                    // 旧布局把「连接」按钮挤出卡片外看不见）
+                    if (dismissButton != null) Box(Modifier.weight(1f), contentAlignment = Alignment.CenterEnd) { dismissButton() }
+                    else Spacer(Modifier.weight(1f))
                     if (confirmButton != null) confirmButton()
                 }
             }

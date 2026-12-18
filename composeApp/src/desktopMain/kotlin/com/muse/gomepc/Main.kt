@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowPlacement
@@ -547,13 +548,12 @@ fun GomeApp(
             LocalBackdrop provides backdropState,
             LocalGlassDialogHost provides glassDialogHost
         ) {
-        // 背景层：drawWithContent 节流捕获真实绘制进降采样位图供磨砂卡片模糊对齐。
-        // 只在卡片打开期间捕获（约 80ms 一帧，轮播/滚动实时跟随）；关闭时完全不捕获——
-        // 旧版关闭时 600ms「保鲜」全屏双绘，滚动/轮播每 0.6 秒顿一下（首页卡顿真因）。
+        // 背景层：drawWithContent 捕获真实绘制进降采样位图供磨砂卡片模糊对齐。
+        // 卡开着时低频小图捕获左侧卡片区域，模糊底跟随背景又不拖慢点击。
         // 开卡瞬间递增 tick 强制背景重绘一帧捕获，第一帧就有模糊底；
         // 关闭动画期间最后一帧保留在 backdropState 里不塌。
         val backdropOpen = overlayCard != null || glassDialogHost.hasOpen
-        androidx.compose.runtime.LaunchedEffect(backdropOpen) {
+        androidx.compose.runtime.LaunchedEffect(backdropOpen, maxWidth, maxHeight) {
             if (backdropOpen) {
                 lastBackdropCapture[0] = 0L
                 backdropCaptureTick.value++
@@ -565,26 +565,28 @@ fun GomeApp(
                     // 绘制阶段读 tick：开卡递增时只失效背景绘制、不整树重组
                     backdropCaptureTick.value
                     val now = System.currentTimeMillis()
-                    if (backdropOpen && now - lastBackdropCapture[0] >= 80L &&
+                    if (backdropOpen && now - lastBackdropCapture[0] >= 160L &&
                         size.width > 0f && size.height > 0f
                     ) {
                         lastBackdropCapture[0] = now
                         try {
-                            val scale = 0.5f
-                            val bw = (size.width * scale).toInt().coerceAtLeast(1)
+                            val scale = 0.25f
+                            // 只捕获左侧卡片区域，不全屏双绘；小窗口至少覆盖卡片右缘
+                            val captureW = maxOf(size.width * 0.45f, 440.dp.toPx()).coerceAtMost(size.width)
+                            val bw = (captureW * scale).toInt().coerceAtLeast(1)
                             val bh = (size.height * scale).toInt().coerceAtLeast(1)
                             // 缓冲复用：尺寸不变不重新分配（旧版每帧新分配约 6.4MB）
                             val bmp = backdropBuffer[0]?.takeIf { it.width == bw && it.height == bh }
                                 ?: ImageBitmap(bw, bh).also { backdropBuffer[0] = it }
                             val captureCanvas = Canvas(bmp)
                             captureCanvas.scale(scale, scale)
+                            captureCanvas.clipRect(Rect(0f, 0f, captureW, size.height))
                             val oldCanvas = drawContext.canvas
                             drawContext.canvas = captureCanvas
-                            drawContent()
-                            drawContext.canvas = oldCanvas
+                            try { drawContent() } finally { drawContext.canvas = oldCanvas }
                             backdropState.value = BackdropBitmap(bmp, maxWidth, maxHeight, scale)
                         } catch (_: Exception) {
-                            // 捕获失败不影响正常绘制，卡片退回 tint 底
+                            // 捕获失败按节流重试，不帧帧重试拖慢点击
                         }
                     }
                     drawContent()
