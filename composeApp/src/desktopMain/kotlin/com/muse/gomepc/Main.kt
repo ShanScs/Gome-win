@@ -554,7 +554,7 @@ fun GomeApp(
         FrostedOverlayCard(
             visible = overlayCard != null,
             onDismiss = { overlayCard = null },
-            maxCardHeight = (maxHeight - 88.dp).coerceAtLeast(200.dp),
+            maxCardHeight = (maxHeight - 144.dp).coerceAtLeast(200.dp),
             cardWidth = if ((overlayCard ?: lastOverlayCard) == "server") 200.dp else 380.dp,
             dimmed = glassDialogHost.hasOpen
         ) {
@@ -590,7 +590,7 @@ fun GomeApp(
         // 二级弹窗叠卡层：设置/服务器卡之上、标题栏之下
         GlassDialogHostLayer(
             host = glassDialogHost,
-            maxCardHeight = (maxHeight - 88.dp).coerceAtLeast(200.dp)
+            maxCardHeight = (maxHeight - 144.dp).coerceAtLeast(200.dp)
         )
         }
         // 统一透明标题栏：悬浮在内容上（内容延伸到窗口边框）

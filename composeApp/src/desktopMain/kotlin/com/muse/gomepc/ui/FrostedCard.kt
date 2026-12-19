@@ -196,7 +196,7 @@ fun FrostedOverlayCard(
     ) {
         Box(
             Modifier.fillMaxSize()
-                .padding(start = 16.dp, top = topBarHeight + 8.dp, bottom = 16.dp, end = 16.dp)
+                .padding(start = 16.dp, top = topBarHeight + 8.dp, bottom = 72.dp, end = 16.dp)
                 .focusRequester(focusRequester)
                 .focusable()
                 .onPreviewKeyEvent { event ->
@@ -210,7 +210,7 @@ fun FrostedOverlayCard(
                 useBackdrop = true,
                 dimmed = dimmed,
                 modifier = Modifier
-                    .align(Alignment.CenterStart) // 高度居中
+                    .align(Alignment.TopStart)
                     .width(cardWidth)
                     .heightIn(max = maxCardHeight)
             ) {
@@ -356,7 +356,7 @@ fun GlassDialogHostLayer(
         ) {
             Box(
                 Modifier.fillMaxSize()
-                    .padding(start = 16.dp, top = topBarHeight + 8.dp, bottom = 16.dp, end = 16.dp)
+                    .padding(start = 16.dp, top = topBarHeight + 8.dp, bottom = 72.dp, end = 16.dp)
                     .focusRequester(focusRequester)
                     .focusable()
                     .onPreviewKeyEvent { event ->
@@ -370,7 +370,7 @@ fun GlassDialogHostLayer(
                     useBackdrop = true,
                     dimmed = !isTop,
                     modifier = Modifier
-                        .align(Alignment.CenterStart) // 高度居中
+                        .align(Alignment.TopStart)
                         .width(entry.width)
                         .heightIn(max = maxCardHeight)
                 ) {

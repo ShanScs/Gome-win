@@ -1800,35 +1800,24 @@ fun ServerPopupContent(
     // 切换服务器失败提示
     var switchError by remember { mutableStateOf<String?>(null) }
 
-    // 等比例缩小一半：内容按380宽排版，整体缩放0.5
-    Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
-        val placeable = measurable.measure(constraints.copy(minWidth = 380.dp.roundToPx(), maxWidth = 380.dp.roundToPx(), maxHeight = 560.dp.roundToPx()))
-        layout(placeable.width * 200 / 380, placeable.height * 200 / 380) { placeable.place(0, 0) }
-    }) {
-    Column(
-        Modifier.width(380.dp).heightIn(max = 560.dp).padding(20.dp)
-            .graphicsLayer {
-                scaleX = 200f / 380f; scaleY = 200f / 380f
-                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
-            }
-    ) {
+    Column(Modifier.fillMaxWidth().heightIn(max = 856.dp).padding(12.dp)) {
             Text(
                 "服务器",
-                fontSize = 20.sp,
+                fontSize = 16.sp,
                 fontWeight = FontWeight.Bold,
                 color = GomeTheme.DialogText,
-                modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)
+                modifier = Modifier.fillMaxWidth().padding(bottom = 6.dp)
             )
             // 媒体库排序行（玻璃小行 + 圆形箭头，效果图同款）
             Row(
-                Modifier.fillMaxWidth().height(48.dp)
+                Modifier.fillMaxWidth().height(40.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000))
                     .clickable { onSortClick() }
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("媒体库排序", fontSize = 15.sp, color = GomeTheme.DialogText, modifier = Modifier.weight(1f))
+                Text("媒体库排序", fontSize = 13.sp, color = GomeTheme.DialogText, modifier = Modifier.weight(1f))
                 Box(
                     Modifier.size(26.dp).clip(CircleShape)
                         .background(if (GomeTheme.glassDark) Color(0x33FFFFFF) else Color(0x1A000000)),
@@ -1837,7 +1826,7 @@ fun ServerPopupContent(
                     Text("›", fontSize = 16.sp, color = GomeTheme.DialogSubText)
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(6.dp))
             // 切换服务器失败提示（失败不跳首页，旧配置已回滚）
             if (switchError != null) {
                 Text(
@@ -1850,7 +1839,7 @@ fun ServerPopupContent(
             // 服务器卡片列表
             androidx.compose.foundation.lazy.LazyColumn(
                 modifier = Modifier.weight(1f, fill = false),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
+                verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
                 itemsIndexed(servers, key = { index, server -> "${server.key()}#$index" }) { _, server ->
                     val isCurrent = Prefs.serverName == server.name
@@ -1885,23 +1874,23 @@ fun ServerPopupContent(
                             }
                         },
                         onLongClick = {},
-                        onAvatarClick = {}
+                        onAvatarClick = {},
+                        compact = true
                     )
                 }
             }
-            Spacer(Modifier.height(12.dp))
+            Spacer(Modifier.height(6.dp))
             // 底部全宽取消（效果图同款）
             Box(
-                Modifier.fillMaxWidth().height(46.dp)
+                Modifier.width(88.dp).height(26.dp).align(Alignment.CenterHorizontally)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000))
                     .clickable { onDismiss() },
                 contentAlignment = Alignment.Center
             ) {
-                Text("取消", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText)
+                Text("取消", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText)
             }
         }
-    }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
@@ -1914,7 +1903,8 @@ private fun ServerCard(
     isCurrent: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
-    onAvatarClick: () -> Unit
+    onAvatarClick: () -> Unit,
+    compact: Boolean = false
 ) {
     // 卡片背景：对齐安卓 CardTintHelper——图标色（柔和浅色）为中心向四周的径向渐变→白色
     // PC 图标为字母，按服务器名哈希取色，再与白色混合（82.5%白）
@@ -1928,7 +1918,7 @@ private fun ServerCard(
         modifier = Modifier
             .fillMaxWidth()
             .aspectRatio(1.84f)
-            .padding(7.dp)
+            .padding(4.dp)
             .shadow(1.dp, RoundedCornerShape(24.dp))
             .clip(RoundedCornerShape(24.dp))
             .background(
@@ -1946,7 +1936,7 @@ private fun ServerCard(
                 }
             )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(10.dp)
+            .padding(8.dp)
     ) {
         // 第一行：服务器名 + 状态点 + 圆形图标
         Row(
@@ -1955,7 +1945,7 @@ private fun ServerCard(
         ) {
             Text(
                 server.name.ifEmpty { server.host },
-                fontSize = 15.sp,
+                fontSize = if (compact) 13.sp else 15.sp,
                 fontWeight = FontWeight.Bold,
                 // 服务器卡 tint 只有现代是深色，其余浅色：渐变深色态 TextPrimary 为白会压浅底看不清
                 color = if (GomeTheme.modern) GomeTheme.TextPrimary else Color(0xFF1A1A1A),
@@ -1977,7 +1967,7 @@ private fun ServerCard(
             Box(
                 modifier = Modifier
                     .padding(start = 8.dp)
-                    .size(32.dp)
+                    .size(if (compact) 36.dp else 24.dp)
                     .clip(androidx.compose.foundation.shape.CircleShape)
                     .background(Color.White)
                     .pointerInput(Unit) {
@@ -1988,11 +1978,11 @@ private fun ServerCard(
                 ServerIcon(
                     serverName = server.name.ifEmpty { server.host },
                     serverKey = server.key(),
-                    modifier = Modifier.size(32.dp),
+                    modifier = Modifier.size(if (compact) 36.dp else 24.dp),
                     fallback = {
                         Text(
                             server.name.take(1).uppercase().ifEmpty { "服" },
-                            fontSize = 14.sp,
+                            fontSize = if (compact) 12.sp else 14.sp,
                             fontWeight = FontWeight.Bold,
                             color = GomeTheme.Accent
                         )
@@ -2000,23 +1990,23 @@ private fun ServerCard(
                 )
             }
         }
-        Spacer(Modifier.height(8.dp))
+        Spacer(Modifier.height(4.dp))
         // 第二行：电影数 + 剧集数（对齐安卓：14dp ic_film/ic_tv + 12sp #8A7B6C）
         Row(
             verticalAlignment = Alignment.CenterVertically,
             modifier = Modifier.fillMaxWidth()
         ) {
-            FilmIcon(iconSize = 14.dp)
+            FilmIcon(iconSize = if (compact) 15.dp else 14.dp)
             Text(
                 if (movies >= 0) movies.toString() else "–",
-                fontSize = 12.sp,
+                fontSize = if (compact) 11.sp else 12.sp,
                 color = if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8A7B6C),
                 modifier = Modifier.padding(start = 4.dp)
             )
-            TvIcon(iconSize = 14.dp, modifier = Modifier.padding(start = 12.dp))
+            TvIcon(iconSize = if (compact) 15.dp else 14.dp, modifier = Modifier.padding(start = 12.dp))
             Text(
                 if (series >= 0) series.toString() else "–",
-                fontSize = 12.sp,
+                fontSize = if (compact) 11.sp else 12.sp,
                 color = if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8A7B6C),
                 modifier = Modifier.padding(start = 4.dp)
             )
@@ -2028,7 +2018,7 @@ private fun ServerCard(
         ) {
             Text(
                 server.host,
-                fontSize = 11.sp,
+                fontSize = if (compact) 10.sp else 11.sp,
                 color = if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFFA0A0A0),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
@@ -2037,7 +2027,7 @@ private fun ServerCard(
             if (lastUsed > 0) {
                 Text(
                     (if (isCurrent) "当前 · " else "") + timeAgo(lastUsed),
-                    fontSize = 11.sp,
+                    fontSize = if (compact) 10.sp else 11.sp,
                     color = if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFFA0A0A0),
                     modifier = Modifier.padding(start = 8.dp)
                 )
