@@ -46,8 +46,9 @@ import com.muse.gomepc.ui.ResumeListScreen
 import com.muse.gomepc.ui.Screen
 import com.muse.gomepc.ui.SearchScreen
 import com.muse.gomepc.ui.FrostedOverlayCard
-import com.muse.gomepc.ui.BackdropBitmap
-import com.muse.gomepc.ui.LocalBackdrop
+import com.muse.gomepc.ui.LocalHazeState
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.haze
 import com.muse.gomepc.ui.GlassDialogHostLayer
 import com.muse.gomepc.ui.GlassDialogHostState
 import com.muse.gomepc.ui.LocalGlassDialogHost
@@ -266,14 +267,8 @@ fun GomeApp(
     var overlayCard by remember { mutableStateOf<String?>(null) }
     // 关闭动画期间保留上一张卡内容，避免卡片先塌陷再滑出
     var lastOverlayCard by remember { mutableStateOf("settings") }
-    // 磨砂 backdrop 实时捕获帧（真实背景降采样位图，节流更新；下发 State 本身，
-    // Main 组合不读值，捕获更新只重组卡片表面）
-    val backdropState = remember { mutableStateOf<BackdropBitmap?>(null) }
-    val lastBackdropCapture = remember { longArrayOf(0L) }
-    // 捕获位图缓冲复用（尺寸不变不重复分配）；开卡时递增 tick 强制背景重绘一帧捕获，
-    // 否则背景静止时 drawWithContent 不再执行、开卡第一帧没有模糊底
-    val backdropBuffer = remember { arrayOfNulls<ImageBitmap>(1) }
-    val backdropCaptureTick = remember { mutableStateOf(0) }
+    // Haze 磨砂：背景层标记为模糊源，卡片 hazeChild 硬件加速模糊跟随
+    val hazeState = remember { HazeState() }
     // 二级弹窗叠卡宿主（真磨砂、靠左、顶栏下方，叠在设置/服务器卡上逐级返回）
     val glassDialogHost = remember { GlassDialogHostState() }
     fun openCard(card: String) {
@@ -545,53 +540,12 @@ fun GomeApp(
     androidx.compose.runtime.LaunchedEffect(screen) { glassDialogHost.clearAll() }
     BoxWithConstraints(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
         androidx.compose.runtime.CompositionLocalProvider(
-            LocalBackdrop provides backdropState,
+            LocalHazeState provides hazeState,
             LocalGlassDialogHost provides glassDialogHost
         ) {
-        // 背景层：drawWithContent 捕获真实绘制进降采样位图供磨砂卡片模糊对齐。
-        // 卡开着时低频小图捕获左侧卡片区域，模糊底跟随背景又不拖慢点击。
-        // 开卡瞬间递增 tick 强制背景重绘一帧捕获，第一帧就有模糊底；
-        // 关闭动画期间最后一帧保留在 backdropState 里不塌。
-        val backdropOpen = overlayCard != null || glassDialogHost.hasOpen
-        androidx.compose.runtime.LaunchedEffect(backdropOpen, maxWidth, maxHeight) {
-            if (backdropOpen) {
-                lastBackdropCapture[0] = 0L
-                backdropCaptureTick.value++
-            }
-        }
+        // 背景层：Haze 模糊源
         Box(
-            Modifier.fillMaxSize()
-                .drawWithContent {
-                    // 绘制阶段读 tick：开卡递增时只失效背景绘制、不整树重组
-                    backdropCaptureTick.value
-                    val now = System.currentTimeMillis()
-                    if (backdropOpen && now - lastBackdropCapture[0] >= 160L &&
-                        size.width > 0f && size.height > 0f
-                    ) {
-                        lastBackdropCapture[0] = now
-                        try {
-                            val scale = 0.25f
-                            // 只捕获左侧卡片区域，不全屏双绘；小窗口至少覆盖卡片右缘
-                            val captureW = maxOf(size.width * 0.45f, 440.dp.toPx()).coerceAtMost(size.width)
-                            val bw = (captureW * scale).toInt().coerceAtLeast(1)
-                            val bh = (size.height * scale).toInt().coerceAtLeast(1)
-                            // 缓冲复用：尺寸不变不重新分配（旧版每帧新分配约 6.4MB）
-                            val bmp = backdropBuffer[0]?.takeIf { it.width == bw && it.height == bh }
-                                ?: ImageBitmap(bw, bh).also { backdropBuffer[0] = it }
-                            val captureCanvas = Canvas(bmp)
-                            captureCanvas.scale(scale, scale)
-                            captureCanvas.clipRect(Rect(0f, 0f, captureW, size.height))
-                            val oldCanvas = drawContext.canvas
-                            drawContext.canvas = captureCanvas
-                            try { drawContent() } finally { drawContext.canvas = oldCanvas }
-                            backdropState.value = BackdropBitmap(bmp, maxWidth, maxHeight, scale)
-                        } catch (_: Exception) {
-                            // 捕获失败按节流重试，不帧帧重试拖慢点击
-                        }
-                    }
-                    drawContent()
-                }
-                .background(GomeTheme.Bg)
+            Modifier.fillMaxSize().haze(state = hazeState).background(GomeTheme.Bg)
         ) {
             backgroundContent()
         }

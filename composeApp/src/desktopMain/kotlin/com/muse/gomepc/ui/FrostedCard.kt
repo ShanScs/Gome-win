@@ -62,6 +62,10 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeChild
 
 /**
  * 磨砂玻璃弹窗卡片（主窗口内 overlay 版）。
@@ -79,17 +83,8 @@ import kotlin.math.roundToInt
 /** 当前是否在磨砂玻璃卡片内（设置行/卡片等据此切换玻璃配色，全屏页不受影响） */
 val LocalGlassCard = staticCompositionLocalOf { false }
 
-/** backdrop 实时捕获帧：真实背景降采样位图 + 窗口尺寸（Main 节流更新下发） */
-class BackdropBitmap(
-    val bitmap: ImageBitmap,
-    val width: Dp,
-    val height: Dp,
-    /** 捕获降采样倍率：位图像素 = 窗口物理像素 × scale */
-    val scale: Float = 0.5f
-)
-
-// 下发 State 本身而非值：Main 组合不读值，捕获更新只重组卡片表面，不整树重组
-val LocalBackdrop = staticCompositionLocalOf<MutableState<BackdropBitmap?>?> { null }
+/** Haze 模糊状态：Main 背景层下发，卡片表面 hazeChild 模糊跟随 */
+val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 
 /** 磨砂玻璃表面：阴影 + 圆角裁剪 + 半透明底 + 顶部高光 + 描边，吞掉点击防穿透到遮罩 */
 @Composable
@@ -103,14 +98,23 @@ fun FrostedCardSurface(
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(corner)
-    val backdrop = if (useBackdrop) LocalBackdrop.current?.value else null
-    var cardPos by remember { mutableStateOf(Offset.Zero) }
+    val hazeState = if (useBackdrop) LocalHazeState.current else null
     CompositionLocalProvider(LocalGlassCard provides true) {
         Box(
             modifier = modifier
-                .onGloballyPositioned { cardPos = it.positionInRoot() }
                 .shadow(24.dp, shape)
                 .clip(shape)
+                .then(
+                    if (hazeState != null) Modifier.hazeChild(
+                        state = hazeState,
+                        style = HazeStyle(
+                            blurRadius = 24.dp,
+                            backgroundColor = GomeTheme.GlassTint,
+                            tint = HazeTint(GomeTheme.GlassTint),
+                            noiseFactor = 0f
+                        )
+                    ) else Modifier
+                )
                 .border(1.dp, GomeTheme.GlassStroke, shape)
                 // 只吞没被子控件消费的点击（防穿透到遮罩关卡），不跟子控件抢点击：
                 // 父级 clickable 会和卡内分类/按钮的 clickable 竞争，导致卡内点不动
@@ -123,57 +127,8 @@ fun FrostedCardSurface(
                     }
                 }
         ) {
-            if (backdrop != null) {
-                // 真磨砂底：真实背景捕获位图按卡片位置采样、blur 24dp 后
-                // 被外层 clip(shape) 裁到卡片圆角内
-                // 显式 srcRect/dstRect 绘制，不走 Image+requiredSize 布局：
-                // requiredSize 在尺寸超出父约束时会把内容居中放置，超大位图被
-                // 自动偏移约 (窗口宽-卡宽)/2，采到的就是旁边画面（420 实测错位真因）。
-                // 这里按卡片在窗口中的物理像素位置直接算采样矩形，像素对齐；
-                // 四周多画一圈模糊半径，避免 blur 边缘在卡内淡出。
-                Box(
-                    Modifier.matchParentSize()
-                        .blur(12.dp)
-                        .drawBehind {
-                            val bmp = backdrop.bitmap
-                            val expand = 12.dp.toPx()
-                            // 目标矩形（卡片本地物理像素，四周扩张 expand）
-                            var dstLeft = -expand
-                            var dstTop = -expand
-                            var dstRight = size.width + expand
-                            var dstBottom = size.height + expand
-                            // 源矩形（捕获位图像素 = 窗口物理像素 × scale）
-                            var srcLeft = (cardPos.x + dstLeft) * backdrop.scale
-                            var srcTop = (cardPos.y + dstTop) * backdrop.scale
-                            var srcRight = (cardPos.x + dstRight) * backdrop.scale
-                            var srcBottom = (cardPos.y + dstBottom) * backdrop.scale
-                            // 源矩形钳到位图内，目标矩形同步收缩，保持对齐
-                            if (srcLeft < 0f) { dstLeft -= srcLeft / backdrop.scale; srcLeft = 0f }
-                            if (srcTop < 0f) { dstTop -= srcTop / backdrop.scale; srcTop = 0f }
-                            if (srcRight > bmp.width) { dstRight -= (srcRight - bmp.width) / backdrop.scale; srcRight = bmp.width.toFloat() }
-                            if (srcBottom > bmp.height) { dstBottom -= (srcBottom - bmp.height) / backdrop.scale; srcBottom = bmp.height.toFloat() }
-                            if (srcRight > srcLeft && srcBottom > srcTop && dstRight > dstLeft && dstBottom > dstTop) {
-                                drawImage(
-                                    image = bmp,
-                                    srcOffset = IntOffset(srcLeft.roundToInt(), srcTop.roundToInt()),
-                                    srcSize = IntSize(
-                                        (srcRight - srcLeft).roundToInt().coerceAtLeast(1),
-                                        (srcBottom - srcTop).roundToInt().coerceAtLeast(1)
-                                    ),
-                                    dstOffset = IntOffset(dstLeft.roundToInt(), dstTop.roundToInt()),
-                                    dstSize = IntSize(
-                                        (dstRight - dstLeft).roundToInt().coerceAtLeast(1),
-                                        (dstBottom - dstTop).roundToInt().coerceAtLeast(1)
-                                    ),
-                                    filterQuality = FilterQuality.Low
-                                )
-                            }
-                        }
-                )
-                // 模糊层上压 tint（透，保文字可读）
-                Box(Modifier.matchParentSize().background(GomeTheme.GlassTint))
-            } else {
-                // Dialog 独立窗口无 backdrop：半透明 tint 底
+            if (hazeState == null) {
+                // Dialog 独立窗口无 Haze 源：半透明 tint 底
                 Box(Modifier.matchParentSize().background(GomeTheme.DialogBg))
             }
             // 顶部高光渐变（玻璃质感）

@@ -2,9 +2,9 @@ import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.util.Base64
 
 plugins {
-    kotlin("multiplatform") version "2.0.21"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
-    id("org.jetbrains.compose") version "1.6.11"
+    kotlin("multiplatform") version "2.1.0"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.1.0"
+    id("org.jetbrains.compose") version "1.7.3"
 }
 
 // icon.ico 以 base64 存仓库（push 传不了二进制文件），构建配置时还原；
@@ -17,17 +17,6 @@ run {
     }
 }
 
-// 锁定 androidx.collection 1.4.0（Compose 1.6.11 编译期版本，避免
-// LongSparseArrayKt.access$getDELETED NoSuchMethodError）
-configurations.all {
-    resolutionStrategy {
-        force("androidx.collection:collection-jvm:1.4.0")
-        force("androidx.collection:collection:1.4.0")
-    }
-    // collection-ktx:1.2.0 自带旧版 LongSparseArrayKt（无 access$getDELETED），
-    // 与 collection-jvm:1.4.0 的 LongSparseArray 混用导致 NoSuchMethodError，直接排除
-    exclude(group = "androidx.collection", module = "collection-ktx")
-}
 
 kotlin {
     jvm("desktop") {
@@ -37,22 +26,21 @@ kotlin {
     sourceSets {
         val desktopMain by getting {
             dependencies {
-                implementation("org.jetbrains.compose.ui:ui-desktop:1.6.11")
-                implementation("org.jetbrains.compose.foundation:foundation-desktop:1.6.11")
-                implementation("org.jetbrains.compose.material3:material3-desktop:1.6.11")
-                implementation("org.jetbrains.compose.animation:animation-desktop:1.6.11")
-                implementation("org.jetbrains.compose.components:components-resources:1.6.11")
+                implementation("org.jetbrains.compose.ui:ui-desktop:1.7.3")
+                implementation("org.jetbrains.compose.foundation:foundation-desktop:1.7.3")
+                implementation("org.jetbrains.compose.material3:material3-desktop:1.7.3")
+                implementation("org.jetbrains.compose.animation:animation-desktop:1.7.3")
+                implementation("org.jetbrains.compose.components:components-resources:1.7.3")
+                implementation("dev.chrisbanes.haze:haze:1.3.1")
                 implementation("net.java.dev.jna:jna:5.14.0")
                 implementation("net.java.dev.jna:jna-platform:5.14.0")
                 // 平台相关 Skiko（Linux 用 linux-x64，Windows CI 用 windows-x64）
                 // 注意：compose.desktop.currentOs 在某些环境 Provider 解析异常，故用显式坐标 + os 检测
                 val isWin = System.getProperty("os.name").lowercase().contains("win")
                 if (isWin) {
-                    implementation("org.jetbrains.compose.desktop:desktop-jvm-windows-x64:1.6.11")
-                    implementation("org.jetbrains.skiko:skiko-awt-runtime-windows-x64:0.8.4")
+                    implementation("org.jetbrains.compose.desktop:desktop-jvm-windows-x64:1.7.3")
                 } else {
-                    implementation("org.jetbrains.compose.desktop:desktop-jvm-linux-x64:1.6.11")
-                    implementation("org.jetbrains.skiko:skiko-awt-runtime-linux-x64:0.8.4")
+                    implementation("org.jetbrains.compose.desktop:desktop-jvm-linux-x64:1.7.3")
                 }
                 // OkHttp（YambyClient 用，桌面 JVM 可用）
                 implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -184,7 +172,7 @@ compose.desktop {
                 else -> targetFormats(TargetFormat.AppImage)
             }
             packageName = "Gome"
-            packageVersion = "1.0.527"
+            packageVersion = "1.0.528"
             description = "Gome PC — Emby client (Dolby Vision compatible)"
             copyright = "© 2026 Muse"
             linux {
