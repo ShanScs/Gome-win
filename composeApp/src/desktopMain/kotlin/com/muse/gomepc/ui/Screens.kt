@@ -185,14 +185,14 @@ object GomeTheme {
 
     /** 磨砂玻璃弹窗是否深色玻璃（现代，或渐变深色态）；原版/渐变浅底为浅色玻璃 */
     val glassDark: Boolean
-        get() = modern || gradientDark
+        get() = false // 所有主题卡片统一浅灰底、深色字
 
     /**
      * 弹窗面板底（磨砂玻璃 tint）：原版/渐变浅底白玻璃 #D9FFFFFF（透出底下海报），
      * 现代深玻璃，渐变深色态跟随深底（深玻璃白字）。二级弹窗与设置/服务器卡共用。
      */
     val DialogBg: Color
-        get() = if (modern) Color(0xD91C2027) else if (gradientDark) Color(0xCC1E242C) else Color(0xD9FFFFFF)
+        get() = Color(0xD9EFF0F2)
     /** 弹窗正文字：深玻璃近白，浅玻璃纯黑（原版字面量） */
     val DialogText: Color
         get() = if (glassDark) Color(0xFFF5F7FA) else Color.Black
@@ -213,7 +213,7 @@ object GomeTheme {
         get() = if (glassDark) Color(0xFF38BDF8) else Color(0xFF2F6FED)
     /** 真磨砂（背景已模糊）时压在模糊层上的 tint：比 DialogBg 透得多，模糊海报透得出来 */
     val GlassTint: Color
-        get() = if (modern) Color(0x661C2027) else if (gradientDark) Color(0x661E242C) else Color(0x59FFFFFF)
+        get() = Color(0x8CEFF0F2)
 }
 
 /** 红心 vector 图标（对齐 Android ic_heart_red，#F44336） */
