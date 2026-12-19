@@ -175,9 +175,9 @@ object GomeTheme {
     val CardBg: Color
         get() = Color.White
     val TextPrimary: Color
-        get() = Color(0xFF1A1A1A)
+        get() = if (gradient) androidx.compose.ui.graphics.lerp(Color.White, Color(0xFF1A1A1A), gradientTextT) else Color(0xFF1A1A1A)
     val TextSecondary: Color
-        get() = Color(0xFF555555)
+        get() = if (gradient) androidx.compose.ui.graphics.lerp(Color(0xCCFFFFFF), Color(0xFF555555), gradientTextT) else Color(0xFF555555)
     val Accent: Color
         get() = Color(0xFF2F6FED)
     val SidebarBg: Color
@@ -567,13 +567,7 @@ fun HomeScreen(
             val lightBg = GradientBaseGray // 渐变主题APP底色浅灰(用户定), 滚动淡出到此
             val bgHomeC1 = lightenToGray(animHomeC1, homeFade)
             val bgHomeC2 = lightenToGray(animHomeC2, homeFade)
-            val homeBgModifier = if (GomeTheme.gradient) {
-                // 顶部色保持到 70% 再压暗：背景渐变是按整列高度画的，横幅底边（640dp）处背景已暗过淡出目标色，
-                // 会留一条横线；保持顶部色过横幅底边，淡出目标色与背景在接缝处才一致
-                Modifier.background(Brush.verticalGradient(0.0f to bgHomeC1, 0.9f to bgHomeC1, 1.0f to bgHomeC2))
-            } else {
-                Modifier.background(if (GomeTheme.modern) GomeTheme.Bg else Color.White)
-            }
+            val homeBgModifier = if (GomeTheme.gradient) Modifier.background(Brush.verticalGradient(0.0f to bgHomeC1, 0.9f to bgHomeC1, 1.0f to bgHomeC2)) else Modifier.background(GomeTheme.Bg)
             LazyColumn(
             modifier = Modifier.fillMaxSize().then(homeBgModifier),
             contentPadding = PaddingValues(bottom = 110.dp),
@@ -755,6 +749,7 @@ fun ResumeListScreen(
     onItemClick: (UiMediaItem) -> Unit,
     onBack: () -> Unit
 ) {
+    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (GomeTheme.Bg.luminance() > 0.30f) 1f else 0f) }
     var items by remember { mutableStateOf<List<UiMediaItem>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
@@ -969,7 +964,7 @@ private fun BannerCarousel(
                         .background(
                             // 淡化走平滑曲线（smoothstep 多档），不走直线——直线两头有折痕看得出分界
                             run {
-                                val target = if (GomeTheme.gradient) gradientTopColor else if (GomeTheme.modern) Color(0xFF0A0C10) else Color.White
+                                val target = if (GomeTheme.gradient) gradientTopColor else GomeTheme.Bg
                                 androidx.compose.ui.graphics.Brush.verticalGradient(
                                     0.60f to target.copy(alpha = 0f),
                                     0.70f to target.copy(alpha = 0.10f),
@@ -1240,6 +1235,7 @@ fun LibraryScreen(
     }
 
     // 顶栏已统一为透明悬浮标题栏（Main.GomeApp 叠加）：库名居中、排序/返回在标题栏
+    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (GomeTheme.Bg.luminance() > 0.30f) 1f else 0f) } // 按底色深浅自适应，不定死
     Column(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
         if (libItems == null) {
             LoadingBox(Modifier.weight(1f))
@@ -1276,7 +1272,7 @@ fun LibraryScreen(
                         Box(
                             modifier = Modifier.height(36.dp)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (selected) GomeTheme.Accent else if (GomeTheme.modern) Color(0xFF2A2F38) else Color(0x80FFFFFF))
+                                .background(if (selected) GomeTheme.Accent else Color(0x80FFFFFF))
                                 .border(
                                     1.dp,
                                     if (selected) GomeTheme.Accent else MGlass.Stroke,
@@ -2721,6 +2717,7 @@ private fun ServerField(label: String, value: String, isPassword: Boolean = fals
 /** 搜索（对齐 Android activity_search.xml：白底，药丸+圆角搜索框） */
 @Composable
 fun SearchScreen(onItemClick: (UiMediaItem) -> Unit) {
+    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (GomeTheme.Bg.luminance() > 0.30f) 1f else 0f) }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<UiMediaItem>?>(null) }
     var searching by remember { mutableStateOf(false) }
@@ -2925,6 +2922,7 @@ fun SearchScreen(onItemClick: (UiMediaItem) -> Unit) {
 /** 收藏页：左右两张等大卡片，左边收藏（5列），右边搜索（3列） */
 @Composable
 fun FavoritesScreen(onItemClick: (UiMediaItem) -> Unit) {
+    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (GomeTheme.Bg.luminance() > 0.30f) 1f else 0f) }
     var items by remember { mutableStateOf<List<UiMediaItem>?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
 
@@ -3102,6 +3100,7 @@ fun SettingsScreen(
     compact: Boolean = false,
     onClose: () -> Unit = {}
 ) {
+    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (GomeTheme.Bg.luminance() > 0.30f) 1f else 0f) }
     val prefs = com.muse.gomepc.emby.Prefs
     // 弹窗状态
     var showDecodeDialog by remember { mutableStateOf(false) }
@@ -3272,7 +3271,7 @@ fun SettingsScreen(
                         Modifier.fillMaxWidth().padding(vertical = 3.dp)
                             .background(
                                 if (sel) (if (compact) (if (GomeTheme.glassDark) Color(0x33FFFFFF) else Color(0x1A2F6FED))
-                                    else if (GomeTheme.modern) Color(0xFF2A2F38) else Color(0xFFF2F1F6)) else Color.Transparent,
+                                    else Color(0xFFF2F1F6)) else Color.Transparent,
                                 RoundedCornerShape(14.dp)
                             )
                             .clickable { selectedTab = i }
@@ -4832,8 +4831,7 @@ fun DetailScreen(
             Box(
                 Modifier.fillMaxSize().then(
                     // 顶部色保持到 70% 再压暗：与主页同理，头图底边（640dp）处背景已暗过淡出目标色会留横线
-                    if (GomeTheme.gradient) Modifier.background(Brush.verticalGradient(0.0f to bgDetailC1, 0.9f to bgDetailC1, 1.0f to bgDetailC2))
-                    else Modifier.background(if (GomeTheme.modern) GomeTheme.Bg else Color.White)
+                    if (GomeTheme.gradient) Modifier.background(Brush.verticalGradient(0.0f to bgDetailC1, 0.9f to bgDetailC1, 1.0f to bgDetailC2)) else Modifier.background(GomeTheme.Bg)
                 )
             ) {
                 LazyColumn(
@@ -4904,7 +4902,7 @@ fun DetailScreen(
                                     Modifier.fillMaxSize().background(
                                         Brush.verticalGradient(
                                             0.85f to Color.Transparent,
-                                            1f to GomeTheme.Bg
+                                            1f to bgDetailC1
                                         )
                                     )
                                 )
