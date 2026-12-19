@@ -171,17 +171,17 @@ object GomeTheme {
 
     // 渐变深色态（第一屏）不再借现代的值：按原版为底子，深底用白字/白提醒色，弹窗沿用原版白底黑字
     val Bg: Color
-        get() = if (modern) Color(0xFF0A0C10) else if (gradientDark) Color(0xFF12161B) else if (gradient) GradientBaseGray else Color(0xFFF5F6F8)
+        get() = Color(0xFFEFF0F2) // APP底色统一浅灰
     val CardBg: Color
-        get() = if (modern) Color(0xFF1C2027) else if (gradientDark) Color(0xFF1E242C) else Color.White
+        get() = Color.White
     val TextPrimary: Color
-        get() = if (modern) Color(0xFFF5F7FA) else if (gradient) androidx.compose.ui.graphics.lerp(Color.White, Color(0xFF1A1A1A), gradientTextT) else Color(0xFF1A1A1A)
+        get() = Color(0xFF1A1A1A)
     val TextSecondary: Color
-        get() = if (modern) Color(0x99FFFFFF) else if (gradient) androidx.compose.ui.graphics.lerp(Color(0xCCFFFFFF), Color(0xFF555555), gradientTextT) else Color(0xFF8A8A8A)
+        get() = Color(0xFF555555)
     val Accent: Color
-        get() = if (modern) Color(0xFFE5484D) else if (gradient) androidx.compose.ui.graphics.lerp(Color.White, Color(0xFF2F6FED), gradientTextT) else Color(0xFF2F6FED)
+        get() = Color(0xFF2F6FED)
     val SidebarBg: Color
-        get() = if (modern) Color(0xFF101318) else if (gradientDark) Color(0xFF12161B) else Color(0xFFECEDEF)
+        get() = Color(0xFFECEDEF)
 
     /** 磨砂玻璃弹窗是否深色玻璃（现代，或渐变深色态）；原版/渐变浅底为浅色玻璃 */
     val glassDark: Boolean
@@ -192,16 +192,16 @@ object GomeTheme {
      * 现代深玻璃，渐变深色态跟随深底（深玻璃白字）。二级弹窗与设置/服务器卡共用。
      */
     val DialogBg: Color
-        get() = Color(0xD9EFF0F2)
+        get() = Color(0xE6FFFFFF) // 卡片底白色
     /** 弹窗正文字：深玻璃近白，浅玻璃纯黑（原版字面量） */
     val DialogText: Color
         get() = if (glassDark) Color(0xFFF5F7FA) else Color.Black
     /** 弹窗次级字（原版字面量 0xFF8E8E93）：深玻璃 60% 白 */
     val DialogSubText: Color
-        get() = if (glassDark) Color(0x99FFFFFF) else Color(0xFF8E8E93)
+        get() = Color(0xFF555555)
     /** 分隔线（原版字面量 0xFFEFEFF4）：深玻璃半透明白 */
     val Divider: Color
-        get() = if (glassDark) Color(0x26FFFFFF) else Color(0xFFEFEFF4)
+        get() = Color(0xFFD8D8DE)
     /** 磨砂玻璃描边：浅玻璃白描边（MGlass.Stroke），深玻璃淡白描边 */
     val GlassStroke: Color
         get() = if (glassDark) Color(0x33FFFFFF) else MGlass.Stroke
@@ -213,7 +213,7 @@ object GomeTheme {
         get() = if (glassDark) Color(0xFF38BDF8) else Color(0xFF2F6FED)
     /** 真磨砂（背景已模糊）时压在模糊层上的 tint：比 DialogBg 透得多，模糊海报透得出来 */
     val GlassTint: Color
-        get() = Color(0x8CEFF0F2)
+        get() = Color(0xB3FFFFFF)
 }
 
 /** 红心 vector 图标（对齐 Android ic_heart_red，#F44336） */
@@ -770,7 +770,7 @@ fun ResumeListScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(if (GomeTheme.modern || GomeTheme.gradient) GomeTheme.Bg else Color.White)) {
+    Column(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
         // 顶栏（顶部留出统一透明标题栏高度）
         Row(
             modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 76.dp, bottom = 12.dp),
@@ -1240,7 +1240,7 @@ fun LibraryScreen(
     }
 
     // 顶栏已统一为透明悬浮标题栏（Main.GomeApp 叠加）：库名居中、排序/返回在标题栏
-    Column(Modifier.fillMaxSize().background(if (GomeTheme.modern || GomeTheme.gradient) GomeTheme.Bg else Color.White)) {
+    Column(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
         if (libItems == null) {
             LoadingBox(Modifier.weight(1f))
         } else {
@@ -2753,7 +2753,7 @@ fun SearchScreen(onItemClick: (UiMediaItem) -> Unit) {
         searching = false
     }
 
-    Column(Modifier.fillMaxSize().background(if (GomeTheme.modern || GomeTheme.gradient) GomeTheme.Bg else Color.White)) {
+    Column(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
         // 服务器选择（聚合搜索）：药丸框（对齐 Android bg_pill：#F0F0F0，20dp 圆角）
         // 顶部留出统一透明标题栏高度
         Row(
@@ -2940,7 +2940,7 @@ fun FavoritesScreen(onItemClick: (UiMediaItem) -> Unit) {
     }
 
     Row(
-        Modifier.fillMaxSize().background(if (GomeTheme.modern || GomeTheme.gradient) GomeTheme.Bg else Color.White)
+        Modifier.fillMaxSize().background(GomeTheme.Bg)
             .padding(start = 16.dp, end = 16.dp, top = 76.dp, bottom = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(16.dp)
     ) {
