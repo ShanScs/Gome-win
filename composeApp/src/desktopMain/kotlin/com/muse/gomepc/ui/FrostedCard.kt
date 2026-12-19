@@ -210,7 +210,7 @@ fun FrostedOverlayCard(
                 useBackdrop = true,
                 dimmed = dimmed,
                 modifier = Modifier
-                    .align(Alignment.TopStart)
+                    .align(Alignment.CenterStart) // 高度居中
                     .width(cardWidth)
                     .heightIn(max = maxCardHeight)
             ) {
@@ -370,7 +370,7 @@ fun GlassDialogHostLayer(
                     useBackdrop = true,
                     dimmed = !isTop,
                     modifier = Modifier
-                        .align(Alignment.TopStart)
+                        .align(Alignment.CenterStart) // 高度居中
                         .width(entry.width)
                         .heightIn(max = maxCardHeight)
                 ) {

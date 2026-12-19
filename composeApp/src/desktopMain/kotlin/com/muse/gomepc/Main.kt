@@ -555,6 +555,7 @@ fun GomeApp(
             visible = overlayCard != null,
             onDismiss = { overlayCard = null },
             maxCardHeight = (maxHeight - 88.dp).coerceAtLeast(200.dp),
+            cardWidth = if ((overlayCard ?: lastOverlayCard) == "server") 200.dp else 380.dp,
             dimmed = glassDialogHost.hasOpen
         ) {
             when (overlayCard ?: lastOverlayCard) {

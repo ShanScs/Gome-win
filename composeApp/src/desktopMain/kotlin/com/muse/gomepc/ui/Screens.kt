@@ -1800,7 +1800,18 @@ fun ServerPopupContent(
     // 切换服务器失败提示
     var switchError by remember { mutableStateOf<String?>(null) }
 
-    Column(Modifier.fillMaxWidth().heightIn(max = 560.dp).padding(20.dp)) {
+    // 等比例缩小一半：内容按380宽排版，整体缩放0.5
+    Box(Modifier.fillMaxWidth().layout { measurable, constraints ->
+        val placeable = measurable.measure(constraints.copy(minWidth = 380.dp.roundToPx(), maxWidth = 380.dp.roundToPx(), maxHeight = 560.dp.roundToPx()))
+        layout(placeable.width * 200 / 380, placeable.height * 200 / 380) { placeable.place(0, 0) }
+    }) {
+    Column(
+        Modifier.width(380.dp).heightIn(max = 560.dp).padding(20.dp)
+            .graphicsLayer {
+                scaleX = 200f / 380f; scaleY = 200f / 380f
+                transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0f, 0f)
+            }
+    ) {
             Text(
                 "服务器",
                 fontSize = 20.sp,
@@ -1890,6 +1901,7 @@ fun ServerPopupContent(
                 Text("取消", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText)
             }
         }
+    }
 }
 
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
