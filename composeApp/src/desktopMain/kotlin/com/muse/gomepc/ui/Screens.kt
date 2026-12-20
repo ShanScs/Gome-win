@@ -323,92 +323,6 @@ private fun PosterGradient(
     }
 }
 
-/** 继续观看卡片（对齐 Android item_resume.xml：200×112dp，圆角 14dp，徽章+进度条） */
-@Composable
-fun ResumeCard(
-    item: UiMediaItem,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = modifier
-            .clip(RoundedCornerShape(12.dp))
-            .clickable(onClick = onClick)
-            .padding(4.dp)
-    ) {
-        Box(
-            Modifier
-                .width(200.dp)
-                .height(112.dp)
-                .clip(RoundedCornerShape(14.dp))
-                .background(if (GomeTheme.modern) GomeTheme.CardBg else Color(0xFFE0E0E0))
-                .then(if (GomeTheme.modern) Modifier.border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(14.dp)) else Modifier)
-        ) {
-            if (item.imageUrl != null) {
-                EmbyImage(
-                    url = item.imageUrl,
-                    contentDescription = item.name,
-                    modifier = Modifier.fillMaxSize()
-                )
-            } else {
-                PosterGradient(item = item, corner = 14.dp, modifier = Modifier.fillMaxSize())
-            }
-            // 剩余时间徽章：左下角
-            if (item.badge != null) {
-                Text(
-                    item.badge,
-                    fontSize = 11.sp,
-                    // 固定原版蓝字配浅蓝底: 渐变深色态Accent为白, 白字压浅蓝看不清; 现代保持其强调色
-                    color = if (GomeTheme.modern) GomeTheme.Accent else Color(0xFF2F6FED),
-                    modifier = Modifier
-                        .align(Alignment.BottomStart)
-                        .padding(8.dp)
-                        .clip(RoundedCornerShape(6.dp))
-                        .background(if (GomeTheme.modern) Color(0x33E5484D) else Color(0xFFDCE9FB))
-                        .padding(horizontal = 8.dp, vertical = 3.dp)
-                )
-            }
-            // 播放进度条：底部 3dp，轨道 #40FFFFFF，进度 #FFFFFF（对齐 bg_progress）
-            if (item.progress != null && item.progress > 0f) {
-                Box(
-                    Modifier.align(Alignment.BottomCenter)
-                        .fillMaxWidth()
-                        .height(3.dp)
-                        .background(Color(0x40FFFFFF))
-                ) {
-                    Box(
-                        Modifier.fillMaxWidth(item.progress)
-                            .fillMaxHeight()
-                            .background(Color.White)
-                    )
-                }
-            }
-        }
-        Spacer(Modifier.height(6.dp))
-        Text(
-            item.name,
-            fontSize = 14.sp,
-            color = GomeTheme.TextPrimary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.width(200.dp)
-        )
-        if (item.subtitle.isNotEmpty()) {
-            Text(
-                item.subtitle,
-                fontSize = 12.sp,
-                color = GomeTheme.TextSecondary,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center,
-                modifier = Modifier.width(200.dp)
-            )
-        }
-    }
-}
-
 /** 首页宫格卡片（对齐 Android item_poster_h.xml：120×170dp，圆角 14dp） */
 @Composable
 fun ItemCard(
@@ -568,6 +482,19 @@ fun HomeScreen(
             val bgHomeC1 = lightenToGray(animHomeC1, homeFade)
             val bgHomeC2 = lightenToGray(animHomeC2, homeFade)
             val homeBgModifier = if (GomeTheme.gradient) Modifier.background(Brush.verticalGradient(0.0f to bgHomeC1, 0.9f to bgHomeC1, 1.0f to bgHomeC2)) else Modifier.background(GomeTheme.Bg)
+            // 预取：只预卡片图(maxWidth=400)提前解码进缓存，滚动不现解。
+            // 轮播 2560 大图不全预取——12 张全下是启动卡死大头（见 BannerCarousel），
+            // 轮播自己只判 800 小图 + 预当前/下一页。urls 作 effect key（结构相等），
+            // 数据没变不重跑，错峰更新换批才补预新图；load 自带在途去重+限流。
+            val prefetchUrls = remember(resume, orderedLibs, libItems) {
+                val urls = mutableListOf<String>()
+                resume?.take(12)?.forEach { it.imageUrl?.let(urls::add) }
+                orderedLibs.take(6).forEach { lib -> libItems[lib.id]?.take(12)?.forEach { it.imageUrl?.let(urls::add) } }
+                urls.distinct()
+            }
+            LaunchedEffect(prefetchUrls) {
+                prefetchUrls.forEach { u -> launch(kotlinx.coroutines.Dispatchers.IO) { EmbyImageLoader.load(u) } }
+            }
             LazyColumn(
             modifier = Modifier.fillMaxSize().then(homeBgModifier),
             contentPadding = PaddingValues(bottom = 110.dp),
@@ -582,7 +509,7 @@ fun HomeScreen(
                 .distinctBy { it.id }
             // 轮播图置顶全宽、直通顶边；顶栏已统一为透明悬浮标题栏（Main.GomeApp 叠加）
             if (bannerItems.isNotEmpty()) {
-                item(key = "home-banner") {
+                item(key = "home-banner", contentType = "banner") {
                     Box(modifier = Modifier.fillMaxWidth()) {
                         BannerCarousel(items = bannerItems, onItemClick = onItemClick, onBannerBgChange = { bannerBg = it; bannerBgDone = true }, gradientTopColor = bgHomeC1)
                     }
@@ -590,23 +517,28 @@ fun HomeScreen(
             }
             // 继续观看（放媒体库上面）
             if (!resume.isNullOrEmpty()) {
-                item(key = "home-resume") {
-                    Column(Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.padding(start = 20.dp, end = 20.dp, top = 36.dp)) {
+                item(key = "home-resume", contentType = "resume-row") {
+                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 36.dp)) {
                         SectionHeader("继续观看", "更多", onAction = onResumeMore)
-                        ArrowScrollRow(itemCount = resume!!.size) { idx ->
-                            ResumeCard(resume!![idx], onClick = { onItemClick(resume!![idx]) })
+                        val resumeItems = resume!!
+                        ArrowScrollRow(
+                            itemCount = resumeItems.size,
+                            itemKey = { idx -> "${resumeItems[idx].id}#$idx" }, cardType = "resume-card"
+                        ) { idx ->
+                            ResumeCard(resumeItems[idx], onClick = { onItemClick(resumeItems[idx]) })
                         }
                     }
                 }
             }
             // 媒体库横排（对齐 Android：tvLibTitle + rvLibs）
             if (orderedLibs.isNotEmpty()) {
-                item(key = "home-libs") {
-                    Column(Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+                item(key = "home-libs", contentType = "libs-row") {
+                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
                         SectionHeader("媒体库", "")
                         ArrowScrollRow(
                             itemCount = orderedLibs.size,
-                            contentPadding = PaddingValues(end = 12.dp)
+                            contentPadding = PaddingValues(end = 12.dp),
+                            itemKey = { idx -> "${orderedLibs[idx].id}#$idx" }, cardType = "library-card"
                         ) { idx ->
                             val lib = orderedLibs[idx]
                             LibraryCard(
@@ -621,10 +553,13 @@ fun HomeScreen(
             orderedLibs.forEach { lib ->
                 val items = libItems[lib.id] ?: emptyList()
                 if (items.isNotEmpty()) {
-                    item(key = "home-lib-${lib.id}") {
-                        Column(Modifier.graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen }.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+                    item(key = "home-lib-${lib.id}", contentType = "lib-row") {
+                        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
                             SectionHeader(lib.name, "更多", onAction = { onLibraryClick(lib) })
-                            ArrowScrollRow(itemCount = items.size) { idx ->
+                            ArrowScrollRow(
+                                itemCount = items.size,
+                                itemKey = { idx -> "${items[idx].id}#$idx" }, cardType = "item-card"
+                            ) { idx ->
                                 ItemCard(items[idx], onClick = { onItemClick(items[idx]) })
                             }
                         }
@@ -667,6 +602,9 @@ fun ArrowScrollRow(
     horizontalArrangement: Arrangement.Horizontal = Arrangement.spacedBy(12.dp),
     initialCenterIndex: Int = -1,
     centerIndex: Int = -1,
+    // 稳定 key：数据刷新换项时旧卡离屏层不串到新卡；不传则按索引（详情选集行不变）
+    itemKey: ((Int) -> Any)? = null,
+    cardType: String = "card",
     itemContent: @Composable (Int) -> Unit
 ) {
     val listState = rememberLazyListState()
@@ -698,7 +636,7 @@ fun ArrowScrollRow(
             contentPadding = contentPadding,
             modifier = Modifier.fillMaxWidth()
         ) {
-            items(itemCount) { idx -> itemContent(idx) }
+            items(itemCount, key = { idx -> itemKey?.invoke(idx) ?: idx }, contentType = { cardType }) { idx -> itemContent(idx) }
         }
         // 左箭头
         if (canScrollLeft) {
@@ -940,7 +878,6 @@ private fun BannerCarousel(
             androidx.compose.foundation.layout.BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .graphicsLayer { compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Offscreen; clip = true }
                     .clickable { onItemClick(item) }
             ) {
                 // 信息位置不动：海报变高多少，信息就上移多少，保持在原来640高处
