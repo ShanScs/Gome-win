@@ -1922,7 +1922,10 @@ private fun ServerCard(
             .shadow(1.dp, RoundedCornerShape(24.dp))
             .clip(RoundedCornerShape(24.dp))
             .background(
-                Brush.radialGradient(
+                if (compact) {
+                    if (isCurrent) Brush.verticalGradient(listOf(Color(0xFFEAF3FF), Color(0xFFDCEBFF)))
+                    else Brush.verticalGradient(listOf(Color.White, Color.White))
+                } else Brush.radialGradient(
                     colors = listOf(tint, if (GomeTheme.modern) GomeTheme.CardBg else Color.White),
                     center = androidx.compose.ui.geometry.Offset(0.85f, 0.15f),
                     radius = 1200f
@@ -1930,13 +1933,13 @@ private fun ServerCard(
             )
             .then(
                 when {
-                    isCurrent && LocalGlassCard.current -> Modifier.border(1.5.dp, GomeTheme.GlassAccent, RoundedCornerShape(24.dp))
+                    isCurrent && (compact || LocalGlassCard.current) -> Modifier.border(1.5.dp, Color(0xFF2F6FED), RoundedCornerShape(24.dp))
                     GomeTheme.modern -> Modifier.border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(24.dp))
                     else -> Modifier
                 }
             )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(8.dp)
+            .padding(if (compact) 6.dp else 8.dp)
     ) {
         // 第一行：服务器名 + 状态点 + 圆形图标
         Row(
@@ -1990,7 +1993,7 @@ private fun ServerCard(
                 )
             }
         }
-        Spacer(Modifier.height(4.dp))
+        Spacer(Modifier.height(if (compact) 2.dp else 4.dp))
         // 第二行：电影数 + 剧集数（对齐安卓：14dp ic_film/ic_tv + 12sp #8A7B6C）
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -3674,7 +3677,9 @@ private fun CompactServerTab(
             val isCurrent = Prefs.serverName == server.name
             Column {
                 Row(
-                    Modifier.fillMaxWidth()
+                    Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(if (isCurrent) Color(0xFFEAF3FF) else Color.White)
                         .combinedClickable(
                             onClick = {
                                 if (switching) return@combinedClickable
@@ -3696,23 +3701,11 @@ private fun CompactServerTab(
                             },
                             onLongClick = { serverToEdit = server }
                         )
-                        .padding(vertical = 10.dp),
+                        .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    // 左侧状态点：当前绿点，非当前空心圈
-                    Box(
-                        Modifier.size(18.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        if (isCurrent) {
-                            Box(Modifier.size(18.dp).clip(CircleShape).background(Color(0x3334C759)))
-                            Box(Modifier.size(10.dp).clip(CircleShape).background(Color(0xFF34C759)))
-                        } else {
-                            Box(
-                                Modifier.size(11.dp).clip(CircleShape)
-                                    .border(1.5.dp, GomeTheme.DialogSubText, CircleShape)
-                            )
-                        }
+                    Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Color.White), contentAlignment = Alignment.Center) {
+                        ServerIcon(serverName = server.name.ifEmpty { server.host }, serverKey = server.key(), modifier = Modifier.size(38.dp), fallback = { Text(server.name.take(1).uppercase().ifEmpty { "服" }, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GomeTheme.Accent) })
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
@@ -3724,17 +3717,11 @@ private fun CompactServerTab(
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Text(
-                            server.host + if (isCurrent) " · 已连接" else "",
-                            fontSize = 12.sp,
-                            color = GomeTheme.DialogSubText,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                            modifier = Modifier.padding(top = 2.dp)
-                        )
                     }
                     if (isCurrent) {
-                        Text("✓", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = GomeTheme.GlassAccent)
+                        Box(Modifier.clip(RoundedCornerShape(50)).background(Color(0xFFE6F7EC)).padding(horizontal = 8.dp, vertical = 3.dp)) {
+                            Text("● 已连接", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1F9D55))
+                        }
                     }
                     // 编辑入口（编辑弹窗内含删除/备用线路/改密码/换图标）
                     Box(
@@ -3744,7 +3731,7 @@ private fun CompactServerTab(
                         Text("›", fontSize = 20.sp, color = GomeTheme.DialogSubText)
                     }
                 }
-                Box(Modifier.fillMaxWidth().padding(start = 28.dp).height(1.dp).background(GomeTheme.Divider))
+                
             }
         }
         item {
@@ -3752,8 +3739,8 @@ private fun CompactServerTab(
             Box(
                 Modifier.fillMaxWidth().padding(top = 14.dp).height(46.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000))
-                    .border(1.dp, GomeTheme.GlassStroke, RoundedCornerShape(12.dp))
+                    .background(Color.White)
+                    .border(1.dp, Color(0xFFB9C6D8), RoundedCornerShape(12.dp))
                     .clickable { showAddDialog = true },
                 contentAlignment = Alignment.Center
             ) {
