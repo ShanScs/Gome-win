@@ -2,9 +2,9 @@ import org.jetbrains.compose.desktop.application.dsl.TargetFormat
 import java.util.Base64
 
 plugins {
-    kotlin("multiplatform") version "2.1.0"
-    id("org.jetbrains.kotlin.plugin.compose") version "2.1.0"
-    id("org.jetbrains.compose") version "1.7.3"
+    kotlin("multiplatform") version "2.5.0"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.5.0"
+    id("org.jetbrains.compose") version "1.13.0"
 }
 
 // icon.ico 以 base64 存仓库（push 传不了二进制文件），构建配置时还原；
@@ -26,21 +26,22 @@ kotlin {
     sourceSets {
         val desktopMain by getting {
             dependencies {
-                implementation("org.jetbrains.compose.ui:ui-desktop:1.7.3")
-                implementation("org.jetbrains.compose.foundation:foundation-desktop:1.7.3")
-                implementation("org.jetbrains.compose.material3:material3-desktop:1.7.3")
-                implementation("org.jetbrains.compose.animation:animation-desktop:1.7.3")
-                implementation("org.jetbrains.compose.components:components-resources:1.7.3")
-                implementation("dev.chrisbanes.haze:haze:1.3.1")
+                implementation("org.jetbrains.compose.ui:ui-desktop:1.13.0")
+                implementation("org.jetbrains.compose.foundation:foundation-desktop:1.13.0")
+                implementation("org.jetbrains.compose.material3:material3-desktop:1.13.0")
+                implementation("org.jetbrains.compose.animation:animation-desktop:1.13.0")
+                implementation("org.jetbrains.compose.components:components-resources:1.13.0")
+                implementation("dev.chrisbanes.haze:haze:2.3.0")
+                implementation("dev.chrisbanes.haze:haze-blur:2.3.0")
                 implementation("net.java.dev.jna:jna:5.14.0")
                 implementation("net.java.dev.jna:jna-platform:5.14.0")
                 // 平台相关 Skiko（Linux 用 linux-x64，Windows CI 用 windows-x64）
                 // 注意：compose.desktop.currentOs 在某些环境 Provider 解析异常，故用显式坐标 + os 检测
                 val isWin = System.getProperty("os.name").lowercase().contains("win")
                 if (isWin) {
-                    implementation("org.jetbrains.compose.desktop:desktop-jvm-windows-x64:1.7.3")
+                    implementation("org.jetbrains.compose.desktop:desktop-jvm-windows-x64:1.13.0")
                 } else {
-                    implementation("org.jetbrains.compose.desktop:desktop-jvm-linux-x64:1.7.3")
+                    implementation("org.jetbrains.compose.desktop:desktop-jvm-linux-x64:1.13.0")
                 }
                 // OkHttp（YambyClient 用，桌面 JVM 可用）
                 implementation("com.squareup.okhttp3:okhttp:4.12.0")
@@ -50,8 +51,8 @@ kotlin {
                 implementation("net.java.dev.jna:jna:5.14.0")
                 implementation("net.java.dev.jna:jna-platform:5.6.0")
                 // Coroutines
-                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.8.1")
-                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.8.1")
+                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
+                implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
                 // Workaround: lifecycle-viewmodel-android AAR transform broken in 离线环境,
                 // add extracted classes.jar directly (see /tmp/aar-fix/).
                 // 仅当 workaround 文件存在时启用（GitHub Actions 等正常环境走标准 AAR 解析）。
@@ -172,7 +173,7 @@ compose.desktop {
                 else -> targetFormats(TargetFormat.AppImage)
             }
             packageName = "Gome"
-            packageVersion = "1.0.535"
+            packageVersion = "1.0.536"
             description = "Gome PC — Emby client (Dolby Vision compatible)"
             copyright = "© 2026 Muse"
             linux {

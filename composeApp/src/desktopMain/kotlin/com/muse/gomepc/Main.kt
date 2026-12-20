@@ -48,7 +48,7 @@ import com.muse.gomepc.ui.SearchScreen
 import com.muse.gomepc.ui.FrostedOverlayCard
 import com.muse.gomepc.ui.LocalHazeState
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
+import dev.chrisbanes.haze.hazeSource
 import com.muse.gomepc.ui.GlassDialogHostLayer
 import com.muse.gomepc.ui.GlassDialogHostState
 import com.muse.gomepc.ui.LocalGlassDialogHost
@@ -267,7 +267,7 @@ fun GomeApp(
     var overlayCard by remember { mutableStateOf<String?>(null) }
     // 关闭动画期间保留上一张卡内容，避免卡片先塌陷再滑出
     var lastOverlayCard by remember { mutableStateOf("settings") }
-    // Haze 磨砂：背景层标记为模糊源，卡片 hazeChild 硬件加速模糊跟随
+    // Haze 磨砂：背景层标记为模糊源，卡片 hazeBlur 硬件加速模糊跟随
     val hazeState = remember { HazeState() }
     // 二级弹窗叠卡宿主（真磨砂、靠左、顶栏下方，叠在设置/服务器卡上逐级返回）
     val glassDialogHost = remember { GlassDialogHostState() }
@@ -545,7 +545,7 @@ fun GomeApp(
         ) {
         // 背景层：Haze 模糊源
         Box(
-            Modifier.fillMaxSize().haze(state = hazeState).background(GomeTheme.Bg)
+            Modifier.fillMaxSize().hazeSource(state = hazeState).background(GomeTheme.Bg)
         ) {
             backgroundContent()
         }

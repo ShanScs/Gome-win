@@ -1917,7 +1917,7 @@ private fun ServerCard(
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .aspectRatio(1.84f)
+            .then(if (compact) Modifier else Modifier.aspectRatio(1.84f))
             .padding(4.dp)
             .shadow(1.dp, RoundedCornerShape(24.dp))
             .clip(RoundedCornerShape(24.dp))
@@ -1939,7 +1939,7 @@ private fun ServerCard(
                 }
             )
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .padding(if (compact) 6.dp else 8.dp)
+            .padding(horizontal = if (compact) 10.dp else 8.dp, vertical = if (compact) 8.dp else 8.dp)
     ) {
         // 第一行：服务器名 + 状态点 + 圆形图标
         Row(
@@ -1970,8 +1970,8 @@ private fun ServerCard(
             Box(
                 modifier = Modifier
                     .padding(start = 8.dp)
-                    .size(if (compact) 36.dp else 24.dp)
-                    .clip(androidx.compose.foundation.shape.CircleShape)
+                    .then(if (compact) Modifier.width(44.dp).height(28.dp) else Modifier.size(24.dp))
+                    .clip(if (compact) RoundedCornerShape(8.dp) else androidx.compose.foundation.shape.CircleShape)
                     .background(Color.White)
                     .pointerInput(Unit) {
                         detectTapGestures(onTap = { onAvatarClick() })
@@ -1981,7 +1981,7 @@ private fun ServerCard(
                 ServerIcon(
                     serverName = server.name.ifEmpty { server.host },
                     serverKey = server.key(),
-                    modifier = Modifier.size(if (compact) 36.dp else 24.dp),
+                    modifier = if (compact) Modifier.width(40.dp).height(24.dp) else Modifier.size(24.dp),
                     fallback = {
                         Text(
                             server.name.take(1).uppercase().ifEmpty { "服" },
@@ -3704,8 +3704,8 @@ private fun CompactServerTab(
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Color.White), contentAlignment = Alignment.Center) {
-                        ServerIcon(serverName = server.name.ifEmpty { server.host }, serverKey = server.key(), modifier = Modifier.size(38.dp), fallback = { Text(server.name.take(1).uppercase().ifEmpty { "服" }, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GomeTheme.Accent) })
+                    Box(Modifier.width(48.dp).height(32.dp).clip(RoundedCornerShape(8.dp)).background(Color.White), contentAlignment = Alignment.Center) {
+                        ServerIcon(serverName = server.name.ifEmpty { server.host }, serverKey = server.key(), modifier = Modifier.width(44.dp).height(28.dp), fallback = { Text(server.name.take(1).uppercase().ifEmpty { "服" }, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GomeTheme.Accent) })
                     }
                     Spacer(Modifier.width(10.dp))
                     Column(Modifier.weight(1f)) {
@@ -3737,14 +3737,14 @@ private fun CompactServerTab(
         item {
             // 全宽添加服务器按钮
             Box(
-                Modifier.fillMaxWidth().padding(top = 14.dp).height(46.dp)
+                Modifier.fillMaxWidth().padding(top = 10.dp).height(34.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.White)
                     .border(1.dp, Color(0xFFB9C6D8), RoundedCornerShape(12.dp))
                     .clickable { showAddDialog = true },
                 contentAlignment = Alignment.Center
             ) {
-                Text("＋  添加服务器", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText)
+                Text("＋  添加服务器", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText)
             }
             Text(
                 "登录",

@@ -62,10 +62,11 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.HazeStyle
-import dev.chrisbanes.haze.HazeTint
-import dev.chrisbanes.haze.hazeChild
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.HazeColorEffect
+import dev.chrisbanes.haze.blur.hazeBlur
 
 /**
  * 磨砂玻璃弹窗卡片（主窗口内 overlay 版）。
@@ -83,7 +84,7 @@ import dev.chrisbanes.haze.hazeChild
 /** 当前是否在磨砂玻璃卡片内（设置行/卡片等据此切换玻璃配色，全屏页不受影响） */
 val LocalGlassCard = staticCompositionLocalOf { false }
 
-/** Haze 模糊状态：Main 背景层下发，卡片表面 hazeChild 模糊跟随 */
+/** Haze 模糊状态：Main 背景层下发，卡片表面 hazeBlur 模糊跟随 */
 val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
 
 /** 磨砂玻璃表面：阴影 + 圆角裁剪 + 半透明底 + 顶部高光 + 描边，吞掉点击防穿透到遮罩 */
@@ -105,14 +106,14 @@ fun FrostedCardSurface(
                 .shadow(24.dp, shape)
                 .clip(shape)
                 .then(
-                    if (hazeState != null) Modifier.hazeChild(
-                        state = hazeState,
-                        style = HazeStyle(
-                            blurRadius = 24.dp,
-                            backgroundColor = GomeTheme.GlassTint,
-                            tint = HazeTint(GomeTheme.GlassTint),
-                            noiseFactor = 0f
-                        )
+                    if (hazeState != null) Modifier.hazeBlur(
+                        input = HazeInput.Sources(hazeState),
+                        style = HazeBlurStyle {
+                            blurRadius(24.dp)
+                            backgroundColor(GomeTheme.GlassTint)
+                            colorEffects(listOf(HazeColorEffect.tint(GomeTheme.GlassTint)))
+                            noiseFactor(0f)
+                        }
                     ) else Modifier
                 )
                 .border(1.dp, GomeTheme.GlassStroke, shape)
