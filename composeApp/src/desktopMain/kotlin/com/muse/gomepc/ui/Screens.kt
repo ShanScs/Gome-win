@@ -323,6 +323,92 @@ private fun PosterGradient(
     }
 }
 
+/** 继续观看卡片（对齐 Android item_resume.xml：200×112dp，圆角 14dp，徽章+进度条） */
+@Composable
+fun ResumeCard(
+    item: UiMediaItem,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = modifier
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(4.dp)
+    ) {
+        Box(
+            Modifier
+                .width(200.dp)
+                .height(112.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(if (GomeTheme.modern) GomeTheme.CardBg else Color(0xFFE0E0E0))
+                .then(if (GomeTheme.modern) Modifier.border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(14.dp)) else Modifier)
+        ) {
+            if (item.imageUrl != null) {
+                EmbyImage(
+                    url = item.imageUrl,
+                    contentDescription = item.name,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                PosterGradient(item = item, corner = 14.dp, modifier = Modifier.fillMaxSize())
+            }
+            // 剩余时间徽章：左下角
+            if (item.badge != null) {
+                Text(
+                    item.badge,
+                    fontSize = 11.sp,
+                    // 固定原版蓝字配浅蓝底: 渐变深色态Accent为白, 白字压浅蓝看不清; 现代保持其强调色
+                    color = if (GomeTheme.modern) GomeTheme.Accent else Color(0xFF2F6FED),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(if (GomeTheme.modern) Color(0x33E5484D) else Color(0xFFDCE9FB))
+                        .padding(horizontal = 8.dp, vertical = 3.dp)
+                )
+            }
+            // 播放进度条：底部 3dp，轨道 #40FFFFFF，进度 #FFFFFF（对齐 bg_progress）
+            if (item.progress != null && item.progress > 0f) {
+                Box(
+                    Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth()
+                        .height(3.dp)
+                        .background(Color(0x40FFFFFF))
+                ) {
+                    Box(
+                        Modifier.fillMaxWidth(item.progress)
+                            .fillMaxHeight()
+                            .background(Color.White)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            item.name,
+            fontSize = 14.sp,
+            color = GomeTheme.TextPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.width(200.dp)
+        )
+        if (item.subtitle.isNotEmpty()) {
+            Text(
+                item.subtitle,
+                fontSize = 12.sp,
+                color = GomeTheme.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.width(200.dp)
+            )
+        }
+    }
+}
+
 /** 首页宫格卡片（对齐 Android item_poster_h.xml：120×170dp，圆角 14dp） */
 @Composable
 fun ItemCard(
