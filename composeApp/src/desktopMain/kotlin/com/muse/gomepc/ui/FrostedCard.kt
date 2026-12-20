@@ -100,6 +100,15 @@ fun FrostedCardSurface(
 ) {
     val shape = RoundedCornerShape(corner)
     val hazeState = if (useBackdrop) LocalHazeState.current else null
+    val glassTint = GomeTheme.GlassTint
+    val hazeStyle = remember(glassTint) {
+        HazeBlurStyle {
+            blurRadius(24.dp)
+            backgroundColor(glassTint)
+            colorEffects(listOf(HazeColorEffect.tint(glassTint)))
+            noiseFactor(0f)
+        }
+    }
     CompositionLocalProvider(LocalGlassCard provides true) {
         Box(
             modifier = modifier
@@ -108,12 +117,7 @@ fun FrostedCardSurface(
                 .then(
                     if (hazeState != null) Modifier.hazeBlur(
                         input = HazeInput.Sources(hazeState),
-                        style = HazeBlurStyle {
-                            blurRadius(24.dp)
-                            backgroundColor(GomeTheme.GlassTint)
-                            colorEffects(listOf(HazeColorEffect.tint(GomeTheme.GlassTint)))
-                            noiseFactor(0f)
-                        }
+                        style = hazeStyle
                     ) else Modifier
                 )
                 .border(1.dp, GomeTheme.GlassStroke, shape)

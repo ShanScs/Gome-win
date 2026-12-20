@@ -19,12 +19,10 @@ run {
 
 
 kotlin {
-    jvm("desktop") {
-        withJava()
-    }
+    jvm("desktop")
 
     sourceSets {
-        val desktopMain by getting {
+        val desktopMain = getByName("desktopMain") {
             dependencies {
                 implementation("org.jetbrains.compose.ui:ui-desktop:1.13.0")
                 implementation("org.jetbrains.compose.foundation:foundation-desktop:1.13.0")
@@ -47,9 +45,7 @@ kotlin {
                 implementation("com.squareup.okhttp3:okhttp:4.12.0")
                 // JSON
                 implementation("org.json:json:20240303")
-                // JNA（libmpv 绑定用）
-                implementation("net.java.dev.jna:jna:5.14.0")
-                implementation("net.java.dev.jna:jna-platform:5.6.0")
+                // JNA 已在上方统一 5.14.0（勿重复声明不同版本）
                 // Coroutines
                 implementation("org.jetbrains.kotlinx:kotlinx-coroutines-core:1.11.0")
                 implementation("org.jetbrains.kotlinx:kotlinx-coroutines-swing:1.11.0")
