@@ -588,13 +588,6 @@ fun GomeApp(
     // 导航切页时关掉残留叠卡（详情弹窗开着点返回等）
     androidx.compose.runtime.LaunchedEffect(screen) { glassDialogHost.clearAll() }
     BoxWithConstraints(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
-        // 物理像素宽下发图片解码上限（逻辑宽×密度），海报不降清晰度；
-        // 密度一并下发，卡片档解码上限按显示物理像素算（paul 不理 maxWidth 返回原图）
-        val density = androidx.compose.ui.platform.LocalDensity.current.density
-        androidx.compose.runtime.SideEffect {
-            com.muse.gomepc.ui.EmbyImageLoader.physicalWidthPx = (maxWidth.value * density).toInt().coerceAtLeast(1)
-            com.muse.gomepc.ui.EmbyImageLoader.displayDensity = density
-        }
         androidx.compose.runtime.CompositionLocalProvider(
             LocalHazeState provides hazeState,
             LocalGlassDialogHost provides glassDialogHost
