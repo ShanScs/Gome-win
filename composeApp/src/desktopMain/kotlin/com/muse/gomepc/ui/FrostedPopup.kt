@@ -134,6 +134,7 @@ class FrostedPopup(
                 // 悬停监听只挂 rowPanel（子组件间移动不触发 rowPanel 的 exited，避免背景闪烁）。
                 val clickListener = object : MouseAdapter() {
                     override fun mouseClicked(e: MouseEvent) {
+                        if (!SwingUtilities.isLeftMouseButton(e) || e.clickCount != 1) return
                         dismiss()
                         row.action()
                     }

@@ -629,15 +629,41 @@ object EmbyImageLoader {
     // 请求 2560 小于物理宽时原样缓存不缩，清晰度不降；超物理宽才在 IO 线程
     // 高质量缩一次到物理宽，绘制不再每帧缩放超大纹理。
     @Volatile var physicalWidthPx: Int = 3200
+    // 显示密度（Main 写入，用户屏 200% 缩放=2.0）：卡片档解码上限按显示物理像素算
+    @Volatile var displayDensity: Float = 2f
     private val maxDecodeWidth: Int get() = physicalWidthPx.coerceIn(1600, 4096)
 
-    private fun decodeForce(bytes: ByteArray): ImageBitmap? {
+    /**
+     * 本次请求的解码宽度上限。服务器不理 maxWidth 时会返回原图（paul 卡片请求
+     * 400 返回 2160x3840，单张位图 33MB，192MB 内存缓存装几张就淘汰、滚动
+     * 反复重解码，2026-12-21 日志实证），所以上限不能只看窗口物理宽，要按
+     * 请求档位收：
+     * - 卡片档（maxWidth<=400：首页卡 120dp/继续观看 200dp/集缩略图 180dp/
+     *   演职 60dp）：上限=请求宽×密度/2 且不低于请求宽。请求宽本就是按
+     *   200% 缩放定的（200dp 卡请求 400），密度 2 时上限 400=显示物理像素，
+     *   密度更高时等比放大，清晰度不降；密度更低时保持请求宽超采样。
+     * - 大图档（800 相册/判定、2560 轮播/详情、320 取色）：上限=请求宽与
+     *   窗口物理宽取小，永不比「服务器照请求返回」更糊。
+     * - 无 maxWidth：上限=窗口物理宽（同旧行为）。
+     * 磁盘仍存原始字节，缩放只发生在解码进内存缓存这一步。
+     */
+    private fun decodeCapWidth(url: String): Int {
+        val mw = maxWidthValueRegex.find(url)?.value?.substringAfter('=')?.toIntOrNull()
+            ?: return maxDecodeWidth
+        return if (mw <= 400) {
+            val scaled = kotlin.math.ceil(mw * maxOf(1f, displayDensity / 2f)).toInt()
+            minOf(scaled, maxDecodeWidth)
+        } else {
+            minOf(mw, maxDecodeWidth)
+        }
+    }
+
+    private fun decodeForce(bytes: ByteArray, capW: Int): ImageBitmap? {
         val src = try {
             SkiaImage.makeFromEncoded(bytes)
         } catch (_: Exception) { return null }
-        // 超宽图在 IO 线程用高质量采样只缩一次，缓存/绘制都用缩放后位图；
+        // 超上限图在 IO 线程用高质量采样只缩一次，缓存/绘制都用缩放后位图；
         // 缩放失败退回原图，不影响显示。
-        val capW = maxDecodeWidth
         val bmp = if (src.width > capW) {
             try {
                 val dstH = (src.height.toLong() * capW / src.width).toInt().coerceAtLeast(1)
@@ -777,19 +803,24 @@ object EmbyImageLoader {
         activeLoads.incrementAndGet()
         try {
             withContext(Dispatchers.IO) {
+                // 本次请求的解码上限（卡片档按显示物理像素，见 decodeCapWidth）
+                val capW = decodeCapWidth(url)
                 // 磁盘缓存命中直接解码，不发请求（重启后轮播大图不用重下）；
                 // 文件损坏解不出就删掉，继续走网络
                 val diagDiskT0 = System.nanoTime()
                 readDisk(url)?.let { diskBytes ->
                     val hashKey = "sha256:${sha256Hex(diskBytes)}"
-                    getByHash(hashKey)?.let {
+                    // 哈希复用守卫：已缓存位图宽度够本次上限才复用。卡片档先解出的
+                    // 400 宽位图不能拿去当详情 2560 大图（会糊），反之大图复用给
+                    // 卡片没问题（内存已花，不再解一份）。
+                    getByHash(hashKey)?.takeIf { it.width >= capW }?.let {
                         diagImage(url, diskBytes, it, -1)
                         diagSource("磁盘哈希命中", (System.nanoTime() - diagDiskT0) / 1_000_000)
                         putCached(url, it, hashKey)
                         return@withContext it
                     }
                     val diagDecT0 = System.nanoTime()
-                    val bmp = decodeForce(diskBytes)
+                    val bmp = decodeForce(diskBytes, capW)
                     diagImage(url, diskBytes, bmp, (System.nanoTime() - diagDecT0) / 1_000_000)
                     if (bmp != null) {
                         diagSource("磁盘命中", (System.nanoTime() - diagDiskT0) / 1_000_000)
@@ -829,7 +860,8 @@ object EmbyImageLoader {
                     // hash 只做别名索引不占缓存条目名额（旧版双存把实际容量砍半）
                     diagSource("网络下载", (System.nanoTime() - diagNetT0) / 1_000_000)
                     val hashKey = "sha256:${sha256Hex(bytes)}"
-                    getByHash(hashKey)?.let {
+                    // 同磁盘路径的哈希复用守卫：宽度不够本次上限就重新解码大图
+                    getByHash(hashKey)?.takeIf { it.width >= capW }?.let {
                         diagImage(url, bytes, it, -1)
                         diagSource("网络哈希命中", (System.nanoTime() - diagNetT0) / 1_000_000)
                         putCached(url, it, hashKey)
@@ -837,7 +869,7 @@ object EmbyImageLoader {
                         return@withContext it
                     }
                     val diagDecT0 = System.nanoTime()
-                    val bmp = decodeForce(bytes)
+                    val bmp = decodeForce(bytes, capW)
                     diagImage(url, bytes, bmp, (System.nanoTime() - diagDecT0) / 1_000_000)
                     if (bmp != null) {
                         putCached(url, bmp, hashKey)

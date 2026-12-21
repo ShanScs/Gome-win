@@ -5,7 +5,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
-import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
+import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -538,13 +540,18 @@ private fun HomeGradientLayer(
     modifier: Modifier = Modifier
 ) {
     val scrolling = listState.isScrollInProgress
+    // 必须在组合阶段读轮播色 State 订阅变化：538 只在 SideEffect 里读，
+    // SideEffect 的读不订阅，轮播每 5 秒换色没人触发本层重组，冻结值永远
+    // 是初始空值，渐变一直浅灰（2026-12-21 用户报渐变没了，日志取色正常）。
+    val liveBg = bannerBg.value
+    val liveDone = bannerBgDone.value
     var frozenBg by remember { mutableStateOf<Int?>(null) }
     var frozenDone by remember { mutableStateOf(false) }
     // 停滚（含首次）接受最新海报色；滚动中保持冻结值不换色
-    androidx.compose.runtime.SideEffect {
+    androidx.compose.runtime.LaunchedEffect(liveBg, liveDone, scrolling) {
         if (!scrolling) {
-            if (frozenBg != bannerBg.value) frozenBg = bannerBg.value
-            if (frozenDone != bannerBgDone.value) frozenDone = bannerBgDone.value
+            frozenBg = liveBg
+            frozenDone = liveDone
         }
     }
     val homeGrad = if (frozenDone) frozenBg?.let { gradientBgColors(Color(it)) } ?: gradientGrayColors() else null
@@ -1453,12 +1460,49 @@ private suspend fun trySwitchServer(server: ServerEntry): String? {
 }
 
 
+/**
+ * 弹窗卡内点击：松手触发，与卡内 TextButton/Switch 等标准控件一致，
+ * 按下后滑开可取消。onClick 经 rememberUpdatedState 取最新，
+ * pointerInput 以 Unit 为 key：重组换 lambda 不重启手势，
+ * 按下中途重组不会把这次松手吞掉（旧 pointerInput(onClick) 会）。
+ * 只有嵌在可拖动行里的编辑/添加/头像入口保留按下即触发，
+ * 抢在父行 tap 与长按拖动判定之前，见各入口处。
+ */
+@Composable
+private fun Modifier.tapClick(onClick: () -> Unit): Modifier {
+    val curClick by androidx.compose.runtime.rememberUpdatedState(onClick)
+    return this.pointerInput(Unit) {
+        // 只认主键：detectTapGestures 右键/中键松手也会触发，
+        // 右键点服务器卡会误切换、右键点取消会误关卡
+        while (true) {
+            awaitFirstDown(requireUnconsumed = false)
+            val primary = currentEvent.button == PointerButton.Primary
+            val up = waitForUpOrCancellation()
+            if (primary && up != null) curClick()
+        }
+    }
+}
+
+/** 按下即触发版（编辑/添加/头像入口）：同样只认主键，回调取最新不 stale */
+@Composable
+private fun Modifier.pressClick(onClick: () -> Unit): Modifier {
+    val curClick by androidx.compose.runtime.rememberUpdatedState(onClick)
+    return this.pointerInput(Unit) {
+        while (true) {
+            awaitFirstDown(requireUnconsumed = false)
+            if (currentEvent.button == PointerButton.Primary) curClick()
+            waitForUpOrCancellation()
+        }
+    }
+}
+
 /** 服务器长按上下拖动排序状态：拖动中实时换位，松手由调用方保存顺序 */
 private class ServerReorderState {
     var draggingKey by mutableStateOf<String?>(null)
     var offsetY by mutableStateOf(0f)
     var itemHeightPx by mutableStateOf(0)
     var draggingIndex by mutableStateOf(-1)
+    var lastDragEndMs by mutableStateOf(0L)
 }
 
 @Composable
@@ -1490,8 +1534,8 @@ private fun Modifier.serverReorderDrag(
             if (!enabled) Modifier else Modifier.pointerInput(key) {
                 detectDragGesturesAfterLongPress(
                     onDragStart = { state.draggingKey = key; state.offsetY = 0f; state.draggingIndex = curIndex; state.itemHeightPx = size.height },
-                    onDragEnd = { state.draggingKey = null; state.offsetY = 0f; curEnd() },
-                    onDragCancel = { state.draggingKey = null; state.offsetY = 0f; curEnd() },
+                    onDragEnd = { state.draggingKey = null; state.offsetY = 0f; state.lastDragEndMs = System.currentTimeMillis(); curEnd() },
+                    onDragCancel = { state.draggingKey = null; state.offsetY = 0f; state.lastDragEndMs = System.currentTimeMillis(); curEnd() },
                     onDrag = { change, dragAmount ->
                         change.consume()
                         state.offsetY += dragAmount.y
@@ -1666,6 +1710,7 @@ private fun ServerCardsGrid(
                             lastUsed = stat.lastUsed,
                             isCurrent = isCurrent,
                             onClick = {
+                                if (System.currentTimeMillis() - reorderState.lastDragEndMs < 350) return@ServerCard
                                 if (switching) return@ServerCard
                                 // 同一服务器：直接返回首页
                                 val isSame = server.host == Prefs.host &&
@@ -1705,12 +1750,7 @@ private fun ServerCardsGrid(
                 // 渐变深色态 Accent 为白色，白底白字看不见（同 408 重试按钮），改原版蓝底
                 .background(if (GomeTheme.gradient && !GomeTheme.gradientLight) Color(0xFF2F6FED) else GomeTheme.Accent)
                 // 按下即触发，同设置页添加按钮，首点不被吞
-                .pointerInput(Unit) {
-                    detectTapGestures(onPress = {
-                        showAddDialog = true
-                        tryAwaitRelease()
-                    })
-                },
+                .pressClick { showAddDialog = true },
             contentAlignment = Alignment.Center
         ) {
             Text("+", fontSize = 32.sp, color = Color.White)
@@ -1885,8 +1925,7 @@ fun LibSortContent(
                 modifier = Modifier.weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                items(libs.size) { index ->
-                    val lib = libs[index]
+                itemsIndexed(libs, key = { _, lib -> lib.id }) { index, lib ->
                     Row(
                         Modifier.fillMaxWidth().height(48.dp)
                             .background(if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000), RoundedCornerShape(8.dp))
@@ -1906,7 +1945,7 @@ fun LibSortContent(
                                 "↑",
                                 fontSize = 20.sp,
                                 color = GomeTheme.Accent,
-                                modifier = Modifier.clickable {
+                                modifier = Modifier.tapClick {
                                     libs = libs.toMutableList().also {
                                         val tmp = it[index]
                                         it[index] = it[index - 1]
@@ -1921,7 +1960,7 @@ fun LibSortContent(
                                 "↓",
                                 fontSize = 20.sp,
                                 color = GomeTheme.Accent,
-                                modifier = Modifier.clickable {
+                                modifier = Modifier.tapClick {
                                     libs = libs.toMutableList().also {
                                         val tmp = it[index]
                                         it[index] = it[index + 1]
@@ -1939,7 +1978,7 @@ fun LibSortContent(
                     "取消",
                     fontSize = 16.sp,
                     color = GomeTheme.DialogSubText,
-                    modifier = Modifier.clickable { onDismiss() }.padding(8.dp)
+                    modifier = Modifier.tapClick { onDismiss() }.padding(8.dp)
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
@@ -1947,7 +1986,7 @@ fun LibSortContent(
                     fontSize = 16.sp,
                     color = GomeTheme.Accent,
                     fontWeight = FontWeight.Bold,
-                    modifier = Modifier.clickable {
+                    modifier = Modifier.tapClick {
                         saveOrder()
                         onDismiss()
                     }.padding(8.dp)
@@ -1995,7 +2034,7 @@ fun ServerPopupContent(
                 Modifier.fillMaxWidth().height(40.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000))
-                    .clickable { onSortClick() }
+                    .tapClick { onSortClick() }
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -2044,6 +2083,7 @@ fun ServerPopupContent(
                         lastUsed = stat.lastUsed,
                         isCurrent = isCurrent,
                         onClick = {
+                            if (System.currentTimeMillis() - reorderState.lastDragEndMs < 350) return@ServerCard
                             if (switching) return@ServerCard
                             val isSame = server.host == Prefs.host &&
                                 server.port == Prefs.port &&
@@ -2066,7 +2106,6 @@ fun ServerPopupContent(
                                 }
                             }
                         },
-                        onAvatarClick = {},
                         compact = true
                     )
                 }
@@ -2077,7 +2116,7 @@ fun ServerPopupContent(
                 Modifier.width(88.dp).height(26.dp).align(Alignment.CenterHorizontally)
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000))
-                    .clickable { onDismiss() },
+                    .tapClick { onDismiss() },
                 contentAlignment = Alignment.Center
             ) {
                 Text("取消", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText)
@@ -2095,7 +2134,7 @@ private fun ServerCard(
     lastUsed: Long,
     isCurrent: Boolean,
     onClick: () -> Unit,
-    onAvatarClick: () -> Unit,
+    onAvatarClick: (() -> Unit)? = null,
     compact: Boolean = false
 ) {
     // 卡片背景：对齐安卓 CardTintHelper——图标色（柔和浅色）为中心向四周的径向渐变→白色
@@ -2130,7 +2169,7 @@ private fun ServerCard(
                     else -> Modifier
                 }
             )
-            .clickable(onClick = onClick)
+            .tapClick(onClick)
             .padding(horizontal = if (compact) 10.dp else 8.dp, vertical = if (compact) 8.dp else 8.dp)
     ) {
         // 第一行：服务器名 + 状态点 + 圆形图标
@@ -2165,12 +2204,11 @@ private fun ServerCard(
                     .then(if (compact) Modifier.width(44.dp).height(28.dp) else Modifier.size(24.dp))
                     .clip(if (compact) RoundedCornerShape(8.dp) else androidx.compose.foundation.shape.CircleShape)
                     .background(Color.White)
-                    .pointerInput(server.key()) {
-                        detectTapGestures(onPress = {
-                            onAvatarClick()
-                            tryAwaitRelease()
-                        })
-                    },
+                    // 无编辑入口时（服务器弹窗）图标不装手势，点击落到卡片切换，
+                    // 不留点图标没反应的死区
+                    .then(
+                        if (onAvatarClick == null) Modifier else Modifier.pressClick { onAvatarClick() }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
                 ServerIcon(
@@ -2415,8 +2453,11 @@ private fun AddServerDialog(
                                 )
                             },
                             colors = themedFieldColors(),
-                            modifier = Modifier.fillMaxWidth().clickable { protocolExpanded = true }
+                            modifier = Modifier.fillMaxWidth()
                         )
+                        // 透明覆盖层接管整框点击：只读输入框自身会吞点击，
+                        // 挂在输入框 modifier 上的 clickable 点主体不开下拉
+                        Box(Modifier.matchParentSize().clickable { protocolExpanded = !protocolExpanded })
                         androidx.compose.material3.DropdownMenu(
                             expanded = protocolExpanded,
                             onDismissRequest = { protocolExpanded = false }
@@ -2589,8 +2630,9 @@ private fun BackupLineDialog(
                                 )
                             },
                             colors = themedFieldColors(),
-                            modifier = Modifier.fillMaxWidth().clickable { protoExpanded = true }
+                            modifier = Modifier.fillMaxWidth()
                         )
+                        Box(Modifier.matchParentSize().clickable { protoExpanded = !protoExpanded })
                         androidx.compose.material3.DropdownMenu(
                             expanded = protoExpanded,
                             onDismissRequest = { protoExpanded = false }
@@ -3703,7 +3745,7 @@ private fun CompactSettingsCard(
                 Modifier.size(34.dp)
                     .clip(CircleShape)
                     .background(if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000))
-                    .clickable { onClose() },
+                    .tapClick { onClose() },
                 contentAlignment = Alignment.Center
             ) {
                 Text("✕", fontSize = 15.sp, color = GomeTheme.DialogText)
@@ -3727,7 +3769,7 @@ private fun CompactSettingsCard(
                                 if (sel) (if (GomeTheme.glassDark) Color(0x2EFFFFFF) else Color(0x1A2F6FED))
                                 else Color.Transparent
                             )
-                            .clickable { onTabSelect(i) }
+                            .tapClick { onTabSelect(i) }
                             .padding(vertical = 8.dp),
                         horizontalAlignment = Alignment.CenterHorizontally
                     ) {
@@ -3808,7 +3850,16 @@ private fun CompactSettingRow(
 ) {
     Row(
         Modifier.fillMaxWidth()
-            .then(if (onClick != null) Modifier.clickable { onClick() } else Modifier)
+            // 开关行点整行切换（旧版只有开关本身可点，点标题没反应）；
+            // 点开关时开关消费松手，整行 tap 取消，不会双重切换
+            .then(
+                when {
+                    onClick != null -> Modifier.tapClick { onClick() }
+                    checked != null && onCheckedChange != null ->
+                        Modifier.tapClick { onCheckedChange(!checked) }
+                    else -> Modifier
+                }
+            )
             .padding(vertical = 11.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
@@ -3886,16 +3937,17 @@ private fun CompactServerTab(
                         )
                         .clip(RoundedCornerShape(14.dp))
                         .background(if (isCurrent) Color(0xFFEAF3FF) else Color.White)
-                        // 单击切换、长按上下拖动排序（编辑点右侧›）
-                        .clickable {
-                            if (switching) return@clickable
+                        // 单击切换、长按上下拖动排序（编辑点右侧›）；松手触发，拖动刚结束的误触挡掉
+                        .tapClick {
+                            if (System.currentTimeMillis() - reorderState.lastDragEndMs < 350) return@tapClick
+                            if (switching) return@tapClick
                             val isSame = server.host == Prefs.host &&
                                 server.port == Prefs.port &&
                                 server.path == Prefs.path &&
                                 server.username == Prefs.username
                             if (isSame && Prefs.isLoggedIn()) {
                                 onServerSelected()
-                                return@clickable
+                                return@tapClick
                             }
                             switching = true
                             scope.launch {
@@ -3930,12 +3982,7 @@ private fun CompactServerTab(
                     // 编辑入口（编辑弹窗内含删除/备用线路/改密码/换图标）。
                     // 按下即触发，点一下进编辑。
                     Box(
-                        Modifier.size(32.dp).pointerInput(server.key()) {
-                            detectTapGestures(onPress = {
-                                serverToEdit = server
-                                tryAwaitRelease()
-                            })
-                        },
+                        Modifier.size(32.dp).pressClick { serverToEdit = server },
                         contentAlignment = Alignment.Center
                     ) {
                         Text("›", fontSize = 20.sp, color = GomeTheme.DialogSubText)
@@ -3951,12 +3998,7 @@ private fun CompactServerTab(
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.White)
                     .border(1.dp, Color(0xFFB9C6D8), RoundedCornerShape(12.dp))
-                    .pointerInput(Unit) {
-                        detectTapGestures(onPress = {
-                            showAddDialog = true
-                            tryAwaitRelease()
-                        })
-                    },
+                    .pressClick { showAddDialog = true },
                 contentAlignment = Alignment.Center
             ) {
                 Text("＋  添加服务器", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText)
@@ -3997,7 +4039,7 @@ private fun CompactServerTab(
                 fontSize = 15.sp,
                 fontWeight = FontWeight.Bold,
                 color = Color(0xFFFF453A),
-                modifier = Modifier.clickable { onLogout() }.padding(vertical = 16.dp)
+                modifier = Modifier.tapClick { onLogout() }.padding(vertical = 16.dp)
             )
         }
     }
@@ -4100,7 +4142,13 @@ private fun SettingRowVector(
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier.fillMaxWidth().height(68.dp)
-                .clickable(enabled = onClick != null) { onClick?.invoke() }
+                .then(
+                    when {
+                        onClick == null -> Modifier
+                        LocalGlassCard.current -> Modifier.tapClick { onClick.invoke() }
+                        else -> Modifier.clickable { onClick.invoke() }
+                    }
+                )
                 .padding(horizontal = 16.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -4224,7 +4272,7 @@ private fun SettingCacheDialog(
             Text("缓存", fontSize = 18.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp))
             Row(
-                Modifier.fillMaxWidth().height(48.dp),
+                Modifier.fillMaxWidth().height(48.dp).clickable { enabled = !enabled },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("启用缓存", fontSize = 16.sp, color = GomeTheme.DialogText, modifier = Modifier.weight(1f))
@@ -4333,7 +4381,11 @@ private fun SettingDanmakuDialog(
                 color = GomeTheme.DialogText,
                 modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp))
             Row(
-                Modifier.fillMaxWidth().height(48.dp),
+                Modifier.fillMaxWidth().height(48.dp).clickable {
+                    enabled = !enabled
+                    prefs.danmakuEnabled = enabled
+                    if (enabled) prefs.danmakuDisabled = false
+                },
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text("启用弹幕", fontSize = 16.sp, color = GomeTheme.DialogText, modifier = Modifier.weight(1f))

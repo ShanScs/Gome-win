@@ -10,6 +10,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpOrDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -36,6 +37,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -44,6 +46,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -96,6 +99,8 @@ fun FrostedCardSurface(
     // 避免继承 LocalBackdrop 后在 Dialog 窗口里错位渲染整屏副本
     useBackdrop: Boolean = false,
     dimmed: Boolean = false,
+    // 关闭动画期间不可点：滑出中的卡片按钮不能再触发，点按也不穿到下层
+    interactive: Boolean = true,
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(corner)
@@ -112,6 +117,8 @@ fun FrostedCardSurface(
     CompositionLocalProvider(LocalGlassCard provides true) {
         Box(
             modifier = modifier
+                // 父卡变暗/关闭动画期间键盘也不能 Tab 进去触发按钮
+                .focusProperties { canFocus = interactive && !dimmed }
                 .shadow(24.dp, shape)
                 .clip(shape)
                 .then(
@@ -121,13 +128,19 @@ fun FrostedCardSurface(
                     ) else Modifier
                 )
                 .border(1.dp, GomeTheme.GlassStroke, shape)
-                // 只吞没被子控件消费的点击（防穿透到遮罩关卡），不跟子控件抢点击：
-                // 父级 clickable 会和卡内分类/按钮的 clickable 竞争，导致卡内点不动
+                // 只吞按下/松开（防穿透到遮罩关卡），不跟子控件抢点击：
+                // Main 阶段子控件先于父级，卡内按钮先消费；表面随后吞剩余，
+                // 赶在遮罩（同为 Main、层级更浅）之前。旧 Final 阶段在所有
+                // Main 之后，点卡片空白/未消费处会先穿透遮罩把卡关掉。
+                // 移动/滚轮不吞：卡内列表滚动、拖动排序、文本选择照常，
+                // 表面全吞会跟子控件的拖动手势抢事件。
                 .pointerInput(Unit) {
                     awaitPointerEventScope {
                         while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Final)
-                            event.changes.forEach { if (!it.isConsumed) it.consume() }
+                            val event = awaitPointerEvent(PointerEventPass.Main)
+                            event.changes.forEach {
+                                if (!it.isConsumed && it.changedToUpOrDown()) it.consume()
+                            }
                         }
                     }
                 }
@@ -147,9 +160,22 @@ fun FrostedCardSurface(
                 )
             )
             content()
-            // 叠卡时父卡后退变暗（只暗卡片本身，不压暗整个背景）
-            if (dimmed) {
-                Box(Modifier.matchParentSize().background(Color(0x33000000)))
+            // 叠卡时父卡后退变暗（只暗卡片本身，不压暗整个背景）；
+            // 变暗层同时吞点击，父卡按钮在二级卡打开时不可点（防穿透误触）。
+            // 关闭动画期间同理只吞不暗，滑出中的按钮不可再触发。
+            if (dimmed || !interactive) {
+                Box(
+                    Modifier.matchParentSize()
+                        .then(if (dimmed) Modifier.background(Color(0x33000000)) else Modifier)
+                        .pointerInput(Unit) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    val event = awaitPointerEvent(PointerEventPass.Main)
+                                    event.changes.forEach { it.consume() }
+                                }
+                            }
+                        }
+                )
             }
         }
     }
@@ -175,15 +201,31 @@ fun FrostedOverlayCard(
     dimmed: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    // 透明点击层：顶栏下方整片，点空白关闭；不压暗背景（压暗会在顶栏下方形成横贯接缝线），磨砂只在卡片本身
-    if (visible) {
+    // 透明点击层：顶栏下方整片，点空白关闭；不压暗背景（压暗会在顶栏下方形成横贯接缝线），磨砂只在卡片本身。
+    // 关闭动画期间遮罩保留只吞点击：旧版 visible=false 遮罩立刻消失，
+    // 滑出 220ms 内点背景会穿透触发首页卡片。
+    var scrimPresent by remember { mutableStateOf(false) }
+    val scrimInteraction = remember { MutableInteractionSource() }
+    LaunchedEffect(visible) {
+        if (visible) scrimPresent = true
+        else { kotlinx.coroutines.delay(240); scrimPresent = false }
+    }
+    if (scrimPresent) {
         Box(
             Modifier.fillMaxSize()
                 .padding(top = topBarHeight)
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
+                .then(
+                    if (visible) Modifier.clickable(
+                        interactionSource = scrimInteraction,
+                        indication = null,
+                        onClick = onDismiss
+                    ) else Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+                            }
+                        }
+                    }
                 )
         )
     }
@@ -202,6 +244,7 @@ fun FrostedOverlayCard(
         Box(
             Modifier.fillMaxSize()
                 .padding(start = 16.dp, top = topBarHeight + 8.dp, bottom = 72.dp, end = 16.dp)
+                .focusProperties { canFocus = visible }
                 .focusRequester(focusRequester)
                 .focusable()
                 .onPreviewKeyEvent { event ->
@@ -214,6 +257,7 @@ fun FrostedOverlayCard(
             FrostedCardSurface(
                 useBackdrop = true,
                 dimmed = dimmed,
+                interactive = visible,
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .width(cardWidth)
@@ -326,18 +370,33 @@ fun GlassDialogHostLayer(
 ) {
     val entries = host.entries.toList()
     if (entries.isEmpty()) return
-    val topId = entries.lastOrNull { !it.closing }?.id
+    // 关闭中的最上层仍是最上层：旧版排除 closing 后父卡立刻变可点，
+    // 子卡滑出期间点父卡按钮/空白会误触或连关两层
+    val topId = entries.lastOrNull()?.id
     entries.forEachIndexed { index, entry ->
+      // 每层以 entry.id 为 key：remember/动画/焦点状态跟层走，
+      // 上层关闭移除后下层不继承上层的槽位状态
+      key(entry.id) {
         val isTop = entry.id == topId
-        // 透明点击层（顶栏下方）：只有最上层可点空白关闭
-        if (isTop && !entry.closing) {
+        val scrimInteraction = remember(entry.id) { MutableInteractionSource() }
+        // 透明点击层（顶栏下方）：只有最上层可点空白关闭；
+        // 关闭动画期间只吞点击，不穿透到父卡/背景，也不连关父层
+        if (isTop) {
             Box(
                 Modifier.fillMaxSize()
                     .padding(top = topBarHeight)
-                    .clickable(
-                        interactionSource = remember(entry.id) { MutableInteractionSource() },
-                        indication = null,
-                        onClick = { entry.onDismiss() }
+                    .then(
+                        if (!entry.closing) Modifier.clickable(
+                            interactionSource = scrimInteraction,
+                            indication = null,
+                            onClick = { entry.onDismiss() }
+                        ) else Modifier.pointerInput(entry.id) {
+                            awaitPointerEventScope {
+                                while (true) {
+                                    awaitPointerEvent(PointerEventPass.Main).changes.forEach { it.consume() }
+                                }
+                            }
+                        }
                     )
             )
         }
@@ -362,6 +421,7 @@ fun GlassDialogHostLayer(
             Box(
                 Modifier.fillMaxSize()
                     .padding(start = 16.dp, top = topBarHeight + 8.dp, bottom = 72.dp, end = 16.dp)
+                    .focusProperties { canFocus = isTop && !entry.closing }
                     .focusRequester(focusRequester)
                     .focusable()
                     .onPreviewKeyEvent { event ->
@@ -374,6 +434,7 @@ fun GlassDialogHostLayer(
                 FrostedCardSurface(
                     useBackdrop = true,
                     dimmed = !isTop,
+                    interactive = isTop && !entry.closing,
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .width(entry.width)
@@ -386,5 +447,6 @@ fun GlassDialogHostLayer(
                 }
             }
         }
+      }
     }
 }

@@ -366,6 +366,7 @@ class EpisodePanel(
         // Swing 事件不冒泡：点击监听加到行及其全部后代组件上（缩略图/徽标/标题都会截获事件）
         val rowClickListener = object : java.awt.event.MouseAdapter() {
             override fun mouseClicked(e: java.awt.event.MouseEvent) {
+                if (!SwingUtilities.isLeftMouseButton(e) || e.clickCount != 1) return
                 dismiss()
                 onSelect(ep, index)
             }

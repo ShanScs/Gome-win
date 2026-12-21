@@ -116,8 +116,8 @@ fun IconPickerDialog(
                             fontSize = 12.sp,
                             color = GomeTheme.Accent,
                             modifier = Modifier
-                                .padding(8.dp)
                                 .clickable { reloadKey++ }
+                                .padding(8.dp)
                         )
                     }
                 } else {
@@ -154,14 +154,14 @@ fun IconPickerDialog(
                     color = androidx.compose.ui.graphics.Color(0xFFFF3B30),
                     modifier = Modifier
                         .align(Alignment.CenterHorizontally)
-                        // padding 在 clickable 之前：padding 区域也要可点
-                        .padding(8.dp)
+                        // clickable 在 padding 之前：padding 区域也要可点
                         .clickable {
                             try {
                                 Prefs.setCustomIconUrl(serverKey, "")
                             } catch (_: Exception) {}
                             onPicked("")
                         }
+                        .padding(8.dp)
                 )
             }
     }

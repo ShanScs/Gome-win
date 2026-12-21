@@ -134,6 +134,7 @@ object PlayerGlassCard {
             if (row.enabled) {
                 val click = object : MouseAdapter() {
                     override fun mouseClicked(e: MouseEvent) {
+                        if (!SwingUtilities.isLeftMouseButton(e) || e.clickCount != 1) return
                         dismiss()
                         row.action()
                     }
