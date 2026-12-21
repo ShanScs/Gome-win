@@ -646,7 +646,7 @@ object EmbyImageLoader {
                     src,
                     org.jetbrains.skia.Rect.makeWH(src.width.toFloat(), src.height.toFloat()),
                     org.jetbrains.skia.Rect.makeWH(capW.toFloat(), dstH.toFloat()),
-                    org.jetbrains.skia.SamplingMode(
+                    org.jetbrains.skia.FilterMipmap(
                         org.jetbrains.skia.FilterMode.LINEAR,
                         org.jetbrains.skia.MipmapMode.LINEAR
                     ),

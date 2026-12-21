@@ -255,6 +255,17 @@ object Prefs {
         }
     }
 
+    /** 保存拖动排序后的服务器顺序；拖动期间增删的条目按现存列表合并，不丢条目 */
+    fun reorderServers(ordered: List<ServerEntry>) {
+        synchronized(rmwLock) {
+            val current = getServers()
+            val byKey = current.associateBy { it.key() }
+            val merged = ordered.mapNotNull { byKey[it.key()] }.toMutableList()
+            current.forEach { if (merged.none { m -> m.key() == it.key() }) merged.add(it) }
+            saveServers(merged)
+        }
+    }
+
     /** 当前正在用的服务器 key（统一走 normalizeServerKey，P1-E16） */
     fun currentServerKey(): String =
         normalizeServerKey(host, port, path, username)

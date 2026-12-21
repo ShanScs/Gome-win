@@ -4,7 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.graphics.graphicsLayer
@@ -50,6 +50,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.zIndex
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
@@ -1449,6 +1452,68 @@ private suspend fun trySwitchServer(server: ServerEntry): String? {
     }
 }
 
+
+/** 服务器长按上下拖动排序状态：拖动中实时换位，松手由调用方保存顺序 */
+private class ServerReorderState {
+    var draggingKey by mutableStateOf<String?>(null)
+    var offsetY by mutableStateOf(0f)
+    var itemHeightPx by mutableStateOf(0)
+    var draggingIndex by mutableStateOf(-1)
+}
+
+@Composable
+private fun Modifier.serverReorderDrag(
+    state: ServerReorderState,
+    key: String,
+    index: Int,
+    itemCount: Int,
+    columns: Int = 1,
+    spacingPx: Float = 0f,
+    enabled: Boolean = true,
+    onMove: (from: Int, to: Int) -> Unit,
+    onDragEnd: () -> Unit
+): Modifier {
+    val curIndex by androidx.compose.runtime.rememberUpdatedState(index)
+    val curCount by androidx.compose.runtime.rememberUpdatedState(itemCount)
+    val curMove by androidx.compose.runtime.rememberUpdatedState(onMove)
+    val curEnd by androidx.compose.runtime.rememberUpdatedState(onDragEnd)
+    val density = LocalDensity.current.density
+    val dragging = state.draggingKey == key
+    return this
+        .onSizeChanged { if (state.draggingKey == null || dragging) state.itemHeightPx = it.height }
+        .zIndex(if (dragging) 1f else 0f)
+        .graphicsLayer {
+            translationY = if (dragging) state.offsetY else 0f
+            if (dragging) { scaleX = 1.02f; scaleY = 1.02f; shadowElevation = 8f }
+        }
+        .then(
+            if (!enabled) Modifier else Modifier.pointerInput(key) {
+                detectDragGesturesAfterLongPress(
+                    onDragStart = { state.draggingKey = key; state.offsetY = 0f; state.draggingIndex = curIndex; state.itemHeightPx = size.height },
+                    onDragEnd = { state.draggingKey = null; state.offsetY = 0f; curEnd() },
+                    onDragCancel = { state.draggingKey = null; state.offsetY = 0f; curEnd() },
+                    onDrag = { change, dragAmount ->
+                        change.consume()
+                        state.offsetY += dragAmount.y
+                        val step = state.itemHeightPx + spacingPx * density
+                        if (step > 0f) {
+                            while (state.offsetY > step / 2 && state.draggingIndex + columns < curCount) {
+                                curMove(state.draggingIndex, state.draggingIndex + columns)
+                                state.draggingIndex += columns
+                                state.offsetY -= step
+                            }
+                            while (state.offsetY < -step / 2 && state.draggingIndex - columns >= 0) {
+                                curMove(state.draggingIndex, state.draggingIndex - columns)
+                                state.draggingIndex -= columns
+                                state.offsetY += step
+                            }
+                        }
+                    }
+                )
+            }
+        )
+}
+
 /**
  * 资源库页：服务器卡片网格 + 短剧入口 + 添加。
  * 对齐 Android activity_resource.xml：28sp标题+锁/更多按钮+搜索框+双列卡片+右下角FAB。
@@ -1477,6 +1542,7 @@ private fun ServerCardsGrid(
     var serverToDelete by remember { mutableStateOf<ServerEntry?>(null) }
     // 编辑服务器状态
     var serverToEdit by remember { mutableStateOf<ServerEntry?>(null) }
+    val reorderState = remember { ServerReorderState() }
 
     fun refresh() { servers = Prefs.getServers() }
 
@@ -1578,10 +1644,22 @@ private fun ServerCardsGrid(
                     )
                 ) {
                     // 服务器卡片
-                    itemsIndexed(filtered, key = { index, server -> "${server.key()}#$index" }) { _, server ->
+                    itemsIndexed(filtered, key = { _, server -> server.key() }) { index, server ->
                         val stat = Prefs.getServerStats()[server.key()] ?: Prefs.ServerStat()
                         val isCurrent = Prefs.serverName == server.name
                         ServerCard(
+                            modifier = Modifier.serverReorderDrag(
+                                state = reorderState,
+                                key = server.key(),
+                                index = index,
+                                itemCount = filtered.size,
+                                columns = if (compact) 1 else 4,
+                                enabled = searchQuery.isBlank(),
+                                onMove = { from, to ->
+                                    servers = servers.toMutableList().apply { add(to, removeAt(from)) }
+                                },
+                                onDragEnd = { Prefs.reorderServers(servers); refresh() }
+                            ),
                             server = server,
                             movies = stat.movies,
                             series = stat.series,
@@ -1609,9 +1687,6 @@ private fun ServerCardsGrid(
                                     }
                                 }
                             },
-                            onLongClick = {
-                                serverToEdit = server
-                            },
                             onAvatarClick = {
                                 serverToEdit = server
                             }
@@ -1629,7 +1704,13 @@ private fun ServerCardsGrid(
                 .clip(androidx.compose.foundation.shape.CircleShape)
                 // 渐变深色态 Accent 为白色，白底白字看不见（同 408 重试按钮），改原版蓝底
                 .background(if (GomeTheme.gradient && !GomeTheme.gradientLight) Color(0xFF2F6FED) else GomeTheme.Accent)
-                .clickable { showAddDialog = true },
+                // 按下即触发，同设置页添加按钮，首点不被吞
+                .pointerInput(Unit) {
+                    detectTapGestures(onPress = {
+                        showAddDialog = true
+                        tryAwaitRelease()
+                    })
+                },
             contentAlignment = Alignment.Center
         ) {
             Text("+", fontSize = 32.sp, color = Color.White)
@@ -1897,6 +1978,7 @@ fun ServerPopupContent(
     val scope = androidx.compose.runtime.rememberCoroutineScope()
     var switching by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     var servers by remember { mutableStateOf(Prefs.getServers()) }
+    val reorderState = remember { ServerReorderState() }
     // 切换服务器失败提示
     var switchError by remember { mutableStateOf<String?>(null) }
 
@@ -1941,10 +2023,21 @@ fun ServerPopupContent(
                 modifier = Modifier.weight(1f, fill = false),
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {
-                itemsIndexed(servers, key = { index, server -> "${server.key()}#$index" }) { _, server ->
+                itemsIndexed(servers, key = { _, server -> server.key() }) { index, server ->
                     val isCurrent = Prefs.serverName == server.name
                     val stat = Prefs.getServerStats()[server.key()] ?: Prefs.ServerStat()
                     ServerCard(
+                        modifier = Modifier.serverReorderDrag(
+                            state = reorderState,
+                            key = server.key(),
+                            index = index,
+                            itemCount = servers.size,
+                            spacingPx = 4f,
+                            onMove = { from, to ->
+                                servers = servers.toMutableList().apply { add(to, removeAt(from)) }
+                            },
+                            onDragEnd = { Prefs.reorderServers(servers); servers = Prefs.getServers() }
+                        ),
                         server = server,
                         movies = stat.movies,
                         series = stat.series,
@@ -1973,7 +2066,6 @@ fun ServerPopupContent(
                                 }
                             }
                         },
-                        onLongClick = {},
                         onAvatarClick = {},
                         compact = true
                     )
@@ -1996,13 +2088,13 @@ fun ServerPopupContent(
 @OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
 @Composable
 private fun ServerCard(
+    modifier: Modifier = Modifier,
     server: ServerEntry,
     movies: Int,
     series: Int,
     lastUsed: Long,
     isCurrent: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
     onAvatarClick: () -> Unit,
     compact: Boolean = false
 ) {
@@ -2015,7 +2107,7 @@ private fun ServerCard(
     // 对齐 Android item_server_card.xml：24dp圆角，1dp阴影，7dp边距，10dp内边距
     // 宽高比 1.84:1（对齐安卓 ASPECT_W_H）
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .then(if (compact) Modifier else Modifier.aspectRatio(1.84f))
             .padding(4.dp)
@@ -2038,7 +2130,7 @@ private fun ServerCard(
                     else -> Modifier
                 }
             )
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .clickable(onClick = onClick)
             .padding(horizontal = if (compact) 10.dp else 8.dp, vertical = if (compact) 8.dp else 8.dp)
     ) {
         // 第一行：服务器名 + 状态点 + 圆形图标
@@ -2066,15 +2158,18 @@ private fun ServerCard(
                         if (isCurrent) Color(0xFF34C759) else Color(0xFFCCCCCC)
                     )
             )
-            // 服务器图标 32dp 圆形：点击进编辑（用 pointerInput 避免跟卡片 combinedClickable 冲突）
+            // 服务器图标：按下即进编辑，不等松手、不被卡片长按拖动判定吞首点
             Box(
                 modifier = Modifier
                     .padding(start = 8.dp)
                     .then(if (compact) Modifier.width(44.dp).height(28.dp) else Modifier.size(24.dp))
                     .clip(if (compact) RoundedCornerShape(8.dp) else androidx.compose.foundation.shape.CircleShape)
                     .background(Color.White)
-                    .pointerInput(Unit) {
-                        detectTapGestures(onTap = { onAvatarClick() })
+                    .pointerInput(server.key()) {
+                        detectTapGestures(onPress = {
+                            onAvatarClick()
+                            tryAwaitRelease()
+                        })
                     },
                 contentAlignment = Alignment.Center
             ) {
@@ -3752,6 +3847,7 @@ private fun CompactServerTab(
     var switchError by remember { mutableStateOf<String?>(null) }
     var showAddDialog by remember { mutableStateOf(false) }
     var serverToEdit by remember { mutableStateOf<ServerEntry?>(null) }
+    val reorderState = remember { ServerReorderState() }
     var showSetPin by remember { mutableStateOf(false) }
     var showVerifyPin by remember { mutableStateOf(false) }
     var showLockManage by remember { mutableStateOf(false) }
@@ -3773,34 +3869,42 @@ private fun CompactServerTab(
                 )
             }
         }
-        itemsIndexed(servers, key = { index, server -> "${server.key()}#$index" }) { _, server ->
+        itemsIndexed(servers, key = { _, server -> server.key() }) { index, server ->
             val isCurrent = Prefs.serverName == server.name
             Column {
                 Row(
                     Modifier.fillMaxWidth().padding(vertical = 2.dp)
+                        .serverReorderDrag(
+                            state = reorderState,
+                            key = server.key(),
+                            index = index,
+                            itemCount = servers.size,
+                            onMove = { from, to ->
+                                servers = servers.toMutableList().apply { add(to, removeAt(from)) }
+                            },
+                            onDragEnd = { Prefs.reorderServers(servers); refresh() }
+                        )
                         .clip(RoundedCornerShape(14.dp))
                         .background(if (isCurrent) Color(0xFFEAF3FF) else Color.White)
-                        .combinedClickable(
-                            onClick = {
-                                if (switching) return@combinedClickable
-                                val isSame = server.host == Prefs.host &&
-                                    server.port == Prefs.port &&
-                                    server.path == Prefs.path &&
-                                    server.username == Prefs.username
-                                if (isSame && Prefs.isLoggedIn()) {
-                                    onServerSelected()
-                                    return@combinedClickable
-                                }
-                                switching = true
-                                scope.launch {
-                                    val errMsg = trySwitchServer(server)
-                                    switching = false
-                                    if (errMsg == null) onServerSelected()
-                                    else switchError = "切换失败：$errMsg"
-                                }
-                            },
-                            onLongClick = { serverToEdit = server }
-                        )
+                        // 单击切换、长按上下拖动排序（编辑点右侧›）
+                        .clickable {
+                            if (switching) return@clickable
+                            val isSame = server.host == Prefs.host &&
+                                server.port == Prefs.port &&
+                                server.path == Prefs.path &&
+                                server.username == Prefs.username
+                            if (isSame && Prefs.isLoggedIn()) {
+                                onServerSelected()
+                                return@clickable
+                            }
+                            switching = true
+                            scope.launch {
+                                val errMsg = trySwitchServer(server)
+                                switching = false
+                                if (errMsg == null) onServerSelected()
+                                else switchError = "切换失败：$errMsg"
+                            }
+                        }
                         .padding(horizontal = 12.dp, vertical = 8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -3824,9 +3928,7 @@ private fun CompactServerTab(
                         }
                     }
                     // 编辑入口（编辑弹窗内含删除/备用线路/改密码/换图标）。
-                    // 按下即触发：嵌在行 combinedClickable 里的 clickable 首点会被
-                    // 长按判定/焦点吞掉，要点2下；pointerInput onPress 一下就行
-                    // （同 ServerCard 头像的做法）。
+                    // 按下即触发，点一下进编辑。
                     Box(
                         Modifier.size(32.dp).pointerInput(server.key()) {
                             detectTapGestures(onPress = {
