@@ -527,57 +527,6 @@ private fun rememberScrollFadeProgress(listState: androidx.compose.foundation.la
     return progress
 }
 
-/**
- * 首页渐变层（绘制隔离）：滚动淡出/换色/字色只在本层重组重画，
- * 不连带 HomeScreen 整页与 LazyColumn 每帧重组（paul 滚动卡顿/闪）。
- * 滚动中冻结轮播换色目标（淡出到浅灰照常），停滚才接受新海报色。
- * gradientTopColor 以 State 下发给轮播淡出层，在 draw 阶段读，不触发重组。
- */
-@Composable
-private fun HomeGradientLayer(
-    listState: androidx.compose.foundation.lazy.LazyListState,
-    bannerBg: androidx.compose.runtime.State<Int?>,
-    bannerBgDone: androidx.compose.runtime.State<Boolean>,
-    gradientTopColor: androidx.compose.runtime.MutableState<Color>,
-    modifier: Modifier = Modifier
-) {
-    val scrolling = listState.isScrollInProgress
-    // 必须在组合阶段读轮播色 State 订阅变化：538 只在 SideEffect 里读，
-    // SideEffect 的读不订阅，轮播每 5 秒换色没人触发本层重组，冻结值永远
-    // 是初始空值，渐变一直浅灰（2026-12-21 用户报渐变没了，日志取色正常）。
-    val liveBg = bannerBg.value
-    val liveDone = bannerBgDone.value
-    var frozenBg by remember { mutableStateOf<Int?>(null) }
-    var frozenDone by remember { mutableStateOf(false) }
-    // 停滚（含首次）接受最新海报色；滚动中保持冻结值不换色
-    androidx.compose.runtime.LaunchedEffect(liveBg, liveDone, scrolling) {
-        if (!scrolling) {
-            frozenBg = liveBg
-            frozenDone = liveDone
-        }
-    }
-    val homeGrad = if (frozenDone) frozenBg?.let { gradientBgColors(Color(it)) } ?: gradientGrayColors() else null
-    val animC1 by androidx.compose.animation.animateColorAsState(homeGrad?.first ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
-    val homeFade = rememberScrollFadeProgress(listState)
-    val textTarget = if (frozenDone && frozenBg == null) 1f
-        else if (!scrolling) (if (lightenToGray(animC1, homeFade).luminance() > 0.50f) 1f else 0f)
-        else ((lightenToGray(animC1, homeFade).luminance() - 0.38f) / 0.12f).coerceIn(0f, 1f)
-    val textT by androidx.compose.animation.core.animateFloatAsState(textTarget, androidx.compose.animation.core.tween(250), label = "homeTextT")
-    val bgC1 = lightenToGray(animC1, homeFade)
-    androidx.compose.runtime.SideEffect {
-        GomeTheme.updateGradientTextT(textT)
-        if (gradientTopColor.value != bgC1) gradientTopColor.value = bgC1
-    }
-    // 只画顶部 1000dp 渐变块，下面浅灰纯色底（底端同色无接缝）
-    Box(
-        modifier.fillMaxWidth().height(1000.dp)
-            .drawBehind {
-                drawRect(
-                    Brush.verticalGradient(0.0f to bgC1, 0.64f to bgC1, 1.0f to GradientBaseGray)
-                )
-            }
-    )
-}
 
 @Composable
 fun HomeScreen(
@@ -590,9 +539,8 @@ fun HomeScreen(
     // 主页数据只在第一次启动时后台加载一次，之后切回直接用缓存
     LaunchedEffect(Unit) { HomeDataCache.ensureLoaded() }
     // 渐变主题：主页背景跟当前轮播海报主色走（BannerCarousel 上报）
-    val bannerBg = remember { mutableStateOf<Int?>(null) }
-    val bannerBgDone = remember { mutableStateOf(false) }
-    val gradientTopColor = remember { mutableStateOf(GradientBaseGray) }
+    var bannerBg by remember { mutableStateOf<Int?>(null) }
+    var bannerBgDone by remember { mutableStateOf(false) }
     val libs = HomeDataCache.libs
     val libItems = HomeDataCache.libItems
     val resume = HomeDataCache.resume
@@ -615,9 +563,19 @@ fun HomeScreen(
                     (sorted + remaining).distinctBy { it.id }
                 }
             }
+            // 原渐变（538 隔离层/顶部块已撤）：主页背景 = 当前轮播海报主色渐变，
+            // 整页背景 0~0.9 纯顶部色、0.9~1 到下档色；黑白海报用浅灰底
+            val homeGrad = if (GomeTheme.gradient && bannerBgDone) bannerBg?.let { gradientBgColors(Color(it)) } ?: gradientGrayColors() else null
+            val animHomeC1 by androidx.compose.animation.animateColorAsState(homeGrad?.first ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
+            val animHomeC2 by androidx.compose.animation.animateColorAsState(homeGrad?.second ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
             val homeListState = listState ?: rememberLazyListState()
-            val lightBg = GradientBaseGray // 渐变主题APP底色浅灰(用户定), 滚动淡出到此
-            val homeBgModifier = Modifier.background(if (GomeTheme.gradient) lightBg else GomeTheme.Bg)
+            val homeFade = rememberScrollFadeProgress(homeListState)
+            val homeTextTarget = if (bannerBgDone && bannerBg == null) 1f else if (!homeListState.isScrollInProgress) (if (lightenToGray(animHomeC1, homeFade).luminance() > 0.50f) 1f else 0f) else ((lightenToGray(animHomeC1, homeFade).luminance() - 0.38f) / 0.12f).coerceIn(0f, 1f)
+            val homeTextT by androidx.compose.animation.core.animateFloatAsState(homeTextTarget, androidx.compose.animation.core.tween(250), label = "homeTextT")
+            androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(homeTextT) }
+            val bgHomeC1 = lightenToGray(animHomeC1, homeFade)
+            val bgHomeC2 = lightenToGray(animHomeC2, homeFade)
+            val homeBgModifier = if (GomeTheme.gradient) Modifier.background(Brush.verticalGradient(0.0f to bgHomeC1, 0.9f to bgHomeC1, 1.0f to bgHomeC2)) else Modifier.background(GomeTheme.Bg)
             // 预取：只预卡片图(maxWidth=400)提前解码进缓存，滚动不现解。
             // 轮播大图不全预取——12 张全下是启动卡死大头（见 BannerCarousel），
             // 轮播自己只判 800 小图 + 预当前/下一页。urls 作 effect key（结构相等），
@@ -643,16 +601,8 @@ fun HomeScreen(
                     EmbyImageLoader.load(u)
                 }
             }
-            Box(Modifier.fillMaxSize().then(homeBgModifier)) {
-            if (GomeTheme.gradient) HomeGradientLayer(
-                listState = homeListState,
-                bannerBg = bannerBg,
-                bannerBgDone = bannerBgDone,
-                gradientTopColor = gradientTopColor,
-                modifier = Modifier.align(Alignment.TopCenter)
-            )
             LazyColumn(
-            modifier = Modifier.fillMaxSize(),
+            modifier = Modifier.fillMaxSize().then(homeBgModifier),
             contentPadding = PaddingValues(bottom = 110.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
             state = homeListState
@@ -667,7 +617,7 @@ fun HomeScreen(
             if (bannerItems.isNotEmpty()) {
                 item(key = "home-banner", contentType = "banner") {
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        BannerCarousel(items = bannerItems, onItemClick = onItemClick, onBannerBgChange = { bannerBg.value = it; bannerBgDone.value = true }, gradientTopColor = gradientTopColor, scrollPaused = homeListState.isScrollInProgress)
+                        BannerCarousel(items = bannerItems, onItemClick = onItemClick, onBannerBgChange = { bannerBg = it; bannerBgDone = true }, gradientTopColor = bgHomeC1)
                     }
                 }
             }
@@ -721,7 +671,6 @@ fun HomeScreen(
                         }
                     }
                 }
-            }
             }
         }
         }
@@ -919,9 +868,7 @@ private fun BannerCarousel(
     onItemClick: (UiMediaItem) -> Unit,
     // 渐变主题：当前页海报主色上报给主页背景；渐变时轮播底边淡出到的目标色
     onBannerBgChange: (Int?) -> Unit = {},
-    gradientTopColor: androidx.compose.runtime.State<Color> = androidx.compose.runtime.mutableStateOf(Color.Transparent),
-    // 538：首页滚动中暂停自动轮播和换色，停滚后 effect 重跑补上
-    scrollPaused: Boolean = false
+    gradientTopColor: Color = Color.Transparent
 ) {
     if (items.isEmpty()) return
     // 轮播只上横图（用户规矩）：Thumb/Backdrop 里有横板海报/横板剧照才上；
@@ -984,8 +931,7 @@ private fun BannerCarousel(
     // 渐变主题：当前页变化时取该页海报主色，上报给主页背景
     // 用 targetPage 而非 currentPage：翻页动画一开始就报目标页主色，
     // 等 currentPage 过半才报的话背景比海报慢半拍；主色已预取时同步命中不走异步
-    androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, visibleItems, scrollPaused) {
-        if (scrollPaused) return@LaunchedEffect
+    androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, visibleItems) {
         val item = visibleItems.getOrNull(pagerState.targetPage)
         val urls = if (item == null) emptyList() else listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
         val cached = EmbyImageLoader.cachedFirstBg(urls, landscapeOnly = true)
@@ -1017,11 +963,10 @@ private fun BannerCarousel(
     }
     // 自动轮播：每 5 秒切换；可见列表判定期间会陆续变长，用 updatedState 读最新页数
     val visibleCount by androidx.compose.runtime.rememberUpdatedState(visibleItems.size)
-    val scrollPausedState by androidx.compose.runtime.rememberUpdatedState(scrollPaused)
     androidx.compose.runtime.LaunchedEffect(pagerState) {
         while (true) {
             kotlinx.coroutines.delay(5000)
-            if (!autoPaused && !scrollPausedState && visibleCount > 1) {
+            if (!autoPaused && visibleCount > 1) {
                 val next = (pagerState.currentPage + 1) % visibleCount
                 pagerState.animateScrollToPage(next)
             }
@@ -1075,7 +1020,7 @@ private fun BannerCarousel(
                     modifier = Modifier
                         .fillMaxSize()
                         .drawBehind {
-                            val target = if (GomeTheme.gradient) gradientTopColor.value else GomeTheme.Bg
+                            val target = if (GomeTheme.gradient) gradientTopColor else GomeTheme.Bg
                             drawRect(
                                 Brush.verticalGradient(
                                     0.60f to target.copy(alpha = 0f),
@@ -5112,7 +5057,6 @@ fun DetailScreen(
 
             Box(
                 Modifier.fillMaxSize().then(
-                    // 顶部色保持到 70% 再压暗：与主页同理，头图底边（640dp）处背景已暗过淡出目标色会留横线
                     if (GomeTheme.gradient) Modifier.background(Brush.verticalGradient(0.0f to bgDetailC1, 0.9f to bgDetailC1, 1.0f to bgDetailC2)) else Modifier.background(GomeTheme.Bg)
                 )
             ) {
