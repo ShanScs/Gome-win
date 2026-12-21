@@ -7,7 +7,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGesturesAfterLongPress
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
-import androidx.compose.ui.input.pointer.PointerButton
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -1472,13 +1471,25 @@ private suspend fun trySwitchServer(server: ServerEntry): String? {
 private fun Modifier.tapClick(onClick: () -> Unit): Modifier {
     val curClick by androidx.compose.runtime.rememberUpdatedState(onClick)
     return this.pointerInput(Unit) {
+        // awaitFirstDown/waitForUpOrCancellation/currentEvent 是
+        // AwaitPointerEventScope 的成员/扩展，必须套 awaitPointerEventScope，
+        // 直接写在 pointerInput（PointerInputScope）里编译不过（540 CI 已证）。
         // 只认主键：detectTapGestures 右键/中键松手也会触发，
-        // 右键点服务器卡会误切换、右键点取消会误关卡
-        while (true) {
-            awaitFirstDown(requireUnconsumed = false)
-            val primary = currentEvent.button == PointerButton.Primary
-            val up = waitForUpOrCancellation()
-            if (primary && up != null) curClick()
+        // 右键点服务器卡会误切换、右键点取消会误关卡。
+        // PointerEvent 只有 buttons 状态、没有 button 属性（540 复查核实）。
+        awaitPointerEventScope {
+            while (true) {
+                awaitFirstDown(requireUnconsumed = false)
+                val buttons = currentEvent.buttons
+                val primary = buttons.isPrimaryPressed &&
+                    !buttons.isSecondaryPressed && !buttons.isTertiaryPressed
+                val up = waitForUpOrCancellation()
+                if (primary && up != null) {
+                    // 消费松手：嵌套行/父行 tap 不连带触发（子控件已消费时 up 为 null）
+                    up.consume()
+                    curClick()
+                }
+            }
         }
     }
 }
@@ -1488,10 +1499,22 @@ private fun Modifier.tapClick(onClick: () -> Unit): Modifier {
 private fun Modifier.pressClick(onClick: () -> Unit): Modifier {
     val curClick by androidx.compose.runtime.rememberUpdatedState(onClick)
     return this.pointerInput(Unit) {
-        while (true) {
-            awaitFirstDown(requireUnconsumed = false)
-            if (currentEvent.button == PointerButton.Primary) curClick()
-            waitForUpOrCancellation()
+        awaitPointerEventScope {
+            while (true) {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                val buttons = currentEvent.buttons
+                if (buttons.isPrimaryPressed &&
+                    !buttons.isSecondaryPressed && !buttons.isTertiaryPressed
+                ) {
+                    // 消费按下+松手：父行 tap 的 waitForUpOrCancellation 拿到 null，
+                    // 点编辑›/头像不连带切换服务器（旧 detectTapGestures 同样消费）
+                    down.consume()
+                    curClick()
+                    waitForUpOrCancellation()?.consume()
+                } else {
+                    waitForUpOrCancellation()
+                }
+            }
         }
     }
 }

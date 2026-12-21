@@ -10,7 +10,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToUpOrDown
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -139,7 +138,9 @@ fun FrostedCardSurface(
                         while (true) {
                             val event = awaitPointerEvent(PointerEventPass.Main)
                             event.changes.forEach {
-                                if (!it.isConsumed && it.changedToUpOrDown()) it.consume()
+                                // pressed 与 previousPressed 不同即按下/松开
+                                // （Compose 无 changedToUpOrDown 扩展，540 CI 已证）
+                                if (!it.isConsumed && it.pressed != it.previousPressed) it.consume()
                             }
                         }
                     }
