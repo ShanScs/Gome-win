@@ -51,6 +51,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -519,6 +520,53 @@ private fun rememberScrollFadeProgress(listState: androidx.compose.foundation.la
     return progress
 }
 
+/**
+ * 首页渐变层（绘制隔离）：滚动淡出/换色/字色只在本层重组重画，
+ * 不连带 HomeScreen 整页与 LazyColumn 每帧重组（paul 滚动卡顿/闪）。
+ * 滚动中冻结轮播换色目标（淡出到浅灰照常），停滚才接受新海报色。
+ * gradientTopColor 以 State 下发给轮播淡出层，在 draw 阶段读，不触发重组。
+ */
+@Composable
+private fun HomeGradientLayer(
+    listState: androidx.compose.foundation.lazy.LazyListState,
+    bannerBg: androidx.compose.runtime.State<Int?>,
+    bannerBgDone: androidx.compose.runtime.State<Boolean>,
+    gradientTopColor: androidx.compose.runtime.MutableState<Color>,
+    modifier: Modifier = Modifier
+) {
+    val scrolling = listState.isScrollInProgress
+    var frozenBg by remember { mutableStateOf<Int?>(null) }
+    var frozenDone by remember { mutableStateOf(false) }
+    // 停滚（含首次）接受最新海报色；滚动中保持冻结值不换色
+    androidx.compose.runtime.SideEffect {
+        if (!scrolling) {
+            if (frozenBg != bannerBg.value) frozenBg = bannerBg.value
+            if (frozenDone != bannerBgDone.value) frozenDone = bannerBgDone.value
+        }
+    }
+    val homeGrad = if (frozenDone) frozenBg?.let { gradientBgColors(Color(it)) } ?: gradientGrayColors() else null
+    val animC1 by androidx.compose.animation.animateColorAsState(homeGrad?.first ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
+    val homeFade = rememberScrollFadeProgress(listState)
+    val textTarget = if (frozenDone && frozenBg == null) 1f
+        else if (!scrolling) (if (lightenToGray(animC1, homeFade).luminance() > 0.50f) 1f else 0f)
+        else ((lightenToGray(animC1, homeFade).luminance() - 0.38f) / 0.12f).coerceIn(0f, 1f)
+    val textT by androidx.compose.animation.core.animateFloatAsState(textTarget, androidx.compose.animation.core.tween(250), label = "homeTextT")
+    val bgC1 = lightenToGray(animC1, homeFade)
+    androidx.compose.runtime.SideEffect {
+        GomeTheme.updateGradientTextT(textT)
+        if (gradientTopColor.value != bgC1) gradientTopColor.value = bgC1
+    }
+    // 只画顶部 1000dp 渐变块，下面浅灰纯色底（底端同色无接缝）
+    Box(
+        modifier.fillMaxWidth().height(1000.dp)
+            .drawBehind {
+                drawRect(
+                    Brush.verticalGradient(0.0f to bgC1, 0.64f to bgC1, 1.0f to GradientBaseGray)
+                )
+            }
+    )
+}
+
 @Composable
 fun HomeScreen(
     onItemClick: (UiMediaItem) -> Unit,
@@ -530,8 +578,9 @@ fun HomeScreen(
     // 主页数据只在第一次启动时后台加载一次，之后切回直接用缓存
     LaunchedEffect(Unit) { HomeDataCache.ensureLoaded() }
     // 渐变主题：主页背景跟当前轮播海报主色走（BannerCarousel 上报）
-    var bannerBg by remember { mutableStateOf<Int?>(null) }
-    var bannerBgDone by remember { mutableStateOf(false) }
+    val bannerBg = remember { mutableStateOf<Int?>(null) }
+    val bannerBgDone = remember { mutableStateOf(false) }
+    val gradientTopColor = remember { mutableStateOf(GradientBaseGray) }
     val libs = HomeDataCache.libs
     val libItems = HomeDataCache.libItems
     val resume = HomeDataCache.resume
@@ -546,43 +595,52 @@ fun HomeScreen(
             // libOrderVersion：Prefs.libOrder 不是 Compose 状态，排序保存后递增版本号触发重组
             val orderedLibs = remember(libs, libOrderVersion) {
                 val order = Prefs.libOrder.split(",").filter { it.isNotBlank() }
-                if (order.isEmpty()) libs!!
+                if (order.isEmpty()) libs!!.distinctBy { it.id }
                 else {
                     val libMap = libs!!.associateBy { it.id }
                     val sorted = order.mapNotNull { libMap[it] }
                     val remaining = libs!!.filter { it.id !in order.toSet() }
-                    sorted + remaining
+                    (sorted + remaining).distinctBy { it.id }
                 }
             }
-            // 渐变主题：主页背景 = 当前轮播海报主色的深色渐变（换图时颜色平滑过渡）；黑白海报用浅灰底
-            val homeGrad = if (GomeTheme.gradient && bannerBgDone) bannerBg?.let { gradientBgColors(Color(it)) } ?: gradientGrayColors() else null
-            val animHomeC1 by androidx.compose.animation.animateColorAsState(homeGrad?.first ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
-            val animHomeC2 by androidx.compose.animation.animateColorAsState(homeGrad?.second ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
-            // 滚出第一屏后背景从海报色淡到原版浅底（第一屏内不变）；文字随背景深浅自动切换
             val homeListState = listState ?: rememberLazyListState()
-            val homeFade = rememberScrollFadeProgress(homeListState)
-            val homeTextTarget = if (bannerBgDone && bannerBg == null) 1f else if (!homeListState.isScrollInProgress) (if (lightenToGray(animHomeC1, homeFade).luminance() > 0.50f) 1f else 0f) else ((lightenToGray(animHomeC1, homeFade).luminance() - 0.38f) / 0.12f).coerceIn(0f, 1f)
-            val homeTextT by androidx.compose.animation.core.animateFloatAsState(homeTextTarget, androidx.compose.animation.core.tween(250), label = "homeTextT")
-            androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(homeTextT) }
             val lightBg = GradientBaseGray // 渐变主题APP底色浅灰(用户定), 滚动淡出到此
-            val bgHomeC1 = lightenToGray(animHomeC1, homeFade)
-            val bgHomeC2 = lightenToGray(animHomeC2, homeFade)
-            val homeBgModifier = if (GomeTheme.gradient) Modifier.background(Brush.verticalGradient(0.0f to bgHomeC1, 0.9f to bgHomeC1, 1.0f to bgHomeC2)) else Modifier.background(GomeTheme.Bg)
+            val homeBgModifier = Modifier.background(if (GomeTheme.gradient) lightBg else GomeTheme.Bg)
             // 预取：只预卡片图(maxWidth=400)提前解码进缓存，滚动不现解。
-            // 轮播 2560 大图不全预取——12 张全下是启动卡死大头（见 BannerCarousel），
+            // 轮播大图不全预取——12 张全下是启动卡死大头（见 BannerCarousel），
             // 轮播自己只判 800 小图 + 预当前/下一页。urls 作 effect key（结构相等），
             // 数据没变不重跑，错峰更新换批才补预新图；load 自带在途去重+限流。
             val prefetchUrls = remember(resume, orderedLibs, libItems) {
                 val urls = mutableListOf<String>()
-                resume?.take(12)?.forEach { it.imageUrl?.let(urls::add) }
-                orderedLibs.take(6).forEach { lib -> libItems[lib.id]?.take(12)?.forEach { it.imageUrl?.let(urls::add) } }
+                resume?.take(8)?.forEach { it.imageUrl?.let(urls::add) }
+                orderedLibs.take(3).forEach { lib -> libItems[lib.id]?.take(8)?.forEach { it.imageUrl?.let(urls::add) } }
                 urls.distinct()
             }
-            LaunchedEffect(prefetchUrls) {
-                prefetchUrls.forEach { u -> launch(kotlinx.coroutines.Dispatchers.IO) { EmbyImageLoader.load(u) } }
+            // 538 诊断：首页实际渲染规模（数据变化时记一行，滚动不记）
+            LaunchedEffect(orderedLibs, libItems, resume, latest, prefetchUrls) {
+                val rows = orderedLibs.count { !libItems[it.id].isNullOrEmpty() }
+                com.muse.gomepc.player.DebugLog.d("HomeDiag",
+                    "首页渲染 库=${orderedLibs.size} 有条目行=$rows 继续观看=${resume?.size ?: -1} " +
+                    "最近添加=${latest?.size ?: -1} 各库条目=[${orderedLibs.joinToString(",") { "${it.name}:${libItems[it.id]?.size ?: -1}" }}] " +
+                    "条目合计=${libItems.values.sumOf { it.size }} 预取图=${prefetchUrls.size}")
             }
+            // 预取收敛：串行一张张预（不占满 4 路限流堵首屏），滚动中暂停、停滚续预
+            LaunchedEffect(prefetchUrls) {
+                for (u in prefetchUrls) {
+                    while (homeListState.isScrollInProgress) kotlinx.coroutines.delay(200)
+                    EmbyImageLoader.load(u)
+                }
+            }
+            Box(Modifier.fillMaxSize().then(homeBgModifier)) {
+            if (GomeTheme.gradient) HomeGradientLayer(
+                listState = homeListState,
+                bannerBg = bannerBg,
+                bannerBgDone = bannerBgDone,
+                gradientTopColor = gradientTopColor,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
             LazyColumn(
-            modifier = Modifier.fillMaxSize().then(homeBgModifier),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 110.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
             state = homeListState
@@ -597,7 +655,7 @@ fun HomeScreen(
             if (bannerItems.isNotEmpty()) {
                 item(key = "home-banner", contentType = "banner") {
                     Box(modifier = Modifier.fillMaxWidth()) {
-                        BannerCarousel(items = bannerItems, onItemClick = onItemClick, onBannerBgChange = { bannerBg = it; bannerBgDone = true }, gradientTopColor = bgHomeC1)
+                        BannerCarousel(items = bannerItems, onItemClick = onItemClick, onBannerBgChange = { bannerBg.value = it; bannerBgDone.value = true }, gradientTopColor = gradientTopColor, scrollPaused = homeListState.isScrollInProgress)
                     }
                 }
             }
@@ -651,6 +709,7 @@ fun HomeScreen(
                         }
                     }
                 }
+            }
             }
         }
         }
@@ -848,7 +907,9 @@ private fun BannerCarousel(
     onItemClick: (UiMediaItem) -> Unit,
     // 渐变主题：当前页海报主色上报给主页背景；渐变时轮播底边淡出到的目标色
     onBannerBgChange: (Int?) -> Unit = {},
-    gradientTopColor: Color = Color.Transparent
+    gradientTopColor: androidx.compose.runtime.State<Color> = androidx.compose.runtime.mutableStateOf(Color.Transparent),
+    // 538：首页滚动中暂停自动轮播和换色，停滚后 effect 重跑补上
+    scrollPaused: Boolean = false
 ) {
     if (items.isEmpty()) return
     // 轮播只上横图（用户规矩）：Thumb/Backdrop 里有横板海报/横板剧照才上；
@@ -871,14 +932,21 @@ private fun BannerCarousel(
     // 凑满 12 条横图就停、后面的不再判定省流量。已知没 Thumb/Backdrop 的条目
     // 候选链为空、直接判不过不发请求（ImageTags，见 UiModels）。
     // 预加载/预取主色只做当前页+下一页（见下方 targetPage effect），
-    // 不再 12 张 2560 全预加载全取色——那是启动期卡死的大头。
+    // 不再 12 张大图全预加载全取色——那是启动期卡死的大头。
     // key 用条目 id 列表，数据刷新换批才重跑；已判定过的直接命中缓存不重复判定
     androidx.compose.runtime.LaunchedEffect(items.map { it.id }) {
+        val diagT0 = System.nanoTime()
+        val diagCached = items.map { EmbyImageLoader.cachedBannerLandscape(bannerChain(it)) }
+        com.muse.gomepc.player.DebugLog.d("BannerDiag",
+            "判定开始 候选=${items.size} 已缓存过=${diagCached.count { it == true }} " +
+            "已缓存不过=${diagCached.count { it == false }} 未判定=${diagCached.count { it == null }} " +
+            "无横图候选链=${items.count { bannerChain(it).isEmpty() }}")
+        var diagChecked = 0; var diagFailed = 0
         kotlinx.coroutines.coroutineScope {
             var passed = 0
             var index = 0
             while (index < items.size && passed < 12) {
-                val window = items.subList(index, minOf(index + 4, items.size))
+                val window = items.subList(index, minOf(index + 2, items.size))
                 val deferreds = window.map { item ->
                     async { EmbyImageLoader.checkBannerLandscape(bannerChain(item)) }
                 }
@@ -888,11 +956,15 @@ private fun BannerCarousel(
                         continue
                     }
                     val ok = deferred.await()
+                    diagChecked++; if (!ok) diagFailed++
                     if (verdicts[item.id] != ok) verdicts = verdicts + (item.id to ok)
                     if (ok) passed++
                 }
                 index += window.size
             }
+            com.muse.gomepc.player.DebugLog.d("BannerDiag",
+                "判定完成 候选=${items.size} 本轮判定=$diagChecked 过=$passed 不过=$diagFailed " +
+                "耗时=${(System.nanoTime() - diagT0) / 1_000_000}ms")
         }
     }
     // pager 状态在提前 return 之前声明，避免条件组合让 remember 槽位错位
@@ -900,7 +972,8 @@ private fun BannerCarousel(
     // 渐变主题：当前页变化时取该页海报主色，上报给主页背景
     // 用 targetPage 而非 currentPage：翻页动画一开始就报目标页主色，
     // 等 currentPage 过半才报的话背景比海报慢半拍；主色已预取时同步命中不走异步
-    androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, visibleItems) {
+    androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, visibleItems, scrollPaused) {
+        if (scrollPaused) return@LaunchedEffect
         val item = visibleItems.getOrNull(pagerState.targetPage)
         val urls = if (item == null) emptyList() else listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
         val cached = EmbyImageLoader.cachedFirstBg(urls, landscapeOnly = true)
@@ -909,14 +982,14 @@ private fun BannerCarousel(
         } else {
             onBannerBgChange(EmbyImageLoader.firstBg(urls, landscapeOnly = true))
         }
-        // 只预下一页的图+主色（firstHue 会把 2560 展示图加载进缓存），
+        // 只预下一页的图+主色（firstHue 会把展示图加载进缓存），
         // 自动翻页 5 秒一页，预一张足够；12 张全预是启动卡死大头，已去掉
         if (visibleItems.size > 1) {
             val next = visibleItems[(pagerState.targetPage + 1) % visibleItems.size]
-            EmbyImageLoader.firstBg(
-                listOfNotNull(next.thumbUrl, next.backdropUrl).distinct(),
-                landscapeOnly = true
-            )
+            val nextUrls = listOfNotNull(next.thumbUrl, next.backdropUrl).distinct()
+            EmbyImageLoader.firstBg(nextUrls, landscapeOnly = true)
+            // 双缓冲：下一页展示大图提前解码进缓存，翻页直接贴图不闪
+            nextUrls.firstOrNull()?.let { EmbyImageLoader.load(it) }
         }
     }
     // 用户拖动时暂停自动轮播（否则自动滚动与手动滑动打架）
@@ -932,10 +1005,11 @@ private fun BannerCarousel(
     }
     // 自动轮播：每 5 秒切换；可见列表判定期间会陆续变长，用 updatedState 读最新页数
     val visibleCount by androidx.compose.runtime.rememberUpdatedState(visibleItems.size)
+    val scrollPausedState by androidx.compose.runtime.rememberUpdatedState(scrollPaused)
     androidx.compose.runtime.LaunchedEffect(pagerState) {
         while (true) {
             kotlinx.coroutines.delay(5000)
-            if (!autoPaused && visibleCount > 1) {
+            if (!autoPaused && !scrollPausedState && visibleCount > 1) {
                 val next = (pagerState.currentPage + 1) % visibleCount
                 pagerState.animateScrollToPage(next)
             }
@@ -950,6 +1024,8 @@ private fun BannerCarousel(
     Box(modifier = Modifier.fillMaxWidth()) {
         androidx.compose.foundation.pager.HorizontalPager(
             state = pagerState,
+            // 双缓冲：相邻页提前组合解码，翻页不现解不闪
+            beyondViewportPageCount = 1,
             // 按条目 id 做 key，列表变化时页面不串位
             key = { visibleItems[it].id },
             modifier = Modifier
@@ -978,17 +1054,18 @@ private fun BannerCarousel(
                     contentScale = ContentScale.Crop,
                     fallbackUrl = bannerUrls.getOrNull(1),
                     fallbackUrls = bannerUrls.drop(2),
-                    landscapeOnly = true
+                    landscapeOnly = true,
+                    keepPrevious = true
                 )
-                // 底部淡出到白色（对齐安卓：海报底部淡出衔接继续观看顶部）
+                // 底部淡出（平滑曲线多档）；目标色在 draw 阶段读 State，
+                // 滚动淡出只重画本层、不重组轮播页
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .background(
-                            // 淡化走平滑曲线（smoothstep 多档），不走直线——直线两头有折痕看得出分界
-                            run {
-                                val target = if (GomeTheme.gradient) gradientTopColor else GomeTheme.Bg
-                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                        .drawBehind {
+                            val target = if (GomeTheme.gradient) gradientTopColor.value else GomeTheme.Bg
+                            drawRect(
+                                Brush.verticalGradient(
                                     0.60f to target.copy(alpha = 0f),
                                     0.70f to target.copy(alpha = 0.10f),
                                     0.78f to target.copy(alpha = 0.28f),
@@ -997,8 +1074,8 @@ private fun BannerCarousel(
                                     0.96f to target.copy(alpha = 0.92f),
                                     1f to target
                                 )
-                            }
-                        )
+                            )
+                        }
                 )
                 // 剧名/评分/年份/类型/简介（左下角一列，左对齐）
                 Column(
@@ -3746,9 +3823,17 @@ private fun CompactServerTab(
                             Text("● 已连接", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1F9D55))
                         }
                     }
-                    // 编辑入口（编辑弹窗内含删除/备用线路/改密码/换图标）
+                    // 编辑入口（编辑弹窗内含删除/备用线路/改密码/换图标）。
+                    // 按下即触发：嵌在行 combinedClickable 里的 clickable 首点会被
+                    // 长按判定/焦点吞掉，要点2下；pointerInput onPress 一下就行
+                    // （同 ServerCard 头像的做法）。
                     Box(
-                        Modifier.size(32.dp).clickable { serverToEdit = server },
+                        Modifier.size(32.dp).pointerInput(server.key()) {
+                            detectTapGestures(onPress = {
+                                serverToEdit = server
+                                tryAwaitRelease()
+                            })
+                        },
                         contentAlignment = Alignment.Center
                     ) {
                         Text("›", fontSize = 20.sp, color = GomeTheme.DialogSubText)
@@ -3758,13 +3843,18 @@ private fun CompactServerTab(
             }
         }
         item {
-            // 全宽添加服务器按钮
+            // 全宽添加服务器按钮（按下即触发，同编辑入口，首点不被吞）
             Box(
                 Modifier.fillMaxWidth().padding(top = 10.dp).height(34.dp)
                     .clip(RoundedCornerShape(12.dp))
                     .background(Color.White)
                     .border(1.dp, Color(0xFFB9C6D8), RoundedCornerShape(12.dp))
-                    .clickable { showAddDialog = true },
+                    .pointerInput(Unit) {
+                        detectTapGestures(onPress = {
+                            showAddDialog = true
+                            tryAwaitRelease()
+                        })
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 Text("＋  添加服务器", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = GomeTheme.DialogText)

@@ -39,6 +39,18 @@ object HomeDataCache {
         return "${p.protocol}://${p.host}:${p.port}${p.path}|${p.username}"
     }
 
+    // ---- 538 诊断（paul 卡顿闪定位）：库数/各库条目/各阶段耗时，只记 host 不记账号/token
+    private fun diag(msg: String) =
+        com.muse.gomepc.player.DebugLog.d("HomeDiag", "服=${com.muse.gomepc.emby.Prefs.host} $msg")
+
+    /** 当前缓存规模一行：库数、继续观看、最近添加、各库条目数（按库顺序） */
+    private fun diagCounts(): String {
+        val l = libs
+        val perLib = l?.joinToString(",") { "${it.name}:${libItems[it.id]?.size ?: -1}" } ?: "-"
+        return "库=${l?.size ?: -1} 继续观看=${resume?.size ?: -1} 最近添加=${latest?.size ?: -1} " +
+            "各库条目=[$perLib] 条目合计=${libItems.values.sumOf { it.size }}"
+    }
+
     /** 校验本次加载的 key 是否仍是当前服务器；切服务器后旧请求的返回一律丢弃 */
     private fun keyStillValid(key: String): Boolean =
         key == serverKey && key == currentServerKey()
@@ -76,6 +88,7 @@ object HomeDataCache {
 
     /** 第一次调用时后台加载一次；已加载过则直接返回缓存；服务器变了则重载 */
     fun ensureLoaded() {
+        val diagT0 = System.nanoTime()
         val key = currentServerKey()
         // 切服务器/换登录（非首次启动）：走原逻辑全量刷新；首次启动有缓存错峰后台更新
         val serverSwitched = serverKey.isNotEmpty() && key != serverKey
@@ -90,7 +103,10 @@ object HomeDataCache {
             latest = null
             libItems = emptyMap()
         }
-        if (loaded || loading) return
+        if (loaded || loading) {
+            diag("ensureLoaded 已加载=$loaded 加载中=$loading 切服=$serverSwitched ${diagCounts()}")
+            return
+        }
         // 先试磁盘缓存：有就秒开，后台再刷新（照抄安卓 DataCache 思路）
         val cachedLibs = HomeDiskCache.loadLibraries(key)
         if (cachedLibs != null) {
@@ -103,12 +119,14 @@ object HomeDataCache {
             }
             libItems = map
             loaded = true
+            diag("磁盘缓存秒开 切服=$serverSwitched 耗时=${(System.nanoTime() - diagT0) / 1_000_000}ms ${diagCounts()}")
             // 后台刷新，不阻塞 UI：启动时全部更新但错峰（先最近添加+继续观看，
             // 再媒体库、各库列表逐个）；切服务器/换登录走原全量刷新
             if (serverSwitched) refreshInBackground(key) else refreshStaggered(key, cachedLibs)
             return
         }
         // 无缓存，走网络首载
+        diag("无磁盘缓存网络首载 切服=$serverSwitched")
         loading = true
         scope.launch {
             loadFromNetwork(key)
@@ -133,34 +151,46 @@ object HomeDataCache {
      */
     private fun refreshStaggered(key: String, cachedLibs: List<UiLibrary>) {
         scope.launch {
+            val diagT0 = System.nanoTime()
+            diag("错峰更新开始 缓存库=${cachedLibs.size} ${diagCounts()}")
             // 第一阶段：最近添加 + 继续观看并行（用户最先看到的两块）
             coroutineScope {
                 val latestDef = async {
-                    try { withTimeoutOrNull(15000) { Repo.latestItems(100) } }
+                    val t0 = System.nanoTime()
+                    val r = try { withTimeoutOrNull(15000) { Repo.latestItems(100) } }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { null }
+                    r to (System.nanoTime() - t0) / 1_000_000
                 }
                 val resumeDef = async {
-                    try { withTimeoutOrNull(15000) { Repo.resumeItems() } }
+                    val t0 = System.nanoTime()
+                    val r = try { withTimeoutOrNull(15000) { Repo.resumeItems() } }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { null }
+                    r to (System.nanoTime() - t0) / 1_000_000
                 }
-                latestDef.await()?.let { lat ->
-                    if (!keyStillValid(key) || sameItems(latest, lat)) return@let
-                    withContext(Dispatchers.Main) { latest = lat }
-                    HomeDiskCache.saveLatest(key, lat)
+                val (lat, latMs) = latestDef.await()
+                diag("错峰 最近添加 n=${lat?.size ?: -1} 耗时=${latMs}ms 有变化=${lat != null && !sameItems(latest, lat)}")
+                lat?.let {
+                    if (!keyStillValid(key) || sameItems(latest, it)) return@let
+                    withContext(Dispatchers.Main) { latest = it }
+                    HomeDiskCache.saveLatest(key, it)
                 }
-                resumeDef.await()?.let { r ->
-                    if (!keyStillValid(key) || sameItems(resume, r)) return@let
-                    withContext(Dispatchers.Main) { resume = r }
-                    HomeDiskCache.saveResume(key, r)
+                val (res, resMs) = resumeDef.await()
+                diag("错峰 继续观看 n=${res?.size ?: -1} 耗时=${resMs}ms 有变化=${res != null && !sameItems(resume, res)}")
+                res?.let {
+                    if (!keyStillValid(key) || sameItems(resume, it)) return@let
+                    withContext(Dispatchers.Main) { resume = it }
+                    HomeDiskCache.saveResume(key, it)
                 }
             }
             if (!keyStillValid(key)) return@launch
             // 第二阶段：媒体库列表；拉不到就用缓存的库列表继续下一阶段
+            val diagLibT0 = System.nanoTime()
             val freshLibs = try { withTimeoutOrNull(15000) { Repo.libraries() } }
                 catch (e: CancellationException) { throw e }
                 catch (_: Exception) { null }
+            diag("错峰 媒体库 n=${freshLibs?.size ?: -1} 耗时=${(System.nanoTime() - diagLibT0) / 1_000_000}ms 有变化=${!freshLibs.isNullOrEmpty() && !sameLibs(libs, freshLibs)}")
             if (!keyStillValid(key)) return@launch
             val libsForItems = if (!freshLibs.isNullOrEmpty()) {
                 if (!sameLibs(libs, freshLibs)) {
@@ -170,11 +200,14 @@ object HomeDataCache {
                 freshLibs
             } else cachedLibs
             // 第三阶段：各库列表逐个更新（单并发错峰，不与图片加载抢资源）
+            val diagPerLib = mutableListOf<String>()
             for (lib in libsForItems) {
                 if (!keyStillValid(key)) return@launch
+                val t0 = System.nanoTime()
                 val items = try { withTimeoutOrNull(15000) { Repo.items(lib.id, 12, libName = lib.name) } }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { null }
+                diagPerLib.add("${lib.name}:${items?.size ?: -1}/${(System.nanoTime() - t0) / 1_000_000}ms")
                 if (items.isNullOrEmpty()) continue // 失败/超时：保留该库旧缓存
                 if (!keyStillValid(key) || sameItems(libItems[lib.id], items)) continue
                 withContext(Dispatchers.Main) {
@@ -182,6 +215,7 @@ object HomeDataCache {
                 }
                 HomeDiskCache.saveLibItems(key, lib.id, items)
             }
+            diag("错峰更新完成 总耗时=${(System.nanoTime() - diagT0) / 1_000_000}ms 各库条目/耗时=[${diagPerLib.joinToString(",")}] ${diagCounts()}")
         }
     }
 
@@ -190,28 +224,38 @@ object HomeDataCache {
      * 绝不能清空"继续观看"）；只有成功返回才赋值，且每次赋值前校验 key、切回 Main 线程。
      */
     private suspend fun loadFromNetwork(key: String, isRefresh: Boolean = false) {
+        val diagT0 = System.nanoTime()
+        diag("网络加载开始 全量刷新=$isRefresh ${diagCounts()}")
         try {
             if (!isRefresh) withContext(Dispatchers.Main) { error = null }
             // 结构化并发：async 挂在本次 coroutineScope 下，随加载取消而取消，不泄漏
             val firstBatch = coroutineScope {
                 // 失败/超时返回 null；CancellationException 必须重抛，不能被吞掉
                 val libsDef = async {
-                    try { withTimeoutOrNull(15000) { Repo.libraries() } }
+                    val t0 = System.nanoTime()
+                    val r = try { withTimeoutOrNull(15000) { Repo.libraries() } }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { null }
+                    r to (System.nanoTime() - t0) / 1_000_000
                 }
                 val resumeDef = async {
-                    try { withTimeoutOrNull(15000) { Repo.resumeItems() } }
+                    val t0 = System.nanoTime()
+                    val r = try { withTimeoutOrNull(15000) { Repo.resumeItems() } }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { null }
+                    r to (System.nanoTime() - t0) / 1_000_000
                 }
                 val latestDef = async {
                     // 轮播候选池100条兜底：过滤掉只有竖版/没海报的后凑满12张横图
-                    try { withTimeoutOrNull(15000) { Repo.latestItems(100) } }
+                    val t0 = System.nanoTime()
+                    val r = try { withTimeoutOrNull(15000) { Repo.latestItems(100) } }
                     catch (e: CancellationException) { throw e }
                     catch (_: Exception) { null }
+                    r to (System.nanoTime() - t0) / 1_000_000
                 }
-                Triple(libsDef.await(), resumeDef.await(), latestDef.await())
+                val (l0, lMs) = libsDef.await(); val (r0, rMs) = resumeDef.await(); val (a0, aMs) = latestDef.await()
+                diag("网络第一批 库=${l0?.size ?: -1}/${lMs}ms 继续观看=${r0?.size ?: -1}/${rMs}ms 最近添加=${a0?.size ?: -1}/${aMs}ms")
+                Triple(l0, r0, a0)
             }
             if (!keyStillValid(key)) return
             val l = firstBatch.first
@@ -249,15 +293,24 @@ object HomeDataCache {
             val libsForItems = l ?: emptyList()
             coroutineScope {
                 val itemsDefs = libsForItems.map { lib ->
-                    lib.id to async {
-                        try { withTimeoutOrNull(15000) { Repo.items(lib.id, 12, libName = lib.name) } }
+                    lib to async {
+                        val t0 = System.nanoTime()
+                        val r = try { withTimeoutOrNull(15000) { Repo.items(lib.id, 12, libName = lib.name) } }
                         catch (e: CancellationException) { throw e }
                         catch (_: Exception) { null }
+                        r to (System.nanoTime() - t0) / 1_000_000
                     }
                 }
-                for ((id, def) in itemsDefs) {
-                    val items = def.await() ?: continue // 超时/失败：跳过，不覆盖旧数据
-                    if (!keyStillValid(key)) return@coroutineScope
+                val diagPerLib = mutableListOf<String>()
+                for ((lib, def) in itemsDefs) {
+                    val id = lib.id
+                    val (items, itemsMs) = def.await()
+                    diagPerLib.add("${lib.name}:${items?.size ?: -1}/${itemsMs}ms")
+                    if (items == null) continue // 超时/失败：跳过，不覆盖旧数据
+                    if (!keyStillValid(key)) {
+                        diag("网络加载中止(切服) 各库条目/耗时=[${diagPerLib.joinToString(",")}]")
+                        return@coroutineScope
+                    }
                     if (items.isNotEmpty() && !sameItems(libItems[id], items)) {
                         withContext(Dispatchers.Main) {
                             libItems = libItems.toMutableMap().also { it[id] = items }
@@ -265,10 +318,13 @@ object HomeDataCache {
                         HomeDiskCache.saveLibItems(key, id, items)
                     }
                 }
+                diag("网络第二批各库条目/耗时=[${diagPerLib.joinToString(",")}]")
             }
+            diag("网络加载完成 全量刷新=$isRefresh 总耗时=${(System.nanoTime() - diagT0) / 1_000_000}ms ${diagCounts()}")
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            diag("网络加载异常 全量刷新=$isRefresh ${e.javaClass.simpleName}: ${e.message}")
             if (!isRefresh) withContext(Dispatchers.Main) { error = e.message ?: "未知错误" }
         } finally {
             if (!isRefresh) withContext(Dispatchers.Main) { loading = false }

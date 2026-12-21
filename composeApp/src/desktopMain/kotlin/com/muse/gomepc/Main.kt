@@ -271,6 +271,14 @@ fun GomeApp(
     val hazeState = remember { HazeState() }
     // 二级弹窗叠卡宿主（真磨砂、靠左、顶栏下方，叠在设置/服务器卡上逐级返回）
     val glassDialogHost = remember { GlassDialogHostState() }
+    // Haze 只在弹窗开时捕获：平时不挂 hazeSource，整屏离屏捕获是滚动卡顿/花屏大头；
+    // 关闭后保留 400ms 等滑出动画完再摘源，避免动画中途模糊消失
+    var hazeActive by remember { mutableStateOf(false) }
+    val anyPopupOpen = overlayCard != null || glassDialogHost.hasOpen
+    androidx.compose.runtime.LaunchedEffect(anyPopupOpen) {
+        if (anyPopupOpen) hazeActive = true
+        else { kotlinx.coroutines.delay(400); hazeActive = false }
+    }
     fun openCard(card: String) {
         glassDialogHost.clearAll()
         overlayCard = if (overlayCard == card) null else card
@@ -310,11 +318,52 @@ fun GomeApp(
         }.apply { isDaemon = true; name = "ui-watchdog" }.start()
     }
     // 帧心跳：渲染卡住时帧回调停，看门狗靠这个发现（delay 心跳在渲染卡死时还会跳，测不出来）
+    // 538 诊断帧耗时：每 5 秒采样约 2 秒帧间隔（其余时间不请求帧，不常开渲染），
+    // 汇总均值/p95/最大/超 16/33/50ms 帧数 + 图片诊断汇总记一行 [PerfDiag]。
+    // 帧间隔含 vsync 等待（90Hz 约 11ms），看最大/p95 和超标帧数定位卡顿。
+    val screenState = androidx.compose.runtime.rememberUpdatedState(screen)
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) {
-            androidx.compose.runtime.withFrameMillis { }
-            uiBeat.set(System.currentTimeMillis())
-            kotlinx.coroutines.delay(500)
+            // 只在首页采样帧（paul 首页卡顿定位）；其它页/播放器不请求帧，只刷图片汇总
+            if (screenState.value !is Screen.Home) {
+                repeat(10) {
+                    kotlinx.coroutines.delay(500)
+                    uiBeat.set(System.currentTimeMillis())
+                }
+                com.muse.gomepc.ui.EmbyImageLoader.diagSummaryAndReset()?.let {
+                    com.muse.gomepc.player.DebugLog.d("PerfDiag", "页面=${screenState.value.javaClass.simpleName} $it")
+                }
+                continue
+            }
+            val intervals = mutableListOf<Long>()
+            var lastFrameNs = 0L
+            val sampleEnd = System.nanoTime() + 2_000_000_000L
+            while (System.nanoTime() < sampleEnd) {
+                androidx.compose.runtime.withFrameNanos { frameNs ->
+                    if (lastFrameNs != 0L) intervals.add((frameNs - lastFrameNs) / 1_000_000)
+                    lastFrameNs = frameNs
+                }
+                uiBeat.set(System.currentTimeMillis())
+            }
+            val imgDiag = com.muse.gomepc.ui.EmbyImageLoader.diagSummaryAndReset()
+            if (intervals.isNotEmpty()) {
+                val sorted = intervals.sorted()
+                val p95 = sorted[minOf(sorted.size - 1, (sorted.size * 95) / 100)]
+                com.muse.gomepc.player.DebugLog.d(
+                    "PerfDiag",
+                    "页面=${screenState.value.javaClass.simpleName} 帧样本=${intervals.size} " +
+                        "帧间隔均=${intervals.average().toInt()}ms p95=${p95}ms 最大=${sorted.last()}ms " +
+                        "超16ms=${intervals.count { it > 16 }} 超33ms=${intervals.count { it > 33 }} 超50ms=${intervals.count { it > 50 }}" +
+                        (if (imgDiag != null) " $imgDiag" else " ${com.muse.gomepc.ui.EmbyImageLoader.diagCounts()}")
+                )
+            } else if (imgDiag != null) {
+                com.muse.gomepc.player.DebugLog.d("PerfDiag", "页面=${screenState.value.javaClass.simpleName} 无帧样本 $imgDiag")
+            }
+            // 采样间隙 3 秒：心跳照常打点给看门狗，不请求帧
+            repeat(6) {
+                kotlinx.coroutines.delay(500)
+                uiBeat.set(System.currentTimeMillis())
+            }
         }
     }
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -539,13 +588,20 @@ fun GomeApp(
     // 导航切页时关掉残留叠卡（详情弹窗开着点返回等）
     androidx.compose.runtime.LaunchedEffect(screen) { glassDialogHost.clearAll() }
     BoxWithConstraints(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
+        // 物理像素宽下发图片解码上限（逻辑宽×密度），海报不降清晰度
+        val density = androidx.compose.ui.platform.LocalDensity.current.density
+        androidx.compose.runtime.SideEffect {
+            com.muse.gomepc.ui.EmbyImageLoader.physicalWidthPx = (maxWidth.value * density).toInt().coerceAtLeast(1)
+        }
         androidx.compose.runtime.CompositionLocalProvider(
             LocalHazeState provides hazeState,
             LocalGlassDialogHost provides glassDialogHost
         ) {
         // 背景层：Haze 模糊源
         Box(
-            Modifier.fillMaxSize().hazeSource(state = hazeState).background(GomeTheme.Bg)
+            Modifier.fillMaxSize()
+                .then(if (hazeActive) Modifier.hazeSource(state = hazeState) else Modifier)
+                .background(GomeTheme.Bg)
         ) {
             backgroundContent()
         }

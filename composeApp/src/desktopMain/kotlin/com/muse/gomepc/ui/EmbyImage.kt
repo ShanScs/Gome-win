@@ -65,6 +65,107 @@ object EmbyImageLoader {
         "图片在途=${synchronized(lock) { inFlight.size }} 加载中=${activeLoads.get()} " +
             "取色中=${activeHues.get()} 轮播判定中=${activeBannerChecks.get()} 缓存=${synchronized(lock) { cache.size }}张/${cacheBytes / 1048576}MB"
 
+    // ---- 538 诊断聚合（paul 卡顿闪定位）：只记计数/耗时/尺寸/字节/格式，
+    // 不逐图打日志、不记 URL/token；Main 每 5 秒取一次汇总并清零窗口。
+    // 按 maxWidth 分档：400=卡片图 800=轮播判定 320=取色 2560=轮播/详情大图。
+    private class DiagAgg {
+        var count = 0; var totalMs = 0L; var maxMs = 0L
+        var totalBytes = 0L; var maxBytes = 0L
+        var maxW = 0; var maxH = 0
+        var decodeCount = 0; var decodeTotalMs = 0L; var decodeMaxMs = 0L
+        val formats = HashMap<String, Int>()
+    }
+    private val diagLock = Any()
+    private val diagByClass = HashMap<String, DiagAgg>()
+    private val diagBySource = HashMap<String, DiagAgg>()
+    private var diagBannerCalls = 0; private var diagBannerCacheHits = 0
+    private var diagBannerChecked = 0; private var diagBannerPass = 0; private var diagBannerFail = 0
+    private var diagBannerTotalMs = 0L; private var diagBannerMaxMs = 0L
+
+    private fun diagClass(url: String): String {
+        val mw = maxWidthValueRegex.find(url)?.value?.substringAfter('=') ?: return "无maxWidth"
+        return when (mw) {
+            "400" -> "卡片400"; "800" -> "判定800"; "320" -> "取色320"; "2560" -> "大图2560"
+            else -> "宽$mw"
+        }
+    }
+
+    /** 按魔数判图片格式（不看扩展名/响应头，服务器实际发的什么一目了然） */
+    private fun diagFormat(bytes: ByteArray): String {
+        fun b(i: Int) = if (i < bytes.size) bytes[i].toInt() and 0xFF else -1
+        return when {
+            b(0) == 0xFF && b(1) == 0xD8 -> "jpeg"
+            b(0) == 0x89 && b(1) == 0x50 && b(2) == 0x4E && b(3) == 0x47 -> "png"
+            bytes.size >= 12 && String(bytes, 0, 4, Charsets.US_ASCII) == "RIFF" &&
+                String(bytes, 8, 4, Charsets.US_ASCII) == "WEBP" -> "webp"
+            bytes.size >= 12 && String(bytes, 4, 4, Charsets.US_ASCII) == "ftyp" ->
+                "ftyp:" + String(bytes, 8, 4, Charsets.US_ASCII).trim() // avif/heic 等
+            b(0) == 0x47 && b(1) == 0x49 && b(2) == 0x46 -> "gif"
+            b(0) == 0x42 && b(1) == 0x4D -> "bmp"
+            else -> "未知"
+        }
+    }
+
+    /** 记一次来源耗时（内存/磁盘/网络/哈希/负缓存/排队），毫秒 */
+    private fun diagSource(source: String, elapsedMs: Long) {
+        synchronized(diagLock) {
+            val a = diagBySource.getOrPut(source) { DiagAgg() }
+            a.count++; a.totalMs += elapsedMs; if (elapsedMs > a.maxMs) a.maxMs = elapsedMs
+        }
+    }
+
+    /** 记一张实际拿到字节的图：分档计数、字节、解码后尺寸、格式、解码耗时（-1=没解码，哈希命中） */
+    private fun diagImage(url: String, bytes: ByteArray, bmp: ImageBitmap?, decodeMs: Long) {
+        synchronized(diagLock) {
+            val a = diagByClass.getOrPut(diagClass(url)) { DiagAgg() }
+            a.count++
+            a.totalBytes += bytes.size; if (bytes.size > a.maxBytes) a.maxBytes = bytes.size.toLong()
+            if (bmp != null) {
+                if (bmp.width > a.maxW) a.maxW = bmp.width
+                if (bmp.height > a.maxH) a.maxH = bmp.height
+            }
+            if (decodeMs >= 0) {
+                a.decodeCount++; a.decodeTotalMs += decodeMs
+                if (decodeMs > a.decodeMaxMs) a.decodeMaxMs = decodeMs
+            }
+            val f = diagFormat(bytes)
+            a.formats[f] = (a.formats[f] ?: 0) + 1
+        }
+    }
+
+    /** 取 5 秒窗口汇总并清零；窗口内无图片活动返回 null 不刷屏 */
+    fun diagSummaryAndReset(): String? {
+        val byClass: Map<String, DiagAgg>; val bySource: Map<String, DiagAgg>
+        val bCalls: Int; val bHits: Int; val bChecked: Int; val bPass: Int; val bFail: Int
+        val bTotal: Long; val bMax: Long
+        synchronized(diagLock) {
+            if (diagByClass.isEmpty() && diagBySource.isEmpty() && diagBannerCalls == 0) return null
+            byClass = HashMap(diagByClass); diagByClass.clear()
+            bySource = HashMap(diagBySource); diagBySource.clear()
+            bCalls = diagBannerCalls; bHits = diagBannerCacheHits; bChecked = diagBannerChecked
+            bPass = diagBannerPass; bFail = diagBannerFail; bTotal = diagBannerTotalMs; bMax = diagBannerMaxMs
+            diagBannerCalls = 0; diagBannerCacheHits = 0; diagBannerChecked = 0
+            diagBannerPass = 0; diagBannerFail = 0; diagBannerTotalMs = 0; diagBannerMaxMs = 0
+        }
+        val sb = StringBuilder()
+        for ((cls, a) in byClass.entries.sortedByDescending { it.value.count }) {
+            sb.append("图[$cls n=${a.count} 字节均=${a.totalBytes / a.count / 1024}KB 最大=${a.maxBytes / 1024}KB")
+            sb.append(" 尺寸最大=${a.maxW}x${a.maxH}")
+            if (a.decodeCount > 0) sb.append(" 解码均=${a.decodeTotalMs / a.decodeCount}ms 最大=${a.decodeMaxMs}ms")
+            sb.append(" 格式=${a.formats.entries.sortedByDescending { it.value }.joinToString(",") { "${it.key}=${it.value}" }}] ")
+        }
+        for ((src, a) in bySource.entries.sortedByDescending { it.value.count }) {
+            sb.append("来源[$src n=${a.count} 均=${a.totalMs / a.count}ms 最大=${a.maxMs}ms] ")
+        }
+        if (bCalls > 0) {
+            sb.append("轮播判定[调用=$bCalls 缓存命中=$bHits 实判=$bChecked 过=$bPass 不过=$bFail")
+            if (bChecked > 0) sb.append(" 实判均=${bTotal / bChecked}ms 最大=${bMax}ms")
+            sb.append("] ")
+        }
+        sb.append(diagCounts())
+        return sb.toString().trim()
+    }
+
     // 失败负缓存：URL → 过期时间。404（服务器没这张图）10 分钟内不再请求，
     // 其它失败 30 秒。旧版无负缓存：没 Thumb 的条目每次翻页/进详情都重发 404 请求。
     private val negativeCache = HashMap<String, Long>()
@@ -254,7 +355,7 @@ object EmbyImageLoader {
     suspend fun loadHue(url: String): Float? {
         if (url.isBlank()) return null
         synchronized(lock) { hueCache[hueKey(url)] }?.let { return if (it.isNaN()) null else it }
-        val bmp = load(url) ?: return null
+        val bmp = loadForHue(url) ?: return null
         val h = withContext(Dispatchers.IO) {
             hueSemaphore.withPermit {
                 activeHues.incrementAndGet()
@@ -330,7 +431,8 @@ object EmbyImageLoader {
     suspend fun firstBg(urls: List<String>, landscapeOnly: Boolean = false): Int? {
         var firstOk: String? = null
         for (u in urls) {
-            val bmp = load(u) ?: continue
+            // 只下小图判横竖+取色，展示大图由 EmbyImage/轮播双缓冲另行加载
+            val bmp = loadForHue(u) ?: continue
             if (firstOk == null) firstOk = u
             if (landscapeOnly && bmp.height > bmp.width) continue
             return loadBg(u)
@@ -341,7 +443,7 @@ object EmbyImageLoader {
     suspend fun loadBg(url: String): Int? {
         if (url.isBlank()) return null
         synchronized(lock) { bgCache[hueKey(url)] }?.let { return if (it == 0) null else it }
-        val bmp = load(url) ?: return null
+        val bmp = loadForHue(url) ?: return null
         val c = withContext(Dispatchers.IO) {
             hueSemaphore.withPermit { posterBgColor(bmp) }
         }
@@ -388,7 +490,7 @@ object EmbyImageLoader {
     suspend fun firstHue(urls: List<String>, landscapeOnly: Boolean = false): Float? {
         var firstOk: String? = null
         for (u in urls) {
-            val bmp = load(u) ?: continue
+            val bmp = loadForHue(u) ?: continue
             if (firstOk == null) firstOk = u
             if (landscapeOnly && bmp.height > bmp.width) continue
             return loadHue(u)
@@ -523,10 +625,41 @@ object EmbyImageLoader {
      * 因为解码根本不在加载线程发生）。逐条读像素逼它在 IO 线程解完并缓存，
      * UI 线程绘制时只剩贴图。读失败不影响返回位图（退回懒解码）。
      */
+    // 物理像素解码：上限=窗口物理宽（逻辑宽×密度，Main 写入；用户屏 1600×2=3200）。
+    // 请求 2560 小于物理宽时原样缓存不缩，清晰度不降；超物理宽才在 IO 线程
+    // 高质量缩一次到物理宽，绘制不再每帧缩放超大纹理。
+    @Volatile var physicalWidthPx: Int = 3200
+    private val maxDecodeWidth: Int get() = physicalWidthPx.coerceIn(1600, 4096)
+
     private fun decodeForce(bytes: ByteArray): ImageBitmap? {
-        val bmp = try {
-            SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
+        val src = try {
+            SkiaImage.makeFromEncoded(bytes)
         } catch (_: Exception) { return null }
+        // 超宽图在 IO 线程用高质量采样只缩一次，缓存/绘制都用缩放后位图；
+        // 缩放失败退回原图，不影响显示。
+        val capW = maxDecodeWidth
+        val bmp = if (src.width > capW) {
+            try {
+                val dstH = (src.height.toLong() * capW / src.width).toInt().coerceAtLeast(1)
+                val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(capW, dstH)
+                surface.canvas.drawImageRect(
+                    src,
+                    org.jetbrains.skia.Rect.makeWH(src.width.toFloat(), src.height.toFloat()),
+                    org.jetbrains.skia.Rect.makeWH(capW.toFloat(), dstH.toFloat()),
+                    org.jetbrains.skia.SamplingMode(
+                        org.jetbrains.skia.FilterMode.LINEAR,
+                        org.jetbrains.skia.MipmapMode.LINEAR
+                    ),
+                    null,
+                    true
+                )
+                surface.makeImageSnapshot().toComposeImageBitmap()
+            } catch (_: Exception) {
+                src.toComposeImageBitmap()
+            }
+        } else {
+            src.toComposeImageBitmap()
+        }
         try {
             val stripH = 64
             val buf = IntArray(bmp.width * minOf(stripH, bmp.height))
@@ -552,8 +685,9 @@ object EmbyImageLoader {
 
     suspend fun load(url: String): ImageBitmap? {
         if (url.isBlank()) return null
-        getCached(url)?.let { return it }
-        if (negativeHit(url)) return null
+        val diagT0 = System.nanoTime()
+        getCached(url)?.let { diagSource("内存命中", (System.nanoTime() - diagT0) / 1_000_000); return it }
+        if (negativeHit(url)) { diagSource("负缓存", (System.nanoTime() - diagT0) / 1_000_000); return null }
         val (deferred, isNew) = synchronized(lock) {
             inFlight[url]?.let { it to false }
                 ?: (CompletableDeferred<ImageBitmap?>().also { inFlight[url] = it } to true)
@@ -585,6 +719,16 @@ object EmbyImageLoader {
     private fun bannerCheckUrl(url: String): String =
         if (url.contains("maxWidth=")) url.replace(maxWidthValueRegex, "maxWidth=800") else url
 
+    /** 取色小图地址：320 宽足够采样，取色不再解码/读 2560 大图（paul 卡顿/闪）；
+     *  hueKey 去掉 maxWidth，小图取的色与大图共用同一缓存键。 */
+    private fun hueSmallUrl(url: String): String =
+        if (url.contains("maxWidth=")) url.replace(maxWidthValueRegex, "maxWidth=320")
+        else url + (if (url.contains('?')) "&" else "?") + "maxWidth=320"
+
+    /** 取色用位图：大图已缓存就用大图（不另下），没缓存只下 320 小图采样。 */
+    private suspend fun loadForHue(url: String): ImageBitmap? =
+        getCached(url) ?: load(hueSmallUrl(url)) ?: load(url)
+
     /** 同步查轮播横图判定缓存：null=还没判定过，true=有横图可上轮播，false=只有竖版不上 */
     fun cachedBannerLandscape(chain: List<String>): Boolean? =
         synchronized(lock) { bannerLandscapeCache[bannerKey(chain)] }
@@ -596,7 +740,12 @@ object EmbyImageLoader {
      * 2560 大图已在缓存时直接用缓存尺寸，不再下小图。
      */
     suspend fun checkBannerLandscape(chain: List<String>): Boolean {
-        cachedBannerLandscape(chain)?.let { return it }
+        val diagT0 = System.nanoTime()
+        synchronized(diagLock) { diagBannerCalls++ }
+        cachedBannerLandscape(chain)?.let {
+            synchronized(diagLock) { diagBannerCacheHits++ }
+            return it
+        }
         activeBannerChecks.incrementAndGet()
         try {
         var result = false
@@ -608,6 +757,11 @@ object EmbyImageLoader {
             }
         }
         synchronized(lock) { bannerLandscapeCache[bannerKey(chain)] = result }
+        val diagMs = (System.nanoTime() - diagT0) / 1_000_000
+        synchronized(diagLock) {
+            diagBannerChecked++; if (result) diagBannerPass++ else diagBannerFail++
+            diagBannerTotalMs += diagMs; if (diagMs > diagBannerMaxMs) diagBannerMaxMs = diagMs
+        }
         return result
         } finally {
             activeBannerChecks.decrementAndGet()
@@ -617,26 +771,35 @@ object EmbyImageLoader {
     private suspend fun loadInternal(url: String): ImageBitmap? {
         getCached(url)?.let { return it }
         if (negativeHit(url)) return null
+        val diagQueueT0 = System.nanoTime()
         return loadSemaphore.withPermit {
+        diagSource("限流排队", (System.nanoTime() - diagQueueT0) / 1_000_000)
         activeLoads.incrementAndGet()
         try {
             withContext(Dispatchers.IO) {
                 // 磁盘缓存命中直接解码，不发请求（重启后轮播大图不用重下）；
                 // 文件损坏解不出就删掉，继续走网络
+                val diagDiskT0 = System.nanoTime()
                 readDisk(url)?.let { diskBytes ->
                     val hashKey = "sha256:${sha256Hex(diskBytes)}"
                     getByHash(hashKey)?.let {
+                        diagImage(url, diskBytes, it, -1)
+                        diagSource("磁盘哈希命中", (System.nanoTime() - diagDiskT0) / 1_000_000)
                         putCached(url, it, hashKey)
                         return@withContext it
                     }
+                    val diagDecT0 = System.nanoTime()
                     val bmp = decodeForce(diskBytes)
+                    diagImage(url, diskBytes, bmp, (System.nanoTime() - diagDecT0) / 1_000_000)
                     if (bmp != null) {
+                        diagSource("磁盘命中", (System.nanoTime() - diagDiskT0) / 1_000_000)
                         putCached(url, bmp, hashKey)
                         return@withContext bmp
                     }
                     try { diskFile(url).delete() } catch (_: Exception) { }
                 }
                 // 系统默认代理（不强制 NO_PROXY）
+                val diagNetT0 = System.nanoTime()
                 val c = (java.net.URL(url).openConnection() as java.net.HttpURLConnection).apply {
                     requestMethod = "GET"
                     connectTimeout = 10000
@@ -644,6 +807,7 @@ object EmbyImageLoader {
                 }
                 try {
                     if (c.responseCode !in 200..299) {
+                        diagSource("网络失败HTTP${c.responseCode}", (System.nanoTime() - diagNetT0) / 1_000_000)
                         logLoadFail(url, "HTTP ${c.responseCode}")
                         // 404=服务器没这张图，10 分钟不再请求；其它状态 30 秒
                         negativePut(url, if (c.responseCode == 404) 600_000L else 30_000L)
@@ -663,13 +827,18 @@ object EmbyImageLoader {
                     }
                     // 按字节去重：同一张图换了 URL（token/尺寸参数不同）时命中内容哈希，不重复解码；
                     // hash 只做别名索引不占缓存条目名额（旧版双存把实际容量砍半）
+                    diagSource("网络下载", (System.nanoTime() - diagNetT0) / 1_000_000)
                     val hashKey = "sha256:${sha256Hex(bytes)}"
                     getByHash(hashKey)?.let {
+                        diagImage(url, bytes, it, -1)
+                        diagSource("网络哈希命中", (System.nanoTime() - diagNetT0) / 1_000_000)
                         putCached(url, it, hashKey)
                         writeDisk(url, bytes)
                         return@withContext it
                     }
+                    val diagDecT0 = System.nanoTime()
                     val bmp = decodeForce(bytes)
+                    diagImage(url, bytes, bmp, (System.nanoTime() - diagDecT0) / 1_000_000)
                     if (bmp != null) {
                         putCached(url, bmp, hashKey)
                         writeDisk(url, bytes)
@@ -716,6 +885,7 @@ object EmbyImageLoader {
             bmpRefs.clear()
             cacheBytes = 0L
             hueCache.clear()
+            bgCache.clear()
             bannerLandscapeCache.clear()
             negativeCache.clear()
         }
@@ -744,12 +914,14 @@ fun EmbyImage(
     // （如某剧 Thumb 与 Primary 是同一个竖版文件），竖图视为未命中，继续试下一个，
     // 全是竖图时退回第一张成功的图（总比空白好）。
     landscapeOnly: Boolean = false,
+    // 双缓冲（轮播用）：换图时旧图保留到新图加载完，不闪占位/空白
+    keepPrevious: Boolean = false,
     fallback: @Composable () -> Unit = {}
 ) {
     val candidates = (listOfNotNull(url, fallbackUrl) + fallbackUrls).filter { it.isNotBlank() }.distinct()
     // 初始值查整条候选链的缓存（不只主 url）：轮播翻页重组时兜底图已缓存就先显示，
     // 不闪占位；横图模式优先已缓存的横图，全是竖图先显示第一张、后台继续找横图
-    var bitmap by remember(url, fallbackUrl, fallbackUrls, landscapeOnly) {
+    var bitmap by remember(if (keepPrevious) Unit else url, if (keepPrevious) Unit else fallbackUrl, if (keepPrevious) Unit else fallbackUrls, landscapeOnly) {
         val cachedList = candidates.mapNotNull { EmbyImageLoader.getCached(it) }
         mutableStateOf(
             if (landscapeOnly) cachedList.firstOrNull { it.width >= it.height } ?: cachedList.firstOrNull()

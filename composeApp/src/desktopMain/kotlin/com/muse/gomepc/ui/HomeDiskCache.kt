@@ -92,9 +92,9 @@ object HomeDiskCache {
             overview = o.optString("overview"),
             libName = o.optString("libName"),
             imageUrl = o.optString("imageUrl").ifEmpty { null },
-            // 旧磁盘缓存里存的是 800 宽地址，读出时升到 2560，不然秒开那一帧还是糊的
-            backdropUrl = o.optString("backdropUrl").ifEmpty { null }?.replace("maxWidth=800", "maxWidth=2560"),
-            thumbUrl = o.optString("thumbUrl").ifEmpty { null }?.replace("maxWidth=800", "maxWidth=2560"),
+            // 旧磁盘缓存地址统一到 2560（海报不降清晰度；解码后缩放缓存只缩一次，见 EmbyImageLoader）
+            backdropUrl = o.optString("backdropUrl").ifEmpty { null }?.replace("maxWidth=800", "maxWidth=2560")?.replace("maxWidth=1600", "maxWidth=2560"),
+            thumbUrl = o.optString("thumbUrl").ifEmpty { null }?.replace("maxWidth=800", "maxWidth=2560")?.replace("maxWidth=1600", "maxWidth=2560"),
             hue = o.optDouble("hue", 210.0).toFloat(),
             progress = o.optDouble("progress", -1.0).let { if (it < 0) null else it.toFloat() },
             badge = o.optString("badge").ifEmpty { null },
