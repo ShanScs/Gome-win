@@ -93,8 +93,8 @@ object HomeDiskCache {
             libName = o.optString("libName"),
             imageUrl = o.optString("imageUrl").ifEmpty { null },
             // 旧磁盘缓存地址统一到 2560（海报不降清晰度；解码后缩放缓存只缩一次，见 EmbyImageLoader）
-            backdropUrl = o.optString("backdropUrl").ifEmpty { null }?.replace("maxWidth=800", "maxWidth=2560")?.replace("maxWidth=1600", "maxWidth=2560"),
-            thumbUrl = o.optString("thumbUrl").ifEmpty { null }?.replace("maxWidth=800", "maxWidth=2560")?.replace("maxWidth=1600", "maxWidth=2560"),
+            backdropUrl = o.optString("backdropUrl").ifEmpty { null }?.replace("maxWidth=800", "maxWidth=2560")?.replace("maxHeight=450", "maxHeight=1440")?.replace("maxWidth=1600", "maxWidth=2560")?.replace("maxHeight=900", "maxHeight=1440"),
+            thumbUrl = o.optString("thumbUrl").ifEmpty { null }?.replace("maxWidth=800", "maxWidth=2560")?.replace("maxHeight=450", "maxHeight=1440")?.replace("maxWidth=1600", "maxWidth=2560")?.replace("maxHeight=900", "maxHeight=1440"),
             hue = o.optDouble("hue", 210.0).toFloat(),
             progress = o.optDouble("progress", -1.0).let { if (it < 0) null else it.toFloat() },
             badge = o.optString("badge").ifEmpty { null },

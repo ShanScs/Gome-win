@@ -759,7 +759,13 @@ object YambyClient {
             .addPathSegment(imgType)
         if (index != null) b.addPathSegment(index.toString())
         addAuthParams(b, withToken = true)
+        // 官方客户端同款成对参数：maxWidth+maxHeight+quality（只发 maxWidth 时
+        // paul 不理、返回原图，539 日志实证）。高度按图类型比例：Primary 竖版
+        // 2:3，Thumb/Backdrop 横版 16:9；目标宽不变，不改解码。
+        val height = if (imgType == "Primary") width * 3 / 2 else width * 9 / 16
+        b.addQueryParameter("maxHeight", height.coerceAtLeast(1).toString())
         b.addQueryParameter("maxWidth", width.toString())
+        b.addQueryParameter("quality", "90")
         return b.build().toString()
     }
 

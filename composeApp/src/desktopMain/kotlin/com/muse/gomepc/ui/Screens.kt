@@ -580,10 +580,12 @@ fun HomeScreen(
             // 轮播大图不全预取——12 张全下是启动卡死大头（见 BannerCarousel），
             // 轮播自己只判 800 小图 + 预当前/下一页。urls 作 effect key（结构相等），
             // 数据没变不重跑，错峰更新换批才补预新图；load 自带在途去重+限流。
+            // Infuse Pre-Cache Artwork 学完整：首页全部卡片图后台预缓存（不只前 32 张），
+            // 串行+滚动暂停，滚到哪行图都已解码进缓存，不现解、不淘汰重解
             val prefetchUrls = remember(resume, orderedLibs, libItems) {
                 val urls = mutableListOf<String>()
-                resume?.take(8)?.forEach { it.imageUrl?.let(urls::add) }
-                orderedLibs.take(3).forEach { lib -> libItems[lib.id]?.take(8)?.forEach { it.imageUrl?.let(urls::add) } }
+                resume?.forEach { it.imageUrl?.let(urls::add) }
+                orderedLibs.forEach { lib -> libItems[lib.id]?.forEach { it.imageUrl?.let(urls::add) } }
                 urls.distinct()
             }
             // 538 诊断：首页实际渲染规模（数据变化时记一行，滚动不记）
@@ -948,6 +950,16 @@ private fun BannerCarousel(
             EmbyImageLoader.firstBg(nextUrls, landscapeOnly = true)
             // 双缓冲：下一页展示大图提前解码进缓存，翻页直接贴图不闪
             nextUrls.firstOrNull()?.let { EmbyImageLoader.load(it) }
+        }
+    }
+    // Infuse 预缓存学完整：轮播全部页的背景色+展示大图后台串行预缓存，
+    // 翻页时只贴图换色，不现取色、不现解码（541 卡死在轮播切换取色前后）
+    androidx.compose.runtime.LaunchedEffect(visibleItems) {
+        for (item in visibleItems) {
+            val urls = listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
+            if (urls.isEmpty()) continue
+            EmbyImageLoader.firstBg(urls, landscapeOnly = true)
+            urls.firstOrNull()?.let { EmbyImageLoader.load(it) }
         }
     }
     // 用户拖动时暂停自动轮播（否则自动滚动与手动滑动打架）

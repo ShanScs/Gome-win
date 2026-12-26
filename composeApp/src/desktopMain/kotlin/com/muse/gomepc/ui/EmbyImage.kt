@@ -684,15 +684,29 @@ object EmbyImageLoader {
     private fun bannerKey(chain: List<String>): String =
         chain.filter { it.isNotBlank() }.map { hueKey(it) }.distinct().joinToString("\n")
 
-    /** 判定用小图地址：同图 maxWidth 降到 800，只判横竖不用下 2560 大图 */
+    /** 同图改请求宽：maxWidth 与 maxHeight 成对等比改（官方成对参数，单改一个会错位） */
+    private fun scaledImageUrl(url: String, targetW: Int): String {
+        val mw = maxWidthValueRegex.find(url)?.value?.substringAfter('=')?.toIntOrNull() ?: return url
+        if (mw <= 0) return url
+        var out = url.replace(maxWidthValueRegex, "maxWidth=$targetW")
+        val mhRegex = Regex("maxHeight=\\d+")
+        val mh = mhRegex.find(out)?.value?.substringAfter('=')?.toIntOrNull()
+        if (mh != null) {
+            val newH = (mh.toLong() * targetW / mw).toInt().coerceAtLeast(1)
+            out = out.replace(mhRegex, "maxHeight=$newH")
+        }
+        return out
+    }
+
+    /** 判定用小图地址：同图降到 800 宽，只判横竖不用下 2560 大图 */
     private fun bannerCheckUrl(url: String): String =
-        if (url.contains("maxWidth=")) url.replace(maxWidthValueRegex, "maxWidth=800") else url
+        if (url.contains("maxWidth=")) scaledImageUrl(url, 800) else url
 
     /** 取色小图地址：320 宽足够采样，取色不再解码/读 2560 大图（paul 卡顿/闪）；
      *  hueKey 去掉 maxWidth，小图取的色与大图共用同一缓存键。 */
     private fun hueSmallUrl(url: String): String =
-        if (url.contains("maxWidth=")) url.replace(maxWidthValueRegex, "maxWidth=320")
-        else url + (if (url.contains('?')) "&" else "?") + "maxWidth=320"
+        if (url.contains("maxWidth=")) scaledImageUrl(url, 320)
+        else url + (if (url.contains('?')) "&" else "?") + "maxWidth=320&maxHeight=480&quality=90"
 
     /** 取色用位图：大图已缓存就用大图（不另下），没缓存只下 320 小图采样。 */
     private suspend fun loadForHue(url: String): ImageBitmap? =
