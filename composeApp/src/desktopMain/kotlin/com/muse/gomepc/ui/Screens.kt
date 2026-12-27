@@ -58,6 +58,7 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -5025,7 +5026,9 @@ fun DetailScreen(
                     // 海报头保持 PC 现状 640dp（James 决定 D4 不动）
                     item(key = "detail-header", contentType = "detail-header") {
                         androidx.compose.foundation.layout.BoxWithConstraints(
-                                Modifier.fillMaxWidth().zIndex(1f).layout { measurable, constraints ->
+                                // 图高宽x9/16 可超过报告高 640dp，溢出部分裁掉，
+                                // 否则 zIndex 在内容块之上会压住选集缩略图顶（1.0.549 实机）
+                                Modifier.fillMaxWidth().zIndex(1f).clipToBounds().layout { measurable, constraints ->
                                     val posterH = constraints.maxWidth * 9 / 16
                                     val placeable = measurable.measure(constraints.copy(minHeight = posterH, maxHeight = posterH))
                                     layout(constraints.maxWidth, 640.dp.roundToPx()) { placeable.place(0, 0) }
@@ -5036,7 +5039,8 @@ fun DetailScreen(
                                 Modifier.fillMaxSize().waveBottomOverlay(
                                     color = detailEffectiveBgState,
                                     fadeHeight = detailFadeHeight,
-                                    wave = GomeTheme.gradient
+                                    wave = GomeTheme.gradient,
+                                    bottomAt = 640.dp
                                 )
                             ) {
                             if (it.imageUrl != null) {

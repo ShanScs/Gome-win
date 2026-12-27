@@ -362,3 +362,8 @@
 - 卡死（21:04:31 看门狗 3017ms、帧间隔最大 3790ms）：堆栈唯一 RUNNABLE 是 skiko 渲染线程卡在 Direct3D flushAndSubmit native，应用线程全空闲，属 GPU 提交停滞非逻辑死锁。此前帧尖峰 168/191ms，恢复后帧采样 250fps+ 说明 vsync 节流失效。代码侧主诱因：waveBottomMask 每页一个全宽x大图高 Offscreen 渲染目标（轮播 beyondViewport=1 三页常驻）每帧整图离屏重绘+DstOut；mask 按窗口全宽x220dp 逐像素建图、每页一份，改窗口尺寸每帧重建并重传纹理。
 - 修法：大图底部淡化改有效底色按 WaveFade 模板叠色（图*(1-a)+底色*a，与 DstOut 露底像素一致），删离屏层；mask 固定 720x220 模板全进程共享（波浪/直线各一张），绘制缩放贴合，换色只换 tint；WaveFadeContentBox 不再按窗口宽建 mask。Haze 平时不挂源（仅弹窗），与本次无关未动。
 - 版本：1.0.548 → 1.0.549（AppVersion 与 packageVersion 同步）。GPU 停滞是否根除需 Windows 实机复验。
+
+## 2026-12-27 详情页选集缩略图顶部被压修复（1.0.550）
+- 根因：详情头图 BoxWithConstraints 按 posterH=宽x9/16 测量、layout 报告高 640dp 且 zIndex(1f) 在内容块之上；窗口宽于约 1138dp 时图片溢出 640dp 以下，溢出图片及其底部叠色正盖在选集行顶部（内容块背景淡化层在最下面，不可能压缩略图；截图量测：覆盖为水平直边、颜色为有效底色、已看绿标只露下沿、选中蓝框顶边缺失底边完整），缩略图上边与已看绿标被压（James 1.0.549 截图）。
+- 修法：头图加 clipToBounds 裁到报告高 640dp；waveBottomOverlay 新增 bottomAt 参数，详情淡化窗口底边对齐 640dp（窗口内淡满、与内容块纯色同色无分割线），窄窗图高不足 640 时钳到实际底边。简介/播放按钮重叠观感不变。James 纠正首页无遮挡，主页轮播未动（bottomAt 默认 null 旧行为）。
+- 版本：1.0.549 → 1.0.550（AppVersion 与 packageVersion 同步）。

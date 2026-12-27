@@ -279,17 +279,27 @@ fun WaveFadeContentBox(
  * color 用 State 在绘制阶段读取，滚动/换色不重组。
  */
 @Composable
-fun Modifier.waveBottomOverlay(color: State<Color>, fadeHeight: Dp, wave: Boolean): Modifier {
+fun Modifier.waveBottomOverlay(
+    color: State<Color>,
+    fadeHeight: Dp,
+    wave: Boolean,
+    // 淡化窗口底边对齐到距顶 bottomAt 处（头图报告高 640dp、实际图高宽x9/16
+    // 可溢出时用）：窗口在 640 处淡满接内容块纯色，溢出部分由调用方裁掉，
+    // 不再压住内容块顶部的选集/卡片。null = 贴实际底边（旧行为）。
+    bottomAt: Dp? = null
+): Modifier {
     val density = LocalDensity.current
     val fadePx = with(density) { fadeHeight.roundToPx() }
+    val bottomAtPx = bottomAt?.let { with(density) { it.roundToPx() } }
     val mask = remember(wave) { if (fadePx > 0) waveFadeMask(wave) else null }
     return this.drawWithContent {
         drawContent()
         val m = mask
         if (m != null && fadePx > 0 && size.height > 0f) {
+            val bottomPx = minOf(size.height.roundToInt(), bottomAtPx ?: size.height.roundToInt())
             drawImage(
                 image = m,
-                dstOffset = IntOffset(0, (size.height - fadePx).roundToInt()),
+                dstOffset = IntOffset(0, (bottomPx - fadePx).coerceAtLeast(0)),
                 dstSize = IntSize(size.width.roundToInt(), fadePx),
                 colorFilter = ColorFilter.tint(color.value)
             )
