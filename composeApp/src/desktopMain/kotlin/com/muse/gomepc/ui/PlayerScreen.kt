@@ -1122,11 +1122,11 @@ fun PlayerScreen(
                 }
             }
             when {
-                subtitleIndex == -1 -> player.setProperty("sid", "no")
+                subtitleIndex == -1 -> player.setSubtitleTrack(-1)
                 subtitleIndex >= 0 -> trackIdsOf("sub").getOrNull(subtitleIndex)?.let {
-                    player.setProperty("sid", it.toString())
+                    player.setSubtitleTrack(it)
                 }
-                // subtitleIndex == -2：未选择，走 mpv 默认，不动 sid
+                // subtitleIndex == -2：未选择，走自动选字幕，不动 sid
             }
         } catch (_: Exception) { }
     }

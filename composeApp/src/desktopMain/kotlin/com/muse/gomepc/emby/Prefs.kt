@@ -290,17 +290,27 @@ object Prefs {
     fun rememberCurrentServer(password: String) {
         if (host.isBlank()) return
         val name = serverName.ifEmpty { username.ifEmpty { host } }
-        upsertServer(
-            ServerEntry(
-                name = name,
-                protocol = protocol,
-                host = host,
-                port = port,
-                path = path,
-                username = username,
-                password = password
+        synchronized(rmwLock) {
+            // 对齐安卓 Prefs.rememberCurrentServer：登录/切服刷新当前条目时保留已保存的备用线路，
+            // 不能用默认空字段覆盖用户已填写的 backup*。
+            val old = getServers().find { it.key() == currentServerKey() }
+            upsertServer(
+                ServerEntry(
+                    name = name,
+                    protocol = protocol,
+                    host = host,
+                    port = port,
+                    path = path,
+                    username = username,
+                    password = password,
+                    backupProtocol = old?.backupProtocol ?: "",
+                    backupHost = old?.backupHost ?: "",
+                    backupPort = old?.backupPort ?: "",
+                    backupPath = old?.backupPath ?: "",
+                    backupName = old?.backupName ?: ""
+                )
             )
-        )
+        }
     }
 
     /** 删除保存的服务器（含统计缓存与全部派生键，P1-E19） */

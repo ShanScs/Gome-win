@@ -67,6 +67,7 @@ class AwtToolbarPanel(
     private var tipTimer: javax.swing.Timer? = null
 
     private lateinit var playBtn: PlButton
+    private lateinit var lockBtn: PlButton
     private var isLocked = false
     private val speedOptions = listOf(0.5, 1.0, 1.5, 2.0)
     private var speedIndex = 1
@@ -600,6 +601,10 @@ class AwtToolbarPanel(
         danmakuBtn = toolButton("ic_pl_definition", "弹幕") { showDanmakuMenu() }
         rightGroup.add(danmakuBtn)
         rightGroup.add(toolButton("ic_pl_more", "更多") { showMoreMenu() })
+        // 对齐安卓独立锁屏按钮：锁定后它是唯一保留可点的控制，避免只能从已禁用的“更多”菜单解锁。
+        lockBtn = toolButton("ic_pl_lock", "锁屏", isLockButton = true) { toggleLock() }
+        lockBtn.dimmed = true
+        rightGroup.add(lockBtn)
         playlistBtn = toolButton("ic_pl_playlist", "剧集列表") { onPlaylistCb?.invoke() }
         rightGroup.add(playlistBtn)
 
@@ -711,7 +716,7 @@ class AwtToolbarPanel(
                 label = "关闭字幕",
                 checked = currentSid == "no" || currentSid == null,
                 action = {
-                    player.setProperty("sid", "no")
+                    player.setSubtitleTrack(-1)
                     DebugLog.d("UI", "字幕关闭")
                 }
             )
@@ -724,7 +729,7 @@ class AwtToolbarPanel(
                     label = label,
                     checked = currentSid == t.id.toString(),
                     action = {
-                        player.setProperty("sid", t.id.toString())
+                        player.setSubtitleTrack(t.id)
                         DebugLog.d("UI", "字幕轨切换: ${t.id}")
                     }
                 )
@@ -1039,19 +1044,20 @@ class AwtToolbarPanel(
                 private fun fracAt(x: Int): Float =
                     ((x - pad).toFloat() / (width - pad * 2).coerceAtLeast(1)).coerceIn(0f, 1f)
                 override fun mousePressed(e: MouseEvent) {
+                    if (!isEnabled) return
                     dragging = true
                     dragFraction = fracAt(e.x)
                     volFrac = dragFraction
                     repaint()
                 }
                 override fun mouseDragged(e: MouseEvent) {
-                    if (!dragging) return
+                    if (!isEnabled || !dragging) return
                     dragFraction = fracAt(e.x)
                     volFrac = dragFraction
                     repaint()
                 }
                 override fun mouseReleased(e: MouseEvent) {
-                    if (!dragging) return
+                    if (!isEnabled || !dragging) return
                     dragging = false
                     dragFraction = fracAt(e.x)
                     volFrac = dragFraction
@@ -1149,12 +1155,24 @@ class AwtToolbarPanel(
             seekBar.isEnabled = !isLocked
             seekBar.repaint()
         }
+        if (::volumeBar.isInitialized) {
+            volumeBar.isEnabled = !isLocked
+            volumeBar.repaint()
+        }
+        if (::lockBtn.isInitialized) {
+            lockBtn.dimmed = !isLocked
+            lockBtn.toolTipText = if (isLocked) "已锁定，点按解锁" else "锁屏"
+            lockBtn.repaint()
+        }
     }
 
     private fun toggleLock() {
         isLocked = !isLocked
         applyEnabledStates()
-        showTip(if (isLocked) "已锁定" else "已解锁", "锁定")
+        showTip(
+            if (isLocked) "已锁定" else "已解锁",
+            if (::lockBtn.isInitialized) lockBtn.toolTipText else null
+        )
     }
 
     private fun cycleSpeed() {
@@ -1180,12 +1198,9 @@ class AwtToolbarPanel(
     private fun showCastDialog() {
         val owner = SwingUtilities.getWindowAncestor(this) ?: return
         val anchor = findButtonByTooltip("投屏") ?: this
+        // 对齐安卓 PlayerActivity.showCastDialog：当前版本不支持投屏，不做假搜索；点行即关弹窗。
         val rows = listOf(
-            PlayerGlassCard.Row(label = "正在搜索设备…", enabled = false),
-            PlayerGlassCard.Row(
-                label = "重新搜索",
-                action = { showTip("正在搜索投屏设备…", "投屏") }
-            )
+            PlayerGlassCard.Row(label = "当前版本不支持投屏")
         )
         PlayerGlassCard.showRows(owner, "投屏", rows, width = 250, anchor = anchor)
     }

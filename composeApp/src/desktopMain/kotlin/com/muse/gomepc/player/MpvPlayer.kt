@@ -161,6 +161,8 @@ class MpvPlayer : Closeable {
     private val fileGeneration = AtomicInteger(0)
     /** 选字幕后台任务是否在途，避免 FILE_LOADED/TRACKS_CHANGED 重复拉起多个线程。 */
     private val subSelectInFlight = AtomicBoolean(false)
+    /** 串行化手动选字幕与后台自动选字幕的最终写入，避免自动线程在手动选择后又覆盖 sid。 */
+    private val subtitleSelectionLock = Any()
     /** getProperty* 复用线程本地内存，避免每次分配 Memory。 */
     private val doubleMem: ThreadLocal<Memory> = ThreadLocal.withInitial { Memory(8) }
     private val longMem: ThreadLocal<Memory> = ThreadLocal.withInitial { Memory(8) }
@@ -521,10 +523,10 @@ class MpvPlayer : Closeable {
      * 选字幕轨：id < 0 表示关闭字幕（sid=no）。
      * 手动选轨成功后置位 autoSubSelectedForFile，自动选字幕不再覆盖手动选择。
      */
-    fun setSubtitleTrack(id: Int): Boolean {
+    fun setSubtitleTrack(id: Int): Boolean = synchronized(subtitleSelectionLock) {
         val ok = setPropertyInternal("sid", if (id < 0) "no" else id.toString())
         if (ok) autoSubSelectedForFile = true
-        return ok
+        ok
     }
 
     /**
@@ -589,15 +591,20 @@ class MpvPlayer : Closeable {
                     DebugLog.d("Sub", "当前字幕已是最佳中文轨 (sid=$currentSidId)，不重复设置")
                     return true
                 }
-                if (gen != fileGeneration.get() || handle == null) return false
-                val ok = setPropertyInternal("sid", bestTrack.id.toString())
-                if (ok) {
-                    autoSubSelectedForFile = true
-                    DebugLog.d("Sub", "自动选默认简体中文字幕: sid=${bestTrack.id} (score=$bestScore)")
-                    return true
+                // 最终写入与手动选轨互斥并复查标志：后台线程计算期间用户若已手动选轨，绝不覆盖。
+                return synchronized(subtitleSelectionLock) {
+                    if (autoSubSelectedForFile) return@synchronized true
+                    if (gen != fileGeneration.get() || handle == null) return@synchronized false
+                    val ok = setPropertyInternal("sid", bestTrack.id.toString())
+                    if (ok) {
+                        autoSubSelectedForFile = true
+                        DebugLog.d("Sub", "自动选默认简体中文字幕: sid=${bestTrack.id} (score=$bestScore)")
+                        true
+                    } else {
+                        DebugLog.d("Sub", "设置 sid=${bestTrack.id} 失败")
+                        false
+                    }
                 }
-                DebugLog.d("Sub", "设置 sid=${bestTrack.id} 失败")
-                return false
             }
             if (attempt < 2) {
                 try {

@@ -321,3 +321,12 @@
 - 用户要了Moon源代码，已发 moon-src.zip（53个kt+gradle配置，不含keystore）
 - Gome PC当前版本：1.0.275（回到1.0.266代码：白环+毛玻璃+5按钮）
 - 1.0.272/273/274作废
+
+## 2026-12-27 第一批真 bug / 假功能修复（1.0.545）
+- 锁屏：AWT 工具栏新增独立锁屏按钮（`isLockButton=true`），锁定后其它按钮、进度条、音量条禁用，锁屏按钮仍可点解锁；未锁定半透明、锁定全亮，提示文案对齐安卓。
+- 字幕：工具栏关闭/选轨与详情页预选统一走 `MpvPlayer.setSubtitleTrack` 置手动标志；后台自动选简中字幕最终写 `sid` 前在同一把锁内复查标志，避免计算期间手动选择后被覆盖。
+- 备用线路：`Prefs.rememberCurrentServer` 在读-改-写锁内先取旧条目，登录/切服刷新时保留 `backupProtocol/backupHost/backupPort/backupPath/backupName`，不再清掉已填备用线路。
+- 投屏：删除假搜索设备流程，弹窗只显示“当前版本不支持投屏”，对齐安卓 `PlayerActivity.showCastDialog`。
+- 搜索入口：James 纠正审计第 5 项不成立；核实收藏页右卡已有紧凑搜索面板且可达，本批未改搜索入口，也未动 dock 形态、现代主题、应用锁。
+- 版本：1.0.544 → 1.0.545（AppVersion 与 packageVersion 同步）。
+- 验证：本机 `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（0 错误，仅既有弃用/无用断言等警告）；随后走 GitHub Actions 出 Windows 包。
