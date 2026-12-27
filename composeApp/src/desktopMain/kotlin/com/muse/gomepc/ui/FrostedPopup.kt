@@ -228,7 +228,7 @@ class FrostedPopup(
         // 窗口圆角裁剪：acrylic 整矩形模糊不裁形状底部呈方角
         try {
             dlg.shape = java.awt.geom.RoundRectangle2D.Float(
-                0f, 0f, dlg.width.toFloat(), dlg.height.toFloat(),
+                1f, 1f, (dlg.width - 2).toFloat(), (dlg.height - 2).toFloat(),
                 CORNER_RADIUS.toFloat(), CORNER_RADIUS.toFloat())
         } catch (_: Throwable) { }
 

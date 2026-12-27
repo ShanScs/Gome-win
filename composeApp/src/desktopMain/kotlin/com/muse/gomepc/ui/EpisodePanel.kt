@@ -242,7 +242,7 @@ class EpisodePanel(
         // 窗口圆角裁剪：acrylic 整矩形模糊不裁形状底部呈方角
         try {
             dlg.shape = java.awt.geom.RoundRectangle2D.Float(
-                0f, 0f, dlg.width.toFloat(), dlg.height.toFloat(), 32f, 32f)
+                1f, 1f, (dlg.width - 2).toFloat(), (dlg.height - 2).toFloat(), 32f, 32f)
         } catch (_: Throwable) { }
         dlg.isVisible = true
         dlg.toFront()

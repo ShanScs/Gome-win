@@ -132,10 +132,15 @@ object WinAcrylic {
     }
 
     private fun applyRoundCorners(window: java.awt.Window, radiusPx: Int) {
-        // AWT shape 先设（非 Windows/回退路径靠它）
+        // 裁剪区域与面板内容 shape 严格对齐：三面板 paint 的内容 shape
+        // 都是内缩 1 逻辑像素、弧直径 radiusPx*2（PlayerGlassCard/
+        // EpisodePanel 32、FrostedPopup 16）。旧裁剪贴窗口外沿（0,0），
+        // 内容 shape 与窗口边之间留 1px 环带，环带内只有 acrylic 白纱
+        // 没有内容高光/描边，角部环带最宽呈白色月牙（James 实机截图）。
+        // AWT shape 先设（非 Windows/回退路径靠它），同样内缩 1。
         try {
             window.shape = java.awt.geom.RoundRectangle2D.Float(
-                0f, 0f, window.width.toFloat(), window.height.toFloat(),
+                1f, 1f, (window.width - 2).toFloat(), (window.height - 2).toFloat(),
                 radiusPx * 2f, radiusPx * 2f)
         } catch (_: Throwable) { }
         val u = user32 ?: return
@@ -148,12 +153,15 @@ object WinAcrylic {
         val pw = kotlin.math.round(window.width * scale).toInt()
         val ph = kotlin.math.round(window.height * scale).toInt()
         val pr = kotlin.math.round(radiusPx * scale).toInt()
+        // 内缩 1 逻辑像素与内容 shape 对齐（物理像素 inset=scale）
+        val inset = kotlin.math.round(scale).toInt().coerceAtLeast(1)
         // rgn 与 dwm 各自独立 try：一条抛错不能拖死另一条（1.0.557 教训）
         var rgnOk = false
         try {
             val g = gdi32
             if (g != null) {
-                val hrgn = g.CreateRoundRectRgn(0, 0, pw + 1, ph + 1, pr * 2, pr * 2)
+                val hrgn = g.CreateRoundRectRgn(
+                    inset, inset, pw - inset + 1, ph - inset + 1, pr * 2, pr * 2)
                 if (hrgn != null) {
                     rgnOk = u.SetWindowRgn(hwnd, hrgn, true) != 0
                     // SetWindowRgn 成功后区域归系统所有，不能 DeleteObject；
@@ -167,7 +175,10 @@ object WinAcrylic {
         var dwmOk = false
         try {
             dwmapi?.let { d ->
-                val v = com.sun.jna.ptr.IntByReference(2)
+                // DWMWCP_DONOTROUND=1：系统圆角半径固定约 8，与内容
+                // 半径 16 对不上，两套裁剪叠加角部露白月牙。圆角只靠
+                // 上面与内容 shape 对齐的 SetWindowRgn 一套，关掉系统那套。
+                val v = com.sun.jna.ptr.IntByReference(1)
                 dwmOk = d.DwmSetWindowAttribute(hwnd, 33, v, 4) == 0
             }
         } catch (t: Throwable) {

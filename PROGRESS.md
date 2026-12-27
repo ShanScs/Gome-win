@@ -414,3 +414,6 @@
 
 ## 2026-12-27 面板方角真修复（1.0.558）
 - James 日志实锤 roundCorners 失败：CreateRoundRectRgn 在 gdi32，1.0.557 挂 user32 抛错且挡住 DWM 代码。改 gdi32 绑定+独立 try+DPI 物理像素+动画后复apply。面板位置 James 确认没问题，未改。版本 1.0.557→1.0.558。
+
+## 2026-12-27 面板四角白月牙（1.0.559）
+- James 截图弹幕菜单四角白色月牙，日志 rgn=true dwm=true r=16 scale=2.0。内容 shape 内缩 1px 半径 16，裁剪贴外沿留 acrylic-only 环带；DWM 系统圆角约 8 与内容两套叠加。改 WinAcrylic：区域内缩 1 逻辑像素对齐内容、DWMWCP_DONOTROUND 关系统圆角、三面板 dlg.shape 内缩。版本 1.0.558→1.0.559。

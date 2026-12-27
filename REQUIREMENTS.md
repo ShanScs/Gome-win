@@ -221,3 +221,6 @@
 ### 1.0.558 面板方角真修复（2026-12-27，James 日志实锤）
 - [x] WinAcrylic roundCorners 失败：CreateRoundRectRgn 挂错 DLL（在 gdi32 不在 user32），JNA 抛错且抛错点在 DWM 圆角代码之前，DWM 那条根本没执行，双保险一条没生效。改 gdi32 绑定、rgn/dwm 独立 try、SetWindowRgn 用 DPI 物理像素、滑入动画后复apply，日志记 rgn/dwm/scale/bounds
 - 面板位置 James 确认已在控制栏上面、没问题，不改下沿位置
+
+### 1.0.559 面板四角白月牙修复（2026-12-27，James 实机截图）
+- [x] 面板四角圆了但角上白色月牙。根因：内容 shape 内缩 1 逻辑像素、半径 16（FrostedPopup 8），窗口裁剪区域贴窗口外沿，环带内只有 acrylic 白纱无内容，角部最宽呈月牙；DWM 系统圆角半径约 8 与内容 16 两套裁剪叠加。改：裁剪区域内缩 1 与内容 shape 严格对齐（物理像素乘 DPI），DWM 圆角偏好关掉（DONOTROUND）只靠 SetWindowRgn 一套，三面板 dlg.shape 同步内缩。面板位置不动

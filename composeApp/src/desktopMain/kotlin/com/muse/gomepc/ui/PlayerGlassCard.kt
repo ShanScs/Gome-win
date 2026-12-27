@@ -322,7 +322,7 @@ object PlayerGlassCard {
         // 窗口圆角裁剪：acrylic 是系统合成整矩形模糊，不裁窗口形状底部呈方角
         try {
             dlg.shape = java.awt.geom.RoundRectangle2D.Float(
-                0f, 0f, cardW.toFloat(), cardH.toFloat(), 32f, 32f)
+                1f, 1f, (cardW - 2).toFloat(), (cardH - 2).toFloat(), 32f, 32f)
         } catch (_: Exception) { }
 
         // Esc 关闭
