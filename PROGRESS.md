@@ -401,3 +401,9 @@
 - 改 Main.kt：hazeActive 状态控制 hazeSource 挂载；onPlay 先 hazeActive=false、delay 150ms 再 screen=Player；LaunchedEffect(screen) 回主界面恢复 true。顶栏胶囊/浮层卡毛玻璃在主界面不变。
 - 版本：1.0.554 → 1.0.555。实机复验：进播放只有视频+播放器 UI、主页不透出；退出回主页顶栏胶囊仍毛玻璃；连续进出多次不残留。
 - 实时模糊：新增 WinAcrylic（JNA user32 SetWindowCompositionAttribute，acrylic blur-behind + ABGR tint）。三播放器面板显示后 apply，成功则不启动 LiveGlass、不画抓帧底与白纱；失败回退抓帧。日志 WinAcrylic apply ok= 记录实机是否生效。
+
+## 2026-12-27 播放器面板置顶不消失（1.0.556）
+- James 截图：切到聊天窗口后弹幕设置面板仍在最上层。根因 alwaysOnTop + owner 铸空成无主窗口（WinAcrylic 未改层级，问题此前就有，acrylic 后更显眼）。
+- 新增 PanelWindowGuard：主窗口/面板 WindowListener，oppositeWindow 在本应用 owner 链内不藏，去其他应用（null）或最小化隐藏、回主窗口恢复；FrostedPopup 菜单类直接 dismiss。三面板 owner 改最顶层主窗口、去 alwaysOnTop。PlayerScreen onDispose 统一 dismiss 三面板（EpisodePanel/FrostedPopup 加 current 注册表）。
+- 版本：1.0.555 → 1.0.556。实机复验：开弹幕设置切其他应用面板消失、切回恢复；选集/菜单弹窗同；最小化主窗口面板不悬空；面板开着退出播放器面板关闭。
+- 同版追加两 bug：面板压进度条方角（窗口 shape 圆角裁剪三面板统一 + 锚点面板下沿上移 52 避控制栏 + 选集下边距 100）；控制栏拦截面板点击/滚动（工具栏去 alwaysOnTop + 面板 toFront）。复验：字幕面板下沿不压进度条、四角圆角、面板内点击与滚轮正常、控制栏仍在视频之上可点。

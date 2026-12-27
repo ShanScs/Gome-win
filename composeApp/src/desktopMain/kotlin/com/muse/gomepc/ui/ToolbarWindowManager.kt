@@ -83,8 +83,10 @@ object ToolbarWindowManager {
                 currentGetVolume = getVolume
                 if (window == null) {
                     val win = javax.swing.JWindow(owner).apply {
-                        // 单窗口下必须 alwaysOnTop，否则会被主窗口盖住
-                        isAlwaysOnTop = true
+                        // 不置顶：alwaysOnTop 会盖住播放器面板，重叠区点击/滚轮
+                        // 被控制栏拦截（James 实机）。owned 窗口 z 序随主窗口，
+                        // 面板后打开自然在其上；显示时 toFront 保在视频之上。
+                        isAlwaysOnTop = false
                         background = java.awt.Color(0, 0, 0, 0)
                     }
                     val panel = AwtToolbarPanel(

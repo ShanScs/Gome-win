@@ -32,6 +32,13 @@ class FrostedPopup(
 
     private var dialog: JDialog? = null
     private var liveSession: LiveGlass.Session? = null
+    private var guardDetach: (() -> Unit)? = null
+
+    companion object {
+        /** 当前打开的弹窗（退出播放器时统一关闭） */
+        @Volatile var current: FrostedPopup? = null
+        fun dismissCurrent() { try { current?.dismiss() } catch (_: Throwable) { } }
+    }
 
     // dp = px (mdpi baseline)
     private val POPUP_WIDTH = 210
@@ -53,7 +60,8 @@ class FrostedPopup(
         }
         dismiss()
 
-        val dlg = JDialog(owner as? Frame, "", false).apply {
+        // owner 挂最顶层主窗口，z 序随主窗口（旧写法铸空成无主窗口）
+        val dlg = JDialog(PanelWindowGuard.topWindow(owner) as? Frame, "", false).apply {
             isUndecorated = true
             background = Color(0, 0, 0, 0)
         }
@@ -213,6 +221,12 @@ class FrostedPopup(
         dlg.pack()
         dlg.size = Dimension(width, dlg.height)
         dlg.validate()
+        // 窗口圆角裁剪：acrylic 整矩形模糊不裁形状底部呈方角
+        try {
+            dlg.shape = java.awt.geom.RoundRectangle2D.Float(
+                0f, 0f, dlg.width.toFloat(), dlg.height.toFloat(),
+                CORNER_RADIUS.toFloat(), CORNER_RADIUS.toFloat())
+        } catch (_: Throwable) { }
 
         // 定位：优先锚点上方，上方空间不足时放锚点下方，屏幕钳制（安卓小圆角弹窗的桌面实现）
         // 用锚点所在的屏幕（多屏时不能用默认屏，否则弹窗可能出现在另一台显示器上）
@@ -223,7 +237,8 @@ class FrostedPopup(
             val anchorLoc = anchor.locationOnScreen
             var x = (anchorLoc.x + anchor.width - width)
                 .coerceIn(bounds.x, (bounds.x + bounds.width - width).coerceAtLeast(bounds.x))
-            var y = anchorLoc.y - dlg.height - 8
+            // 下沿避开底部控制栏（进度行+边距），防压进度条与点击/滚轮被拦截
+            var y = anchorLoc.y - dlg.height - 52
             if (y < bounds.y) {
                 // 上方放不下：放锚点下方
                 y = anchorLoc.y + anchor.height + 8
@@ -236,6 +251,9 @@ class FrostedPopup(
         }
 
         dialog = dlg
+        current = this
+        // 菜单类弹窗切应用直接关，不恢复
+        guardDetach = PanelWindowGuard.attach(dlg, PanelWindowGuard.topWindow(owner), PanelWindowGuard.Mode.DISMISS) { dismiss() }
         // 点外消失（AWTEventListener 全局监听按下）
         val listener = AWTEventListener { e ->
             if (e is MouseEvent && e.id == MouseEvent.MOUSE_PRESSED) {
@@ -253,6 +271,7 @@ class FrostedPopup(
         outsideListener = listener
         Toolkit.getDefaultToolkit().addAWTEventListener(listener, AWTEvent.MOUSE_EVENT_MASK)
         dlg.isVisible = true
+        dlg.toFront()
         // 实时模糊优先 DWM acrylic，失败回退抓帧活模糊
         acrylic = WinAcrylic.apply(dlg, 0xA5FFFFFF.toInt())
         if (acrylic) content.repaint()
@@ -267,6 +286,9 @@ class FrostedPopup(
     private var outsideListener: AWTEventListener? = null
 
     fun dismiss() {
+        if (current === this) current = null
+        try { guardDetach?.invoke() } catch (_: Throwable) { }
+        guardDetach = null
         try { liveSession?.stop() } catch (_: Throwable) { }
         liveSession = null
         try {

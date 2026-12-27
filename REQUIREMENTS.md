@@ -208,3 +208,8 @@
 ### 1.0.555 播放中主页透出修复（2026-12-27，James 实机截图纠正为正在播放）
 - [x] 播放中主页轮播/继续观看整层透在播放器上（播放器标题/网速/进度条/控制按钮都在、mpv 在播）。根因：1.0.553 hazeSource 常挂整屏离屏捕获，切播放页时捕获层销毁与 SwingPanel heavyweight Canvas 创建同帧叠加，Compose 渲染停在主页帧；AWT 工具栏独立窗口照常更新。改：点播进播放器前先摘 Haze 源、等 150ms 再切页；回主界面恢复源，顶栏胶囊/浮层卡真毛玻璃不变
 - [x] 实时模糊（James 指出抓帧不是实时模糊、播放器以前与主页共用窗口）：查清层级——视频是 mpv 原生 HWND 表面（wid 子窗口或 render API swapchain 画在 Canvas 上），不在 Compose 场景里，主窗口 Haze 模糊源只含 Compose 内容、模糊不到视频；Compose overlay 又被 heavyweight Canvas 压住，故面板走独立 JDialog。改 DWM acrylic（SetWindowCompositionAttribute ACCENT_ENABLE_ACRYLICBLURBEHIND）：系统合成器实时模糊面板背后的视频，零抓帧、随视频实时变；PlayerGlassCard/EpisodePanel/FrostedPopup 三面板接入，acrylic 成功跳过抓帧与白纱自绘（只留高光/描边），失败/非 Windows 回退 LiveGlass 抓帧
+
+### 1.0.556 播放器面板置顶不消失修复（2026-12-27，James 实机截图）
+- [x] 切到其他应用后弹幕设置面板仍浮在最上层盖住其他窗口。根因：PlayerGlassCard/EpisodePanel 设 isAlwaysOnTop=true，且 JDialog(owner as? Frame) 在 owner 是工具栏 JWindow 时铸空，面板成无主全局置顶窗口。改：三面板（PlayerGlassCard/EpisodePanel/FrostedPopup）owner 挂最顶层主窗口、去掉 alwaysOnTop；新增 PanelWindowGuard 监听主窗口/面板失焦与最小化，焦点去其他应用时面板隐藏（菜单弹窗直接关）、回主窗口恢复，焦点在本应用窗口间转移不误藏。退出播放器统一关闭三面板（此前未关）。工具栏窗口已有失焦隐藏定时器，不动
+- [x] 字幕选择面板下沿压住进度条、底部圆角没裁住呈方角（James 第二张图）：acrylic 是系统整矩形模糊，paint 的圆角 shape 裁不住。三面板统一设窗口 shape 圆角裁剪；锚点面板下沿上移避开控制栏（锚点上方进度行+边距共 52），选集面板下边距 80→100
+- [x] 呼出卡片时控制栏影响点击与滚动（James 补充）：工具栏 JWindow alwaysOnTop 盖住面板，重叠区点击/滚轮被控制栏拦截。工具栏去 alwaysOnTop（owned 窗口 z 序随主窗口，显示时 toFront 保在视频之上），面板打开 toFront，面板区域内点击/滚轮归面板

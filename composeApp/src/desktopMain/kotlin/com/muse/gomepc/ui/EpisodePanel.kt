@@ -44,10 +44,14 @@ class EpisodePanel(
     private var dialog: JDialog? = null
     private var outsideClickListener: AWTEventListener? = null
     private var liveSession: LiveGlass.Session? = null
+    private var guardDetach: (() -> Unit)? = null
     // 缩略图加载：固定线程池 + 任务列表（关闭面板时取消未完成的）+ URL→图标缓存
     private val thumbFutures = mutableListOf<Future<*>>()
 
     companion object {
+        /** 当前打开的选集面板（退出播放器时统一关闭） */
+        @Volatile var current: EpisodePanel? = null
+        fun dismissCurrent() { try { current?.dismiss() } catch (_: Throwable) { } }
         private val thumbExecutor = Executors.newFixedThreadPool(4)
         private val thumbCache = ConcurrentHashMap<String, ImageIcon>()
         private const val THUMB_MAX_BYTES = 10 * 1024 * 1024
@@ -71,10 +75,9 @@ class EpisodePanel(
         val dlg = JDialog(owner as? Frame, "剧集", false).apply {
             isUndecorated = true
             background = Color(0, 0, 0, 0)
-            // 置顶：弹幕透明 JWindow 与本对话框在屏幕上重叠，且每 500ms setBounds
-            // 重定位，可能抢占层级截获滚轮事件并重发到主窗口，导致滚动路径中途
-            // 换目标、方向看起来翻了。置顶保证滚轮始终落到本面板的显式处理器。
-            isAlwaysOnTop = true
+            // 不置顶：alwaysOnTop 会让面板切应用后仍盖住其他窗口（1.0.556 修）。
+            // owner 是主窗口，z 序随主窗口；弹幕 JWindow 同为子窗口，
+            // 本面板后创建且 show 时 toFront，滚轮落点不受影响。
         }
 
         var backdrop: BufferedImage? = null
@@ -214,11 +217,14 @@ class EpisodePanel(
         Toolkit.getDefaultToolkit().addAWTEventListener(outsideClickListener, AWTEvent.MOUSE_EVENT_MASK)
 
         dialog = dlg
+        current = this
+        guardDetach = PanelWindowGuard.attach(dlg, PanelWindowGuard.topWindow(owner), PanelWindowGuard.Mode.HIDE_RESTORE) { dismiss() }
         // 位置恢复 421 前原位：右侧、上下距窗口边框 80（靠左是设置卡规格，不是选集）
         try {
             val ownerH = owner.height
             val topBottomMargin = 80
-            val panelH = (ownerH - topBottomMargin * 2).coerceAtLeast(300)
+            // 下边距 100 避开底部控制栏（进度行+按钮行约 88），防压进度条
+            val panelH = (ownerH - topBottomMargin - 100).coerceAtLeast(300)
             val ownerLoc = owner.locationOnScreen
             val x = ownerLoc.x + owner.width - PANEL_W - 12
             val y = ownerLoc.y + topBottomMargin
@@ -229,7 +235,13 @@ class EpisodePanel(
         } catch (_: Throwable) {
             try { dlg.setLocationRelativeTo(owner) } catch (_: Throwable) { }
         }
+        // 窗口圆角裁剪：acrylic 整矩形模糊不裁形状底部呈方角
+        try {
+            dlg.shape = java.awt.geom.RoundRectangle2D.Float(
+                0f, 0f, dlg.width.toFloat(), dlg.height.toFloat(), 32f, 32f)
+        } catch (_: Throwable) { }
         dlg.isVisible = true
+        dlg.toFront()
         // 实时模糊优先 DWM acrylic，失败回退抓帧活模糊
         acrylic = WinAcrylic.apply(dlg, if (PlayerGlassCard.dark) 0xC3181E26.toInt() else 0xAFFFFFFF.toInt())
         if (acrylic) content.repaint()
@@ -458,6 +470,9 @@ class EpisodePanel(
     }
 
     fun dismiss() {
+        if (current === this) current = null
+        try { guardDetach?.invoke() } catch (_: Throwable) { }
+        guardDetach = null
         try { liveSession?.stop() } catch (_: Throwable) { }
         liveSession = null
         // 取消未完成的缩略图加载任务，避免关闭后仍在后台下载/写已销毁组件

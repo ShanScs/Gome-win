@@ -1239,6 +1239,10 @@ fun PlayerScreen(
     // 退出播放器时隐藏工具栏（单例复用，不销毁）
     DisposableEffect(Unit) {
         onDispose {
+            // 退出播放器必须关掉所有播放器面板（弹幕设置/选集/菜单弹窗）
+            try { PlayerGlassCard.dismiss() } catch (_: Throwable) { }
+            try { EpisodePanel.dismissCurrent() } catch (_: Throwable) { }
+            try { FrostedPopup.dismissCurrent() } catch (_: Throwable) { }
             try {
                 ToolbarWindowManager.hide()
                 com.muse.gomepc.player.DebugLog.d("UI", "工具栏已隐藏")

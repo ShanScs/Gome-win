@@ -32,6 +32,7 @@ object PlayerGlassCard {
     private var outsideListener: AWTEventListener? = null
     private var slideTimer: Timer? = null
     private var liveSession: LiveGlass.Session? = null
+    private var guardDetach: (() -> Unit)? = null
 
     val dark: Boolean get() = GomeTheme.glassDark
     fun textColor(): Color = if (dark) Color(0xF5, 0xF7, 0xFA) else Color(0x1A, 0x1A, 0x1A)
@@ -95,6 +96,8 @@ object PlayerGlassCard {
         }
 
     fun dismiss() {
+        try { guardDetach?.invoke() } catch (_: Exception) { }
+        guardDetach = null
         try { liveSession?.stop() } catch (_: Exception) { }
         liveSession = null
         try { slideTimer?.stop() } catch (_: Exception) { }
@@ -219,7 +222,9 @@ object PlayerGlassCard {
                 val anchorLoc = anchor.locationOnScreen
                 targetX = (anchorLoc.x + anchor.width - cardW)
                     .coerceIn(bounds.x, (bounds.x + bounds.width - cardW).coerceAtLeast(bounds.x))
-                targetY = anchorLoc.y - cardH - 8
+                // 面板下沿避开底部控制栏：锚点按钮上方还有进度行(32)+边距，
+                // 下沿压进度条且重叠区点击/滚轮被控制栏窗口拦截（James 实机）
+                targetY = anchorLoc.y - 52 - cardH
                 if (targetY < bounds.y) targetY = anchorLoc.y + anchor.height + 8
                 targetY = targetY.coerceAtMost((bounds.y + bounds.height - cardH).coerceAtLeast(bounds.y))
             } catch (_: Exception) { }
@@ -229,10 +234,11 @@ object PlayerGlassCard {
         var backdrop = captureBlur(Rectangle(targetX, targetY, cardW, cardH))
         var acrylic = false
 
-        val dlg = JDialog(owner as? Frame, "", false).apply {
+        // owner 挂最顶层主窗口（旧写法 owner as? Frame 在 owner 是工具栏
+        // JWindow 时铸空 + alwaysOnTop，面板成全局置顶，切应用盖住其他窗口）
+        val dlg = JDialog(topOwner as? Frame, "", false).apply {
             isUndecorated = true
             background = Color(0, 0, 0, 0)
-            isAlwaysOnTop = true
         }
         val root = object : JPanel(BorderLayout()) {
             init { isOpaque = false }
@@ -304,6 +310,11 @@ object PlayerGlassCard {
         root.add(scroll, BorderLayout.CENTER)
         dlg.contentPane = root
         dlg.setSize(cardW, cardH)
+        // 窗口圆角裁剪：acrylic 是系统合成整矩形模糊，不裁窗口形状底部呈方角
+        try {
+            dlg.shape = java.awt.geom.RoundRectangle2D.Float(
+                0f, 0f, cardW.toFloat(), cardH.toFloat(), 32f, 32f)
+        } catch (_: Exception) { }
 
         // Esc 关闭
         dlg.rootPane.getInputMap(JComponent.WHEN_IN_FOCUSED_WINDOW)
@@ -328,11 +339,13 @@ object PlayerGlassCard {
         Toolkit.getDefaultToolkit().addAWTEventListener(listener, AWTEvent.MOUSE_EVENT_MASK)
 
         dialog = dlg
+        guardDetach = PanelWindowGuard.attach(dlg, topOwner, PanelWindowGuard.Mode.HIDE_RESTORE) { dismiss() }
         // 入场动画：自定义面板从右侧滑入（+32px→目标位），行菜单保持 12px 上浮
         val startX = if (anchor == null) targetX + 32 else targetX
         val startY = if (anchor == null) targetY else targetY + 12
         dlg.setLocation(startX, startY)
         dlg.isVisible = true
+        dlg.toFront()
         // 实时模糊优先：DWM acrylic 模糊面板背后的视频（系统合成、零抓帧）；
         // 失败回退 LiveGlass 抓帧活模糊
         acrylic = WinAcrylic.apply(dlg, if (dark) 0xB9181E26.toInt() else 0xA5FFFFFF.toInt())
