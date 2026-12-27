@@ -57,19 +57,9 @@ fun LoginScreen(
     var password by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    // 主题：原版用 Material 默认色（原值不变），现代用深色输入框/强调色按钮
-    val fieldColors = if (GomeTheme.modern) OutlinedTextFieldDefaults.colors(
-        focusedTextColor = GomeTheme.TextPrimary,
-        unfocusedTextColor = GomeTheme.TextPrimary,
-        focusedBorderColor = GomeTheme.Accent,
-        unfocusedBorderColor = Color(0xFF3A3F47),
-        focusedLabelColor = GomeTheme.Accent,
-        unfocusedLabelColor = GomeTheme.TextSecondary,
-        cursorColor = GomeTheme.Accent
-    ) else OutlinedTextFieldDefaults.colors()
-    val loginButtonColors = if (GomeTheme.modern)
-        ButtonDefaults.buttonColors(containerColor = GomeTheme.Accent)
-    else ButtonDefaults.buttonColors()
+    // 输入框/按钮用 Material 默认色
+    val fieldColors = OutlinedTextFieldDefaults.colors()
+    val loginButtonColors = ButtonDefaults.buttonColors()
 
     fun parseServerUrl(input: String): Boolean {
         val s = input.trim()
@@ -144,7 +134,7 @@ fun LoginScreen(
     ) {
         MGlassBox(
             Modifier.width(420.dp), corner = 20.dp,
-            tint = if (GomeTheme.modern) Color(0xFF16191F) else MGlass.Tint
+            tint = MGlass.Tint
         ) {
             Column(
                 Modifier.padding(32.dp),

@@ -348,3 +348,11 @@
 - 轮播换色对齐安卓：滑动途中保持旧底板色，停稳瞬时换色；预取下一页不提前上报。
 - D4/D5 按 James 决定保持 PC 现状：hero/详情维持 640dp，分区顺序维持继续观看→媒体库→各库。
 - 版本：1.0.546 → 1.0.547（AppVersion 与 packageVersion 同步）。
+
+## 2026-12-27 渐变主题第三批清理（1.0.548）
+- 去掉“现代”第三档：`GomeTheme.modern` 及全 UI/播放器/顶栏/登录/选集面板的现代分支删除，设置主题单选只剩原版/渐变；旧存档 `modern` 初始化时迁移到原版——现代本是原版布局加红色点缀且已半残，迁原版保留浅色布局习惯，不突然切到渐变底板。
+- 删色相取色整套死代码（posterHue/sampleHue/firstHue/cachedFirstHue/loadHue/getHue 及色相缓存）和旧 gradientBgColors/lightenToGray/gradientGrayColors；取色只剩 PosterDark 底板色。
+- 预取门控+限量：原版轮播/详情不取底板色；轮播删全 12 页背景色+2560 大图串行预缓存，只预下一页（大图两主题、底板色只渐变）；首页卡片预取限 96 张串行、滚动暂停，与 192MB 图片缓存对齐不再互淘汰。
+- 注释对齐：Prefs 主题 original/gradient、缓存上限 192MB、预取说明、弹窗/玻璃恒浅色固定值、Main 顶栏+浮层形态。
+- dock 残骸删除：DockBar.kt、TrueBlurDock.kt、ModernSidebar.kt、Main 未用 import、设置全屏/浮层 dock 行与弹窗、Prefs.dockStyle；顶栏+浮层导航原样保留。
+- 版本：1.0.547 → 1.0.548（AppVersion 与 packageVersion 同步）。

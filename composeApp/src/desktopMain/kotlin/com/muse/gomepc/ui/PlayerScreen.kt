@@ -1563,7 +1563,7 @@ fun PlayerScreen(
         }) {
             MGlassBox(
                 Modifier.fillMaxWidth(), corner = 18.dp,
-                tint = if (GomeTheme.modern) Color(0xCC14161A) else MGlass.Tint
+                tint = MGlass.Tint
             ) {
                 Row(
                     Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
@@ -1572,7 +1572,7 @@ fun PlayerScreen(
                     PlayPauseButton(paused = paused, onClick = { player.togglePause() })
                     Spacer(Modifier.width(12.dp))
                     Text(formatTime(if (dragging) dragPos.toDouble() else timePos),
-                        color = if (GomeTheme.modern) Color.White else Color(0xFF1A1A1A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                        color = Color(0xFF1A1A1A), fontSize = 13.sp, fontWeight = FontWeight.Bold)
                     key(episodeId) {
                     Slider(
                         value = (if (dragging) dragPos else timePos.toFloat()).let { v -> if (v.isNaN()) 0f else v }.coerceIn(0f, duration.toFloat().let { d -> if (d.isNaN()) 1f else d }.coerceAtLeast(1f)),
@@ -1590,45 +1590,37 @@ fun PlayerScreen(
                         },
                         valueRange = 0f..duration.toFloat().let { d -> if (d.isNaN()) 1f else d }.coerceAtLeast(1f),
                         modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-                        colors = if (GomeTheme.modern) SliderDefaults.colors(
-                            thumbColor = GomeTheme.Accent,
-                            activeTrackColor = GomeTheme.Accent,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-                        ) else SliderDefaults.colors()
+                        colors = SliderDefaults.colors()
                     )
                     } // key(episodeId) - Slider
-                    Text(formatTime(duration), color = if (GomeTheme.modern) Color.White.copy(alpha = 0.6f) else Color(0xFF555555), fontSize = 13.sp)
+                    Text(formatTime(duration), color = Color(0xFF555555), fontSize = 13.sp)
                     Spacer(Modifier.width(12.dp))
-                    Text("音量", color = if (GomeTheme.modern) Color.White.copy(alpha = 0.6f) else Color(0xFF555555), fontSize = 12.sp)
+                    Text("音量", color = Color(0xFF555555), fontSize = 12.sp)
                     Slider(
                         value = volume,
                         onValueChange = { volume = it; player.setVolume(it.toDouble()) },
                         valueRange = 0f..100f,
                         modifier = Modifier.width(100.dp),
-                        colors = if (GomeTheme.modern) SliderDefaults.colors(
-                            thumbColor = GomeTheme.Accent,
-                            activeTrackColor = GomeTheme.Accent,
-                            inactiveTrackColor = Color.White.copy(alpha = 0.25f)
-                        ) else SliderDefaults.colors()
+                        colors = SliderDefaults.colors()
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
                         if (danmakuUiOn) "弹幕开" else "弹幕关",
-                        color = if (GomeTheme.modern) Color.White else Color(0xFF1A1A1A),
+                        color = Color(0xFF1A1A1A),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable { toggleDanmaku() }.padding(8.dp)
                     )
                     Text(
                         "全屏",
-                        color = if (GomeTheme.modern) Color.White else Color(0xFF1A1A1A),
+                        color = Color(0xFF1A1A1A),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable(onClick = onFullscreen).padding(8.dp)
                     )
                     Text(
                         "日志",
-                        color = if (GomeTheme.modern) Color.White else Color(0xFF1A1A1A),
+                        color = Color(0xFF1A1A1A),
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
                         modifier = Modifier.clickable { showLogs = !showLogs }.padding(8.dp)

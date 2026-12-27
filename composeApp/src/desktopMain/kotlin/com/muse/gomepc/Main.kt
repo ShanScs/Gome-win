@@ -33,7 +33,6 @@ import com.sun.jna.platform.win32.WinDef
 import com.sun.jna.platform.win32.WinUser
 import com.muse.gomepc.ui.CustomTitleBar
 import com.muse.gomepc.ui.DetailScreen
-import com.muse.gomepc.ui.DockBar
 import com.muse.gomepc.ui.FavoritesScreen
 import com.muse.gomepc.ui.GomeTheme
 import com.muse.gomepc.ui.HomeScreen
@@ -236,7 +235,7 @@ fun main() = application {
 }
 }
 
-/** 主界面：内容区全屏 + 底部悬浮 Dock（对齐 Android HostActivity） */
+/** 主界面：内容区全屏 + 透明悬浮顶栏 + 浮层卡（PC 形态，James 定不要 dock） */
 
 @androidx.compose.runtime.Composable
 fun GomeApp(
@@ -458,7 +457,7 @@ fun GomeApp(
         return
     }
 
-    // 主界面：内容区 + 底部悬浮 Dock（Dock 永远在最上方，页面切换在 Dock 下面）
+    // 主界面：内容区 + 透明悬浮顶栏 + 浮层卡
     val homeListState = androidx.compose.foundation.lazy.rememberLazyListState()
     // 媒体库排序请求：标题栏排序图标点击时递增，LibraryScreen 监听后弹排序框
     var libSortRequest by remember { mutableStateOf(0) }
@@ -540,7 +539,6 @@ fun GomeApp(
                 else -> {}
             }
     }
-    // Dock 已删除（用户要求）：dock 模糊层专用背景/同步代码是死代码，已删
     // 统一透明标题栏配置（各页左侧 3 图标 + 可选中标题）
     val titleConfig: TitleBarConfig = when (val s = screen) {
         is Screen.Home -> TitleBarConfig(
@@ -650,6 +648,5 @@ fun GomeApp(
             onClose = onClose,
             modifier = Modifier.align(Alignment.TopCenter)
         )
-        // Dock已删除（用户要求）
     }
 }

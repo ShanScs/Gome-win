@@ -113,9 +113,9 @@ fun CustomTitleBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // 主题色：原版为灰背板+深字（原值不变），现代为深灰背板+白字
-    val pillTint = if (GomeTheme.modern) Color(0xFF23262C) else Color(0xFFBFBFBF)
-    val glyphColor = if (GomeTheme.modern) Color.White else Color(0xFF1A1A1A)
+    // 主题色：灰背板+深字
+    val pillTint = Color(0xFFBFBFBF)
+    val glyphColor = Color(0xFF1A1A1A)
     Box(
         modifier = modifier
             .fillMaxWidth()
@@ -322,7 +322,7 @@ private fun BackGlyph() {
 @Composable
 private fun SortGlyph() {
     Canvas(Modifier.size(24.dp)) {
-        val c = if (GomeTheme.modern) Color.White else Color(0xFF1A1A1A)
+        val c = Color(0xFF1A1A1A)
         val w = size.width
         // 三条横线（上长下短）
         drawLine(c, Offset(w * 0.2f, size.height * 0.3f), Offset(w * 0.62f, size.height * 0.3f), strokeWidth = 2.4f)

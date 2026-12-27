@@ -136,31 +136,29 @@ sealed interface Screen {
 }
 
 /**
- * App 主题色。
- * 原版（默认）：每个颜色的返回值与改版前逐一相同，原版渲染不受影响。
- * 现代主题：设置里切换后 modern 状态变化，读这些颜色的 Composable 自动重组换肤。
+ * App 主题色：只有原版（默认）与渐变两档。
+ * 旧存档 "modern" 在初始化时迁移到原版：现代本就是原版布局加红色点缀且已半残，
+ * 迁原版保留浅色布局习惯，不把用户突然扔进渐变底板。
  */
 object GomeTheme {
-    /** 当前是否为现代主题（Compose 状态，切换后立即生效） */
-    var modern by mutableStateOf(Prefs.theme == "modern")
-        private set
+    init {
+        if (Prefs.theme == "modern") Prefs.theme = "original"
+    }
 
-    /** 当前是否为渐变主题（海报主色背景；与 modern 并列，切换后立即生效） */
+    /** 当前是否为渐变主题（PosterDark 海报底板；切换后立即生效） */
     var gradient by mutableStateOf(Prefs.theme == "gradient")
         private set
 
-    // 渐变字色不再用全局状态：主页/详情按各自有效底板色通过
+    // 渐变字色不用全局状态：主页/详情按各自有效底板色通过
     // LocalGradientTextColors 页面局部下发（安卓硬切），其它页默认浅底深字。
 
-    /** 应用主题并持久化："modern"=现代，"gradient"=渐变，其余=原版 */
+    /** 应用主题并持久化："gradient"=渐变，其余（含旧 modern）=原版 */
     fun applyTheme(value: String) {
-        val v = when (value) { "modern" -> "modern"; "gradient" -> "gradient"; else -> "original" }
+        val v = if (value == "gradient") "gradient" else "original"
         Prefs.theme = v
-        modern = v == "modern"
         gradient = v == "gradient"
     }
 
-    // 渐变深色态（第一屏）不再借现代的值：按原版为底子，深底用白字/白提醒色，弹窗沿用原版白底黑字
     val Bg: Color
         get() = Color(0xFFEFF0F2) // APP底色统一浅灰
     val CardBg: Color
@@ -174,34 +172,31 @@ object GomeTheme {
     val SidebarBg: Color
         get() = Color(0xFFECEDEF)
 
-    /** 磨砂玻璃弹窗是否深色玻璃（现代，或渐变深色态）；原版/渐变浅底为浅色玻璃 */
+    /** 磨砂玻璃恒为浅色玻璃：两主题卡片统一浅底深字。 */
     val glassDark: Boolean
-        get() = false // 所有主题卡片统一浅灰底、深色字
+        get() = false
 
-    /**
-     * 弹窗面板底（磨砂玻璃 tint）：原版/渐变浅底白玻璃 #D9FFFFFF（透出底下海报），
-     * 现代深玻璃，渐变深色态跟随深底（深玻璃白字）。二级弹窗与设置/服务器卡共用。
-     */
+    /** 弹窗面板底：90% 白玻璃。二级弹窗与设置/服务器卡共用。 */
     val DialogBg: Color
-        get() = Color(0xE6FFFFFF) // 卡片底白色
-    /** 弹窗正文字：深玻璃近白，浅玻璃纯黑（原版字面量） */
+        get() = Color(0xE6FFFFFF)
+    /** 弹窗正文字：纯黑。 */
     val DialogText: Color
-        get() = if (glassDark) Color(0xFFF5F7FA) else Color.Black
-    /** 弹窗次级字（原版字面量 0xFF8E8E93）：深玻璃 60% 白 */
+        get() = Color.Black
+    /** 弹窗次级字：#555555。 */
     val DialogSubText: Color
         get() = Color(0xFF555555)
-    /** 分隔线（原版字面量 0xFFEFEFF4）：深玻璃半透明白 */
+    /** 分隔线：#D8D8DE。 */
     val Divider: Color
         get() = Color(0xFFD8D8DE)
-    /** 磨砂玻璃描边：浅玻璃白描边（MGlass.Stroke），深玻璃淡白描边 */
+    /** 磨砂玻璃描边：MGlass.Stroke。 */
     val GlassStroke: Color
-        get() = if (glassDark) Color(0x33FFFFFF) else MGlass.Stroke
-    /** 磨砂玻璃顶部高光 */
+        get() = MGlass.Stroke
+    /** 磨砂玻璃顶部高光：40% 白。 */
     val GlassHighlight: Color
-        get() = if (glassDark) Color(0x1FFFFFFF) else Color(0x66FFFFFF)
-    /** 玻璃卡内强调色（效果图天蓝）：深玻璃天蓝、浅玻璃原版蓝；渐变深色态 Accent 为白不能用 */
+        get() = Color(0x66FFFFFF)
+    /** 玻璃卡内强调色：原版蓝 #2F6FED。 */
     val GlassAccent: Color
-        get() = if (glassDark) Color(0xFF38BDF8) else Color(0xFF2F6FED)
+        get() = Color(0xFF2F6FED)
     /** 真磨砂（背景已模糊）时压在模糊层上的 tint：比 DialogBg 透得多，模糊海报透得出来 */
     val GlassTint: Color
         get() = Color(0xB3FFFFFF)
@@ -333,8 +328,8 @@ fun ResumeCard(
                 .width(200.dp)
                 .height(112.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .background(if (GomeTheme.modern) GomeTheme.CardBg else Color(0xFFE0E0E0))
-                .then(if (GomeTheme.modern) Modifier.border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(14.dp)) else Modifier)
+                .background(Color(0xFFE0E0E0))
+                .then(Modifier)
         ) {
             if (item.imageUrl != null) {
                 EmbyImage(
@@ -350,13 +345,13 @@ fun ResumeCard(
                 Text(
                     item.badge,
                     fontSize = 11.sp,
-                    // 固定原版蓝字配浅蓝底: 渐变深色态Accent为白, 白字压浅蓝看不清; 现代保持其强调色
-                    color = if (GomeTheme.modern) GomeTheme.Accent else Color(0xFF2F6FED),
+                    // 固定原版蓝字配浅蓝底
+                    color = Color(0xFF2F6FED),
                     modifier = Modifier
                         .align(Alignment.BottomStart)
                         .padding(8.dp)
                         .clip(RoundedCornerShape(6.dp))
-                        .background(if (GomeTheme.modern) Color(0x33E5484D) else Color(0xFFDCE9FB))
+                        .background(Color(0xFFDCE9FB))
                         .padding(horizontal = 8.dp, vertical = 3.dp)
                 )
             }
@@ -419,7 +414,7 @@ fun ItemCard(
                 .width(120.dp)
                 .height(170.dp)
                 .clip(RoundedCornerShape(14.dp))
-                .then(if (GomeTheme.modern) Modifier.border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(14.dp)) else Modifier)
+                .then(Modifier)
         ) {
             PosterImage(
                 item,
@@ -434,7 +429,7 @@ fun ItemCard(
                         .padding(8.dp)
                         .size(28.dp)
                         .clip(androidx.compose.foundation.shape.CircleShape)
-                        .background(if (GomeTheme.modern) Color(0x33E5484D) else Color(0xFFDCE9FB)),
+                        .background(Color(0xFFDCE9FB)),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
@@ -562,17 +557,13 @@ fun HomeScreen(
             }
             val homeFadeHeight = if (GomeTheme.gradient) 220.dp else 140.dp
             val homeContentOverlap = if (bannerItems.isNotEmpty() && heroVisible) homeFadeHeight else 0.dp
-            // 预取：只预卡片图(maxWidth=400)提前解码进缓存，滚动不现解。
-            // 轮播大图不全预取——12 张全下是启动卡死大头（见 BannerCarousel），
-            // 轮播自己只判 800 小图 + 预当前/下一页。urls 作 effect key（结构相等），
-            // 数据没变不重跑，错峰更新换批才补预新图；load 自带在途去重+限流。
-            // Infuse Pre-Cache Artwork 学完整：首页全部卡片图后台预缓存（不只前 32 张），
-            // 串行+滚动暂停，滚到哪行图都已解码进缓存，不现解、不淘汰重解
+            // 预取限量：卡片图串行预解码最多 96 张、滚动暂停；与 192MB 图片缓存对齐，
+            // 不再全量预取互相淘汰。轮播只预下一页大图，渐变时另预下一页底板色。
             val prefetchUrls = remember(resume, orderedLibs, libItems) {
                 val urls = mutableListOf<String>()
                 resume?.forEach { it.imageUrl?.let(urls::add) }
                 orderedLibs.forEach { lib -> libItems[lib.id]?.forEach { it.imageUrl?.let(urls::add) } }
-                urls.distinct()
+                urls.distinct().take(96)
             }
             // 538 诊断：首页实际渲染规模（数据变化时记一行，滚动不记）
             LaunchedEffect(orderedLibs, libItems, resume, latest, prefetchUrls) {
@@ -760,7 +751,7 @@ fun ArrowScrollRow(
                     .padding(start = 4.dp)
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(if (GomeTheme.modern) Color(0xFF23262C) else Color(0xFFBFBFBF))
+                    .background(Color(0xFFBFBFBF))
                     .clickable {
                         scope.launch {
                             val target = (listState.firstVisibleItemIndex - 3).coerceAtLeast(0)
@@ -769,7 +760,7 @@ fun ArrowScrollRow(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text("‹", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = if (GomeTheme.modern) Color.White else Color(0xFF1A1A1A))
+                Text("‹", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1A1A))
             }
         }
         // 右箭头
@@ -779,7 +770,7 @@ fun ArrowScrollRow(
                     .padding(end = 4.dp)
                     .size(36.dp)
                     .clip(CircleShape)
-                    .background(if (GomeTheme.modern) Color(0xFF23262C) else Color(0xFFBFBFBF))
+                    .background(Color(0xFFBFBFBF))
                     .clickable {
                         scope.launch {
                             val target = listState.firstVisibleItemIndex + 3
@@ -788,7 +779,7 @@ fun ArrowScrollRow(
                     },
                 contentAlignment = Alignment.Center
             ) {
-                Text("›", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = if (GomeTheme.modern) Color.White else Color(0xFF1A1A1A))
+                Text("›", fontSize = 22.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1A1A))
             }
         }
     }
@@ -936,8 +927,9 @@ private fun BannerCarousel(
     }
     // pager 状态在提前 return 之前声明，避免条件组合让 remember 槽位错位
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { visibleItems.size })
-    // 安卓换色时机：滑动途中保持上一张底板色，停稳到新页才瞬时换色。
-    androidx.compose.runtime.LaunchedEffect(pagerState, visibleItems) {
+    // 安卓换色时机：滑动途中保持上一张底板色，停稳到新页才瞬时换色。原版不取色。
+    androidx.compose.runtime.LaunchedEffect(pagerState, visibleItems, GomeTheme.gradient) {
+        if (!GomeTheme.gradient) return@LaunchedEffect
         androidx.compose.runtime.snapshotFlow { pagerState.settledPage }.collect { page ->
             val item = visibleItems.getOrNull(page) ?: return@collect
             val urls = listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
@@ -950,23 +942,14 @@ private fun BannerCarousel(
             }
         }
     }
-    // 预取只预目标页下一页的图+底板色，不上报、不提前换色。
-    androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, visibleItems) {
+    // 预取只预目标页下一页：大图两主题都预（翻页不闪），底板色只渐变预；
+    // 不再全 12 页预缓存，避免 2560 大图挤爆 192MB 图片缓存互相淘汰。
+    androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, visibleItems, GomeTheme.gradient) {
         if (visibleItems.size > 1) {
             val next = visibleItems[(pagerState.targetPage + 1) % visibleItems.size]
             val nextUrls = listOfNotNull(next.thumbUrl, next.backdropUrl).distinct()
-            EmbyImageLoader.firstBg(nextUrls, landscapeOnly = true)
+            if (GomeTheme.gradient) EmbyImageLoader.firstBg(nextUrls, landscapeOnly = true)
             nextUrls.firstOrNull()?.let { EmbyImageLoader.load(it) }
-        }
-    }
-    // Infuse 预缓存学完整：轮播全部页的背景色+展示大图后台串行预缓存，
-    // 翻页时只贴图换色，不现取色、不现解码（541 卡死在轮播切换取色前后）
-    androidx.compose.runtime.LaunchedEffect(visibleItems) {
-        for (item in visibleItems) {
-            val urls = listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
-            if (urls.isEmpty()) continue
-            EmbyImageLoader.firstBg(urls, landscapeOnly = true)
-            urls.firstOrNull()?.let { EmbyImageLoader.load(it) }
         }
     }
     // hero 占位状态上报主页；候选全部判定不过时显式上报无色，不保留旧底板。
@@ -1068,8 +1051,8 @@ private fun BannerCarousel(
                         Text(
                             meta,
                             fontSize = 13.sp,
-                            // 压在海报上：渐变/现代用白字，原版淡出到白底用深字
-                            color = if (GomeTheme.gradient || GomeTheme.modern) Color.White else GomeTheme.TextPrimary,
+                            // 压在海报上：渐变用白字，原版淡出到页面灰用深字
+                            color = if (GomeTheme.gradient) Color.White else GomeTheme.TextPrimary,
                             maxLines = 1,
                             modifier = Modifier.padding(top = 6.dp)
                         )
@@ -1078,7 +1061,7 @@ private fun BannerCarousel(
                         Text(
                             item.overview,
                             fontSize = 13.sp,
-                            color = if (GomeTheme.gradient || GomeTheme.modern) Color(0xE6FFFFFF) else GomeTheme.TextSecondary,
+                            color = if (GomeTheme.gradient) Color(0xE6FFFFFF) else GomeTheme.TextSecondary,
                             maxLines = 2,
                             modifier = Modifier.padding(top = 6.dp)
                         )
@@ -1100,7 +1083,7 @@ private fun BannerCarousel(
                         .size(if (index == pagerState.currentPage) 8.dp else 6.dp)
                         .clip(CircleShape)
                         .background(
-                            if (GomeTheme.modern || GomeTheme.gradient) {
+                            if (GomeTheme.gradient) {
                                 if (index == pagerState.currentPage) Color.White
                                 else Color(0x66FFFFFF)
                             } else {
@@ -1355,7 +1338,7 @@ fun LibraryScreen(
                             Text(
                                 "$name ${triple.third}",
                                 fontSize = 13.sp,
-                                color = if (selected) Color.White else if (GomeTheme.modern) GomeTheme.TextPrimary else Color(0xFF1A1A1A)
+                                color = if (selected) Color.White else Color(0xFF1A1A1A)
                             )
                         }
                     }
@@ -1606,12 +1589,12 @@ private fun ServerCardsGrid(
                     .padding(bottom = 8.dp)
                     .height(48.dp)
                     .clip(RoundedCornerShape(28.dp))
-                    .background(if (compact) (if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000)) else if (GomeTheme.modern) GomeTheme.CardBg else Color(0xFFF2F4F8))
+                    .background(if (compact) (if (GomeTheme.glassDark) Color(0x26FFFFFF) else Color(0x14000000)) else Color(0xFFF2F4F8))
                     .padding(horizontal = 14.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 // 放大镜 20dp，ic_search（对齐安卓）
-                SearchIcon(tint = if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF5F6368), iconSize = 20.dp)
+                SearchIcon(tint = Color(0xFF5F6368), iconSize = 20.dp)
                 androidx.compose.material3.OutlinedTextField(
                     value = searchQuery,
                     onValueChange = { searchQuery = it },
@@ -1845,19 +1828,6 @@ private fun serverTint(name: String): Color {
         red = (r * (1 - m) + 255 * m).toInt().coerceIn(0, 255),
         green = (g * (1 - m) + 255 * m).toInt().coerceIn(0, 255),
         blue = (b * (1 - m) + 255 * m).toInt().coerceIn(0, 255)
-    )
-}
-
-/** 现代主题版服务器卡片 tint：同色相，与卡片深灰面混合（现代下不用浅粉彩，避免近白字压浅底） */
-private fun serverTintDark(name: String): Color {
-    val hash = name.hashCode()
-    val hue = ((hash % 360) + 360) % 360 / 360f
-    val c = java.awt.Color.getHSBColor(hue, 0.7f, 0.65f)
-    val m = 0.72f
-    return Color(
-        red = (c.red * (1 - m) + 0x1C * m).toInt().coerceIn(0, 255),
-        green = (c.green * (1 - m) + 0x20 * m).toInt().coerceIn(0, 255),
-        blue = (c.blue * (1 - m) + 0x27 * m).toInt().coerceIn(0, 255)
     )
 }
 
@@ -2121,9 +2091,8 @@ private fun ServerCard(
 ) {
     // 卡片背景：对齐安卓 CardTintHelper——图标色（柔和浅色）为中心向四周的径向渐变→白色
     // PC 图标为字母，按服务器名哈希取色，再与白色混合（82.5%白）
-    val tint = remember(server.name, GomeTheme.modern) {
-        if (GomeTheme.modern) serverTintDark(server.name.ifEmpty { server.host })
-        else serverTint(server.name.ifEmpty { server.host })
+    val tint = remember(server.name) {
+        serverTint(server.name.ifEmpty { server.host })
     }
     // 对齐 Android item_server_card.xml：24dp圆角，1dp阴影，7dp边距，10dp内边距
     // 宽高比 1.84:1（对齐安卓 ASPECT_W_H）
@@ -2139,7 +2108,7 @@ private fun ServerCard(
                     if (isCurrent) Brush.verticalGradient(listOf(Color(0xFFEAF3FF), Color(0xFFDCEBFF)))
                     else Brush.verticalGradient(listOf(Color.White, Color.White))
                 } else Brush.radialGradient(
-                    colors = listOf(tint, if (GomeTheme.modern) GomeTheme.CardBg else Color.White),
+                    colors = listOf(tint, Color.White),
                     center = androidx.compose.ui.geometry.Offset(0.85f, 0.15f),
                     radius = 1200f
                 )
@@ -2147,7 +2116,6 @@ private fun ServerCard(
             .then(
                 when {
                     isCurrent && (compact || LocalGlassCard.current) -> Modifier.border(1.5.dp, Color(0xFF2F6FED), RoundedCornerShape(24.dp))
-                    GomeTheme.modern -> Modifier.border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(24.dp))
                     else -> Modifier
                 }
             )
@@ -2163,8 +2131,8 @@ private fun ServerCard(
                 server.name.ifEmpty { server.host },
                 fontSize = if (compact) 13.sp else 15.sp,
                 fontWeight = FontWeight.Bold,
-                // 服务器卡 tint 只有现代是深色，其余浅色：渐变深色态 TextPrimary 为白会压浅底看不清
-                color = if (GomeTheme.modern) GomeTheme.TextPrimary else Color(0xFF1A1A1A),
+                // 服务器卡 tint 恒为浅色，卡内字固定深色，不跟渐变页字色走
+                color = Color(0xFF1A1A1A),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -2218,14 +2186,14 @@ private fun ServerCard(
             Text(
                 if (movies >= 0) movies.toString() else "–",
                 fontSize = if (compact) 11.sp else 12.sp,
-                color = if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8A7B6C),
+                color = Color(0xFF8A7B6C),
                 modifier = Modifier.padding(start = 4.dp)
             )
             TvIcon(iconSize = if (compact) 15.dp else 14.dp, modifier = Modifier.padding(start = 12.dp))
             Text(
                 if (series >= 0) series.toString() else "–",
                 fontSize = if (compact) 11.sp else 12.sp,
-                color = if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8A7B6C),
+                color = Color(0xFF8A7B6C),
                 modifier = Modifier.padding(start = 4.dp)
             )
         }
@@ -2237,7 +2205,7 @@ private fun ServerCard(
             Text(
                 server.host,
                 fontSize = if (compact) 10.sp else 11.sp,
-                color = if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFFA0A0A0),
+                color = Color(0xFFA0A0A0),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
@@ -2246,7 +2214,7 @@ private fun ServerCard(
                 Text(
                     (if (isCurrent) "当前 · " else "") + timeAgo(lastUsed),
                     fontSize = if (compact) 10.sp else 11.sp,
-                    color = if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFFA0A0A0),
+                    color = Color(0xFFA0A0A0),
                     modifier = Modifier.padding(start = 8.dp)
                 )
             }
@@ -2513,7 +2481,7 @@ private fun AddServerDialog(
                     }
                 },
                 colors = androidx.compose.material3.ButtonDefaults.buttonColors(
-                    containerColor = if (GomeTheme.modern) GomeTheme.Accent else Color(0xFF2F7CF6)
+                    containerColor = Color(0xFF2F7CF6)
                 ),
                 shape = androidx.compose.foundation.shape.RoundedCornerShape(24.dp)
             ) { Text(if (isEdit) "保存" else "连接", color = Color.White) }
@@ -2787,17 +2755,9 @@ private fun VerifyPinDialog(
     )
 }
 
-/** 主题化输入框颜色：原版 = Material 默认（与不传 colors 等价，原值不变），现代 = 深色字/朱砂红描边（同登录页 371 写法） */
+/** 输入框颜色：Material 默认（与不传 colors 等价）。 */
 @Composable
-private fun themedFieldColors() = if (GomeTheme.glassDark) androidx.compose.material3.OutlinedTextFieldDefaults.colors(
-    focusedTextColor = GomeTheme.TextPrimary,
-    unfocusedTextColor = GomeTheme.TextPrimary,
-    focusedBorderColor = GomeTheme.Accent,
-    unfocusedBorderColor = Color(0xFF3A3F47),
-    focusedLabelColor = GomeTheme.Accent,
-    unfocusedLabelColor = GomeTheme.TextSecondary,
-    cursorColor = GomeTheme.Accent
-) else androidx.compose.material3.OutlinedTextFieldDefaults.colors()
+private fun themedFieldColors() = androidx.compose.material3.OutlinedTextFieldDefaults.colors()
 
 /** PIN 输入框 */
 @Composable
@@ -2987,7 +2947,7 @@ fun SearchScreen(onItemClick: (UiMediaItem) -> Unit) {
                 color = GomeTheme.TextPrimary,
                 modifier = Modifier
                     .clip(RoundedCornerShape(20.dp))
-                    .background(if (GomeTheme.modern) GomeTheme.CardBg else Color(0xFFF0F0F0))
+                    .background(Color(0xFFF0F0F0))
                     .clickable { showServerSelector = true }
                     .padding(horizontal = 16.dp, vertical = 8.dp)
             )
@@ -3012,7 +2972,7 @@ fun SearchScreen(onItemClick: (UiMediaItem) -> Unit) {
             Modifier.fillMaxWidth()
                 .padding(start = 16.dp, end = 16.dp, top = 8.dp)
                 .clip(RoundedCornerShape(28.dp))
-                .background(if (GomeTheme.modern) GomeTheme.CardBg else Color(0xFFF2F4F8))
+                .background(Color(0xFFF2F4F8))
                 .padding(start = 16.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -3101,7 +3061,7 @@ fun SearchScreen(onItemClick: (UiMediaItem) -> Unit) {
                                     color = GomeTheme.TextPrimary,
                                     modifier = Modifier
                                         .clip(RoundedCornerShape(16.dp))
-                                        .background(if (GomeTheme.modern) GomeTheme.CardBg else Color(0xFFF2F4F8))
+                                        .background(Color(0xFFF2F4F8))
                                         .clickable {
                                             query = h
                                             searchKey++
@@ -3169,8 +3129,8 @@ fun FavoritesScreen(onItemClick: (UiMediaItem) -> Unit) {
             modifier = Modifier.weight(1.6f).fillMaxHeight(),
             shape = RoundedCornerShape(16.dp),
             elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-            colors = if (GomeTheme.modern) CardDefaults.cardColors(containerColor = GomeTheme.CardBg) else CardDefaults.cardColors(),
-            border = if (GomeTheme.modern) androidx.compose.foundation.BorderStroke(1.dp, Color(0x14FFFFFF)) else null
+            colors = CardDefaults.cardColors(),
+            border = null
         ) {
             Column(Modifier.fillMaxSize().padding(12.dp)) {
                 val list = items
@@ -3202,8 +3162,8 @@ fun FavoritesScreen(onItemClick: (UiMediaItem) -> Unit) {
             modifier = Modifier.weight(1f).fillMaxHeight(),
             shape = RoundedCornerShape(16.dp),
             elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
-            colors = if (GomeTheme.modern) CardDefaults.cardColors(containerColor = GomeTheme.CardBg) else CardDefaults.cardColors(),
-            border = if (GomeTheme.modern) androidx.compose.foundation.BorderStroke(1.dp, Color(0x14FFFFFF)) else null
+            colors = CardDefaults.cardColors(),
+            border = null
         ) {
             CompactSearchPanel(onItemClick = onItemClick)
         }
@@ -3242,7 +3202,7 @@ fun CompactSearchPanel(onItemClick: (UiMediaItem) -> Unit) {
         Row(
             Modifier.fillMaxWidth()
                 .clip(RoundedCornerShape(24.dp))
-                .background(if (GomeTheme.modern) GomeTheme.CardBg else Color(0xFFF2F4F8))
+                .background(Color(0xFFF2F4F8))
                 .padding(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -3328,7 +3288,6 @@ fun SettingsScreen(
     var showDecodeDialog by remember { mutableStateOf(false) }
     var showCacheDialog by remember { mutableStateOf(false) }
     var showDanmakuDialog by remember { mutableStateOf(false) }
-    var showDockDialog by remember { mutableStateOf(false) }
     var showThemeDialog by remember { mutableStateOf(false) }
     var showAnimationDialog by remember { mutableStateOf(false) }
     var showAboutDialog by remember { mutableStateOf(false) }
@@ -3350,8 +3309,7 @@ fun SettingsScreen(
             else -> "${srcs.count { it.enabled }} / ${srcs.size} 源"
         }
     }
-    fun dockLabel(): String = if (prefs.dockStyle == 0) "M玻璃" else "原玻璃"
-    fun themeLabel(): String = when (prefs.theme) { "modern" -> "现代"; "gradient" -> "渐变"; else -> "原版" }
+    fun themeLabel(): String = if (prefs.theme == "gradient") "渐变" else "原版"
     fun animLabel(): String = when (prefs.flybackMode) {
         0 -> "严格"
         2 -> "宽松"
@@ -3388,26 +3346,13 @@ fun SettingsScreen(
             onConfirm = { refreshTick++ ; showDanmakuDialog = false }
         )
     }
-    if (showDockDialog) {
-        SettingSingleChoiceDialog(
-            title = "dock",
-            options = listOf("M玻璃", "原玻璃"),
-            selected = prefs.dockStyle,
-            onSelect = {
-                prefs.dockStyle = it
-                refreshTick++
-                showDockDialog = false
-            },
-            onDismiss = { showDockDialog = false }
-        )
-    }
     if (showThemeDialog) {
         SettingSingleChoiceDialog(
             title = "主题",
-            options = listOf("原版", "现代", "渐变"),
-            selected = when (prefs.theme) { "modern" -> 1; "gradient" -> 2; else -> 0 },
+            options = listOf("原版", "渐变"),
+            selected = if (prefs.theme == "gradient") 1 else 0,
             onSelect = {
-                GomeTheme.applyTheme(when (it) { 1 -> "modern"; 2 -> "gradient"; else -> "original" })
+                GomeTheme.applyTheme(if (it == 1) "gradient" else "original")
                 refreshTick++
                 showThemeDialog = false
             },
@@ -3438,13 +3383,11 @@ fun SettingsScreen(
             cacheLabel = cacheLabel(),
             danmakuLabel = danmakuLabel(),
             themeLabel = themeLabel(),
-            dockLabel = dockLabel(),
             animLabel = animLabel(),
             onDecode = { showDecodeDialog = true },
             onCache = { showCacheDialog = true },
             onDanmaku = { showDanmakuDialog = true },
             onTheme = { showThemeDialog = true },
-            onDock = { showDockDialog = true },
             onAnimation = { showAnimationDialog = true },
             onAbout = { showAboutDialog = true }
         )
@@ -3452,7 +3395,7 @@ fun SettingsScreen(
     }
     Row(
         if (compact) Modifier.fillMaxWidth().heightIn(max = 600.dp).padding(16.dp)
-        else Modifier.fillMaxSize().background(if (GomeTheme.modern || GomeTheme.gradient) GomeTheme.Bg else Color(0xFFF2F1F6))
+        else Modifier.fillMaxSize().background(if (GomeTheme.gradient) GomeTheme.Bg else Color(0xFFF2F1F6))
             .padding(top = 76.dp, bottom = 24.dp, start = 16.dp, end = 16.dp),
         horizontalArrangement = Arrangement.spacedBy(if (compact) 12.dp else 30.dp)
     ) {
@@ -3465,7 +3408,7 @@ fun SettingsScreen(
                     fontSize = if (compact) 20.sp else 26.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (compact) GomeTheme.DialogText
-                        else if (GomeTheme.modern) GomeTheme.TextPrimary else Color.Black,
+                        else Color.Black,
                     modifier = Modifier.padding(bottom = 10.dp, start = if (compact) 4.dp else 10.dp)
                 )
                 if (compact) {
@@ -3482,7 +3425,7 @@ fun SettingsScreen(
                 Modifier.fillMaxWidth()
                     .background(
                         if (compact) (if (GomeTheme.glassDark) Color(0x1FFFFFFF) else Color(0x59FFFFFF))
-                        else if (GomeTheme.modern) GomeTheme.CardBg else Color.White,
+                        else Color.White,
                         RoundedCornerShape(16.dp)
                     )
                     .padding(if (compact) 6.dp else 12.dp)
@@ -3504,7 +3447,7 @@ fun SettingsScreen(
                             fontSize = if (compact) 16.sp else 19.sp,
                             fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
                             color = if (compact) (if (sel) GomeTheme.DialogText else GomeTheme.DialogSubText)
-                                else if (sel) (if (GomeTheme.modern) GomeTheme.TextPrimary else Color(0xFF172029)) else (if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF52606A))
+                                else if (sel) (Color(0xFF172029)) else (Color(0xFF52606A))
                         )
                     }
                 }
@@ -3571,14 +3514,6 @@ fun SettingsScreen(
                     onClick = { showThemeDialog = true }
                 )
                 SettingRowVector(
-                    label = "dock",
-                    iconBg = Color(0xFF5AC8FA),
-                    paths = SETTING_ICON_DOCK,
-                    value = dockLabel(),
-                    showDivider = true,
-                    onClick = { showDockDialog = true }
-                )
-                SettingRowVector(
                     label = "动画",
                     iconBg = Color(0xFFAF52DE),
                     paths = SETTING_ICON_ANIM,
@@ -3594,7 +3529,7 @@ fun SettingsScreen(
                     item {
                         SettingCard {
                             Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                                Text("暂无字幕相关设置", fontSize = 15.sp, color = if (LocalGlassCard.current) GomeTheme.DialogSubText else if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8E8E93))
+                                Text("暂无字幕相关设置", fontSize = 15.sp, color = if (LocalGlassCard.current) GomeTheme.DialogSubText else Color(0xFF8E8E93))
                             }
                         }
                     }
@@ -3604,7 +3539,7 @@ fun SettingsScreen(
                     item {
                         SettingCard {
                             Box(Modifier.fillMaxWidth().padding(20.dp), contentAlignment = Alignment.Center) {
-                                Text("暂无网络相关设置", fontSize = 15.sp, color = if (LocalGlassCard.current) GomeTheme.DialogSubText else if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8E8E93))
+                                Text("暂无网络相关设置", fontSize = 15.sp, color = if (LocalGlassCard.current) GomeTheme.DialogSubText else Color(0xFF8E8E93))
                             }
                         }
                     }
@@ -3699,13 +3634,11 @@ private fun CompactSettingsCard(
     cacheLabel: String,
     danmakuLabel: String,
     themeLabel: String,
-    dockLabel: String,
     animLabel: String,
     onDecode: () -> Unit,
     onCache: () -> Unit,
     onDanmaku: () -> Unit,
     onTheme: () -> Unit,
-    onDock: () -> Unit,
     onAnimation: () -> Unit,
     onAbout: () -> Unit
 ) {
@@ -3798,7 +3731,6 @@ private fun CompactSettingsCard(
                         item {
                             SettingCard {
                                 SettingRowVector("主题", Color(0xFF0A84FF), SETTING_ICON_ANIM, value = themeLabel, showDivider = true, onClick = onTheme)
-                                SettingRowVector("dock", Color(0xFF5AC8FA), SETTING_ICON_DOCK, value = dockLabel, showDivider = true, onClick = onDock)
                                 SettingRowVector("动画", Color(0xFFAF52DE), SETTING_ICON_ANIM, value = animLabel, showDivider = false, onClick = onAnimation)
                             }
                         }
@@ -4101,9 +4033,6 @@ private val SETTING_ICON_CACHE = listOf(
 private val SETTING_ICON_DANMAKU = listOf(
     "M4,4h16c1.1,0 2,0.9 2,2v10c0,1.1 -0.9,2 -2,2H8l-4,4V6c0,-1.1 0.9,-2 2,-2z"
 )
-private val SETTING_ICON_DOCK = listOf(
-    "M12,17.27L18.18,21l-1.64,-7.03L22,9.24l-7.19,-0.61L12,2 9.19,8.63 2,9.24l5.46,4.73L5.82,21z"
-)
 private val SETTING_ICON_ANIM = listOf(
     "M12,3c5.5,0 10,4.5 10,10c0,1.5 -1.2,2.7 -2.7,2.7h-2.1c-0.8,0 -1.5,0.7 -1.5,1.5c0,0.8 -0.7,1.5 -1.5,1.5H12c-5.5,0 -10,-4.5 -10,-10S6.5,3 12,3zM7.5,8.5c-0.8,0 -1.5,0.7 -1.5,1.5s0.7,1.5 1.5,1.5s1.5,-0.7 1.5,-1.5s-0.7,-1.5 -1.5,-1.5zM10,6c-0.8,0 -1.5,0.7 -1.5,1.5S9.2,9 10,9s1.5,-0.7 1.5,-1.5S10.8,6 10,6zM14,6c-0.8,0 -1.5,0.7 -1.5,1.5S13.2,9 14,9s1.5,-0.7 1.5,-1.5S14.8,6 14,6zM16.5,8.5c-0.8,0 -1.5,0.7 -1.5,1.5s0.7,1.5 1.5,1.5s1.5,-0.7 1.5,-1.5s-0.7,-1.5 -1.5,-1.5z"
 )
@@ -4149,23 +4078,23 @@ private fun SettingRowVector(
                 label,
                 fontSize = 20.sp,
                 color = if (LocalGlassCard.current) GomeTheme.DialogText
-                    else if (GomeTheme.modern) GomeTheme.TextPrimary else Color.Black,
+                    else Color.Black,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
             if (value != null) {
-                Text(value, fontSize = 19.sp, color = if (LocalGlassCard.current) GomeTheme.DialogSubText else if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8E8E93))
+                Text(value, fontSize = 19.sp, color = if (LocalGlassCard.current) GomeTheme.DialogSubText else Color(0xFF8E8E93))
                 Spacer(Modifier.width(6.dp))
             }
-            Text("›", fontSize = 28.sp, color = if (GomeTheme.modern) Color(0xFF63666D) else Color(0xFFC7C7CC))
+            Text("›", fontSize = 28.sp, color = Color(0xFFC7C7CC))
         }
         if (showDivider) {
             Box(
                 Modifier.fillMaxWidth()
                     .padding(start = 70.dp)
                     .height(1.dp)
-                    .background(if (LocalGlassCard.current) GomeTheme.Divider else if (GomeTheme.modern) Color(0xFF2A2E36) else Color(0xFFEFEFF4))
+                    .background(if (LocalGlassCard.current) GomeTheme.Divider else Color(0xFFEFEFF4))
             )
         }
     }
@@ -4524,7 +4453,7 @@ private fun SettingGroupTitle(text: String) {
         text,
         fontSize = 17.sp,
         color = if (LocalGlassCard.current) GomeTheme.DialogSubText
-            else if (GomeTheme.modern) GomeTheme.TextSecondary else Color(0xFF8E8E93),
+            else Color(0xFF8E8E93),
         modifier = Modifier.padding(start = 16.dp, bottom = 8.dp, top = 10.dp)
     )
 }
@@ -4537,9 +4466,9 @@ private fun SettingCard(content: @Composable () -> Unit) {
             .clip(RoundedCornerShape(16.dp))
             .background(
                 if (glass) (if (GomeTheme.glassDark) Color(0x1FFFFFFF) else Color(0x59FFFFFF))
-                else if (GomeTheme.modern) GomeTheme.CardBg else Color.White
+                else Color.White
             )
-            .then(if (glass || GomeTheme.modern) Modifier.border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(16.dp)) else Modifier),
+            .then(if (glass) Modifier.border(1.dp, Color(0x14FFFFFF), RoundedCornerShape(16.dp)) else Modifier),
         content = { content() }
     )
 }
@@ -4579,7 +4508,7 @@ private fun SettingRowIcon(
             Text(
                 label,
                 fontSize = 20.sp,
-                color = if (GomeTheme.modern) GomeTheme.TextPrimary else Color.Black,
+                color = Color.Black,
                 modifier = Modifier.weight(1f),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
@@ -4598,7 +4527,7 @@ private fun SettingRowIcon(
                 }
             }
             if (onClick != null || (onChange == null && trailing == null && value == null)) {
-                Text("›", fontSize = 22.sp, color = if (GomeTheme.modern) Color(0xFF63666D) else Color(0xFFC7C7CC))
+                Text("›", fontSize = 22.sp, color = Color(0xFFC7C7CC))
             }
         }
         if (showDivider) {
@@ -4606,7 +4535,7 @@ private fun SettingRowIcon(
                 Modifier.fillMaxWidth()
                     .padding(start = 53.dp)
                     .height(1.dp)
-                    .background(if (GomeTheme.modern) Color(0xFF2A2E36) else Color(0xFFEFEFF4))
+                    .background(Color(0xFFEFEFF4))
             )
         }
     }
@@ -4773,7 +4702,7 @@ private fun DetailSingleChoiceDialog(
                             modifier = Modifier.weight(1f)
                         )
                         if (idx == selected) {
-                            Text("✓", fontSize = 18.sp, color = if (GomeTheme.modern) GomeTheme.Accent else Color(0xFF2F6FED), fontWeight = FontWeight.Bold)
+                            Text("✓", fontSize = 18.sp, color = Color(0xFF2F6FED), fontWeight = FontWeight.Bold)
                         }
                     }
                     if (idx < names.size - 1) {
@@ -4923,8 +4852,8 @@ fun DetailScreen(
     val cachedHeaderBg = remember(itemId) { EmbyImageLoader.cachedFirstBg(headerUrls, landscapeOnly = true) }
     var headerBg by remember(itemId) { mutableStateOf<Int?>(cachedHeaderBg?.takeIf { it != 0 }) }
     var headerBgDone by remember(itemId) { mutableStateOf(cachedHeaderBg != null) }
-    LaunchedEffect(itemId) {
-        if (cachedHeaderBg == null) {
+    LaunchedEffect(itemId, GomeTheme.gradient) {
+        if (GomeTheme.gradient && !headerBgDone) {
             headerBg = EmbyImageLoader.firstBg(headerUrls, landscapeOnly = true)
             headerBgDone = true
         }
@@ -5340,7 +5269,7 @@ fun DetailScreen(
                                             modifier = Modifier.width(200.dp).height(52.dp)
                                                 .shadow(4.dp, RoundedCornerShape(26.dp))
                                                 .clip(RoundedCornerShape(26.dp))
-                                                .background(if (GomeTheme.modern) GomeTheme.Accent else Color.White)
+                                                .background(Color.White)
                                                 .clickable {
                                                     // 播选中的那集，带上版本/音轨/字幕选择
                                                     val target = eps.getOrNull(selectedEpIndex)
@@ -5375,8 +5304,8 @@ fun DetailScreen(
                                                 if (p != null && p > 0f) "继续播放" else "▶ 播放",
                                                 fontSize = 16.sp,
                                                 fontWeight = FontWeight.Bold,
-                                                // 原版一直是白底黑字：按钮字不跟主题文字走，只在现代（红底）用白字
-                                                color = if (GomeTheme.modern) GomeTheme.TextPrimary else Color(0xFF1A1A1A)
+                                                // 播放按钮白底黑字，不跟主题文字走
+                                                color = Color(0xFF1A1A1A)
                                             )
                                         }
                                         // 播放按钮下方显示将要播放的是第几集

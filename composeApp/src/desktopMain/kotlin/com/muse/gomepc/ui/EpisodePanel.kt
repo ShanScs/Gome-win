@@ -244,8 +244,8 @@ class EpisodePanel(
     }
 
     private fun createEpisodeRow(ep: EpisodeInfo, index: Int, isCurrent: Boolean): JPanel {
-        // 主题强调色：原版蓝（原值不变），现代朱砂红；现代下普通标题转白
-        val accentColor = if (GomeTheme.modern) Color(0xE5, 0x48, 0x4D) else Color(0x2F, 0x7C, 0xF6)
+        // 主题强调色：原版蓝
+        val accentColor = Color(0x2F, 0x7C, 0xF6)
         val bgColor = if (isCurrent) accentColor else Color.WHITE
         val titleColor = if (isCurrent) accentColor else PlayerGlassCard.textColor()
         val row = object : JPanel() {
@@ -272,7 +272,7 @@ class EpisodePanel(
         // 边框与图片用同一个圆角形状（同一 rect + 同一 arc）：旧代码边框画在
         // (1,1,226,129) arc 36，图片却放在 (3,3,221,124) arc 30，两个圆角
         // 不同心不等大，边框四个角与图片角错开，看起来像批锋/毛刺。
-        val borderColor = if (isCurrent) accentColor else (if (GomeTheme.modern) Color(0x3A, 0x3F, 0x47) else Color(0xE0, 0xE0, 0xE0))
+        val borderColor = if (isCurrent) accentColor else (Color(0xE0, 0xE0, 0xE0))
         val borderWidth = if (isCurrent) 3 else 2
         val thumbPanel = object : JPanel(null) {
             init {

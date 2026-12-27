@@ -456,7 +456,7 @@ object Prefs {
         get() = get("decode_mode", "mediacodec-copy")
         set(v) = put("decode_mode", v)
 
-    /** 界面主题: original(原版) / modern(现代)，默认原版 */
+    /** 界面主题: original(原版) / gradient(渐变)，默认原版；旧 modern 存档由 GomeTheme 迁移到原版 */
     var theme: String
         get() = get("theme", "original")
         set(v) = put("theme", v)
@@ -603,10 +603,6 @@ object Prefs {
         get() = prefs.getBoolean("danmaku_disabled", false)
         set(v) { prefs.putBoolean("danmaku_disabled", v); try { prefs.flush() } catch (_: Exception) {} }
 
-    /** Dock 样式：0=M玻璃 1=原玻璃，默认0 */
-    var dockStyle: Int
-        get() = prefs.getInt("dock_style", 0).let { if (it in 0..1) it else 0 }
-        set(v) { prefs.putInt("dock_style", v); try { prefs.flush() } catch (_: Exception) {} }
 
     /** 飞回动画模式：0=严格 1=标准 2=宽松，默认1 */
     var flybackMode: Int
