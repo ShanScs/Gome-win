@@ -407,3 +407,7 @@
 - 新增 PanelWindowGuard：主窗口/面板 WindowListener，oppositeWindow 在本应用 owner 链内不藏，去其他应用（null）或最小化隐藏、回主窗口恢复；FrostedPopup 菜单类直接 dismiss。三面板 owner 改最顶层主窗口、去 alwaysOnTop。PlayerScreen onDispose 统一 dismiss 三面板（EpisodePanel/FrostedPopup 加 current 注册表）。
 - 版本：1.0.555 → 1.0.556。实机复验：开弹幕设置切其他应用面板消失、切回恢复；选集/菜单弹窗同；最小化主窗口面板不悬空；面板开着退出播放器面板关闭。
 - 同版追加两 bug：面板压进度条方角（窗口 shape 圆角裁剪三面板统一 + 锚点面板下沿上移 52 避控制栏 + 选集下边距 100）；控制栏拦截面板点击/滚动（工具栏去 alwaysOnTop + 面板 toFront）。复验：字幕面板下沿不压进度条、四角圆角、面板内点击与滚轮正常、控制栏仍在视频之上可点。
+
+## 2026-12-27 面板方角/位置未生效（1.0.557）
+- James 实机 1.0.556 弹幕菜单仍方角、下沿进黑边。AWT shape 对 acrylic 无效，改 DWM 圆角偏好+SetWindowRgn，日志 WinAcrylic roundCorners rgn/dwm 记录生效情况；下沿按主窗口底边-104 硬钳制。版本 1.0.556→1.0.557。
+- 追加命中修复：透明窗口 alpha 命中穿透，三面板 paint 全形 alpha=1 填充，箭头区域点击/滚轮不再穿透。

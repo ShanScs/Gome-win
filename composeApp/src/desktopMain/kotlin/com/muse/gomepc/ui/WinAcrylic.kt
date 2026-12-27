@@ -17,6 +17,12 @@ object WinAcrylic {
 
     private interface User32 : Library {
         fun SetWindowCompositionAttribute(hwnd: Pointer, data: WindowCompositionAttributeData): Boolean
+        fun SetWindowRgn(hwnd: Pointer, hrgn: Pointer?, redraw: Boolean): Int
+        fun CreateRoundRectRgn(x1: Int, y1: Int, x2: Int, y2: Int, w: Int, h: Int): Pointer?
+    }
+
+    private interface Dwmapi : Library {
+        fun DwmSetWindowAttribute(hwnd: Pointer, attr: Int, value: com.sun.jna.ptr.IntByReference, size: Int): Int
     }
 
     @Structure.FieldOrder("attribute", "data", "sizeOfData")
@@ -32,6 +38,14 @@ object WinAcrylic {
         @JvmField var accentFlags: Int = 0
         @JvmField var gradientColor: Int = 0
         @JvmField var animationId: Int = 0
+    }
+
+    private val dwmapi: Dwmapi? by lazy {
+        try {
+            if (System.getProperty("os.name", "").lowercase().contains("win")) {
+                Native.load("dwmapi", Dwmapi::class.java)
+            } else null
+        } catch (t: Throwable) { null }
     }
 
     private const val WCA_ACCENT_POLICY = 19
@@ -79,6 +93,35 @@ object WinAcrylic {
         } catch (t: Throwable) {
             DebugLog.d("UI", "WinAcrylic apply 失败: ${t.message}")
             false
+        }
+    }
+
+    /**
+     * 系统级圆角裁剪。AWT Window.shape 对 DWM acrylic 无效：acrylic 是
+     * 合成器整矩形模糊，shape/paint 圆角都裁不住（1.0.556 实机仍方角）。
+     * 改 DWM 窗口圆角偏好（Win11 DWMWA_WINDOW_CORNER_PREFERENCE=33，
+     * DWMWCP_ROUND=2）+ SetWindowRgn 圆角区域双保险，须在窗口显示后调用。
+     */
+    fun roundCorners(window: java.awt.Window, radiusPx: Int) {
+        // AWT shape 先设（非 Windows/回退路径靠它）
+        try {
+            window.shape = java.awt.geom.RoundRectangle2D.Float(
+                0f, 0f, window.width.toFloat(), window.height.toFloat(),
+                radiusPx * 2f, radiusPx * 2f)
+        } catch (_: Throwable) { }
+        val u = user32 ?: return
+        try {
+            val hwnd = Native.getWindowPointer(window) ?: return
+            val hrgn = u.CreateRoundRectRgn(0, 0, window.width + 1, window.height + 1, radiusPx * 2, radiusPx * 2)
+            val rgnOk = if (hrgn != null) u.SetWindowRgn(hwnd, hrgn, true) != 0 else false
+            var dwmOk = false
+            dwmapi?.let { d ->
+                val v = com.sun.jna.ptr.IntByReference(2)
+                dwmOk = d.DwmSetWindowAttribute(hwnd, 33, v, 4) == 0
+            }
+            DebugLog.d("UI", "WinAcrylic roundCorners rgn=$rgnOk dwm=$dwmOk r=$radiusPx ${window.width}x${window.height}")
+        } catch (t: Throwable) {
+            DebugLog.d("UI", "WinAcrylic roundCorners 失败: ${t.message}")
         }
     }
 }

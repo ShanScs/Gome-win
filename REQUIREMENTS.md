@@ -213,3 +213,7 @@
 - [x] 切到其他应用后弹幕设置面板仍浮在最上层盖住其他窗口。根因：PlayerGlassCard/EpisodePanel 设 isAlwaysOnTop=true，且 JDialog(owner as? Frame) 在 owner 是工具栏 JWindow 时铸空，面板成无主全局置顶窗口。改：三面板（PlayerGlassCard/EpisodePanel/FrostedPopup）owner 挂最顶层主窗口、去掉 alwaysOnTop；新增 PanelWindowGuard 监听主窗口/面板失焦与最小化，焦点去其他应用时面板隐藏（菜单弹窗直接关）、回主窗口恢复，焦点在本应用窗口间转移不误藏。退出播放器统一关闭三面板（此前未关）。工具栏窗口已有失焦隐藏定时器，不动
 - [x] 字幕选择面板下沿压住进度条、底部圆角没裁住呈方角（James 第二张图）：acrylic 是系统整矩形模糊，paint 的圆角 shape 裁不住。三面板统一设窗口 shape 圆角裁剪；锚点面板下沿上移避开控制栏（锚点上方进度行+边距共 52），选集面板下边距 80→100
 - [x] 呼出卡片时控制栏影响点击与滚动（James 补充）：工具栏 JWindow alwaysOnTop 盖住面板，重叠区点击/滚轮被控制栏拦截。工具栏去 alwaysOnTop（owned 窗口 z 序随主窗口，显示时 toFront 保在视频之上），面板打开 toFront，面板区域内点击/滚轮归面板
+
+### 1.0.557 面板方角与位置未生效修复（2026-12-27，James 实机：2个问题都没解决）
+- [x] 弹幕菜单面板四角仍方角、下沿伸进底部黑边。根因：AWT Window.shape 裁不住 DWM acrylic 整矩形合成；位置只按锚点上移 52，工具栏隐藏/坐标滞后时仍越界。改 WinAcrylic.roundCorners：DWM 窗口圆角偏好 + SetWindowRgn 圆角区域，显示后调用，三面板统一；面板下沿硬钳制到主窗口底边上方 104（控制栏区外）
+- [x] 鼠标在卡片上是箭头时无法点击和滚动，只有变手才行（James 实机）。根因：透明窗口按像素 alpha 命中测试，acrylic 是合成器视觉层不参与命中；面板高光渐变下半 alpha=0、无填充区域点击/滚轮穿透到下层窗口，光标呈下层箭头。改：三面板 paint 全形填 alpha=1，视觉无变化、命中全覆盖

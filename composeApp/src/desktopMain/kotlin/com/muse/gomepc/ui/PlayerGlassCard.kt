@@ -226,10 +226,13 @@ object PlayerGlassCard {
                 // 下沿压进度条且重叠区点击/滚轮被控制栏窗口拦截（James 实机）
                 targetY = anchorLoc.y - 52 - cardH
                 if (targetY < bounds.y) targetY = anchorLoc.y + anchor.height + 8
-                targetY = targetY.coerceAtMost((bounds.y + bounds.height - cardH).coerceAtLeast(bounds.y))
             } catch (_: Exception) { }
         }
 
+        // 下沿硬钳制：不进主窗口底部控制栏区（104=进度行+按钮行+边距）。
+        // 只按锚点上移 52 不够：工具栏自动隐藏/锚点坐标滞后时面板仍伸进黑边（1.0.556 实机）
+        targetY = targetY.coerceAtMost(ownerLoc.y + topOwner.height - 104 - cardH)
+            .coerceAtLeast(ownerLoc.y + 8)
         // 打开前抓卡片区域画面做模糊底（acrylic 成功则不用，抓帧只作回退）
         var backdrop = captureBlur(Rectangle(targetX, targetY, cardW, cardH))
         var acrylic = false
@@ -250,6 +253,12 @@ object PlayerGlassCard {
                 )
                 val oldClip = g2.clip
                 g2.clip(shape)
+                // 命中测试保险：透明窗口按像素 alpha 命中，acrylic 是合成器
+                // 视觉层不参与命中；高光渐变下半 alpha=0 的区域点击/滚轮
+                // 会穿透到下层窗口（光标箭头处点不动、变手处才行，James 实机）。
+                // 全形填 alpha=1，视觉无变化，命中全覆盖。
+                g2.color = Color(255, 255, 255, 1)
+                g2.fill(shape)
                 if (!acrylic && backdrop != null) {
                     g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
                     g2.drawImage(backdrop, 0, 0, width, height, null)
@@ -349,6 +358,7 @@ object PlayerGlassCard {
         // 实时模糊优先：DWM acrylic 模糊面板背后的视频（系统合成、零抓帧）；
         // 失败回退 LiveGlass 抓帧活模糊
         acrylic = WinAcrylic.apply(dlg, if (dark) 0xB9181E26.toInt() else 0xA5FFFFFF.toInt())
+        WinAcrylic.roundCorners(dlg, 16)
         if (acrylic) root.repaint()
         liveSession = if (acrylic) null else LiveGlass.start({ dlg.bounds }) { img ->
             if (dialog === dlg && dlg.isVisible) {

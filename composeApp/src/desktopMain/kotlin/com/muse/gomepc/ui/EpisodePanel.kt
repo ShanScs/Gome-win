@@ -95,6 +95,10 @@ class EpisodePanel(
                 val shape = java.awt.geom.RoundRectangle2D.Float(1f, 1f, (width - 2).toFloat(), (height - 2).toFloat(), 32f, 32f)
                 val oldClip = g2.clip
                 g2.clip(shape)
+                // 命中测试保险：透明窗口按像素 alpha 命中，acrylic 不参与；
+                // alpha=0 区域点击/滚轮穿透（箭头处点不动）。全形 alpha=1 填满。
+                g2.color = Color(255, 255, 255, 1)
+                g2.fill(shape)
                 if (!acrylic) {
                     backdrop?.let {
                         g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
@@ -244,6 +248,7 @@ class EpisodePanel(
         dlg.toFront()
         // 实时模糊优先 DWM acrylic，失败回退抓帧活模糊
         acrylic = WinAcrylic.apply(dlg, if (PlayerGlassCard.dark) 0xC3181E26.toInt() else 0xAFFFFFFF.toInt())
+        WinAcrylic.roundCorners(dlg, 16)
         if (acrylic) content.repaint()
         liveSession = if (acrylic) null else LiveGlass.start({ dlg.bounds }) { img ->
             if (dialog === dlg && dlg.isVisible) {

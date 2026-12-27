@@ -85,6 +85,10 @@ class FrostedPopup(
                 )
                 val oldClip = g2.clip
                 g2.clip(shape)
+                // 命中测试保险：透明窗口按像素 alpha 命中，acrylic 不参与；
+                // alpha=0 区域点击穿透（箭头处点不动）。全形 alpha=1 填满。
+                g2.color = Color(255, 255, 255, 1)
+                g2.fill(shape)
                 if (!acrylic) {
                     backdrop?.let {
                         g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
@@ -243,7 +247,11 @@ class FrostedPopup(
                 // 上方放不下：放锚点下方
                 y = anchorLoc.y + anchor.height + 8
             }
-            y = y.coerceAtMost((bounds.y + bounds.height - dlg.height).coerceAtLeast(bounds.y))
+            // 下沿硬钳制到主窗口底部控制栏上方，不只按屏幕钳制
+            val top = PanelWindowGuard.topWindow(owner)
+            val topLoc = top.locationOnScreen
+            y = y.coerceAtMost(topLoc.y + top.height - 104 - dlg.height)
+                .coerceAtLeast(topLoc.y + 8)
             dlg.setLocation(x, y)
             backdrop = PlayerGlassCard.captureBlur(Rectangle(x, y, width, dlg.height))
         } catch (_: Throwable) {
@@ -274,6 +282,7 @@ class FrostedPopup(
         dlg.toFront()
         // 实时模糊优先 DWM acrylic，失败回退抓帧活模糊
         acrylic = WinAcrylic.apply(dlg, 0xA5FFFFFF.toInt())
+        WinAcrylic.roundCorners(dlg, CORNER_RADIUS / 2)
         if (acrylic) content.repaint()
         liveSession = if (acrylic) null else LiveGlass.start({ dlg.bounds }) { img ->
             if (dialog === dlg && dlg.isVisible) {
