@@ -174,23 +174,62 @@ fun rememberGradientScrollAlpha(
     val travelPx = with(density) { 1200.dp.toPx() }
     val estimatePx = with(density) { 300.dp.toPx() }
     val sizes = gradientItemSizeCache.getOrPut(sizeCacheKey) { mutableMapOf() }
+    // alpha 由滚动增量累计，不再用「估算高度表求和」算绝对偏移：
+    // 估算值与真实 item 高度差几十 dp，item 尺寸被记录/校正的瞬间
+    // 绝对偏移跳变，底色跟着跳一档，滚动中肉眼就是一闪（James 体感）。
+    // 增量法：同一 item 在相邻两帧的 offset 差就是真实滚动距离，连续无跳。
+    val alphaState = remember(listState, sizeCacheKey) { mutableStateOf(1f) }
     LaunchedEffect(listState, sizeCacheKey) {
-        snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { it.index to it.size } }
-            .collect { visible -> visible.forEach { (index, size) -> sizes[index] = size } }
-    }
-    return remember(listState, firstItemHeightPx, travelPx, sizeCacheKey) {
-        derivedStateOf {
-            val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
-            val scrolledPx = if (first == null) 0f else {
+        var scrollPx = -1f // -1=未初始化，首帧用绝对偏移估算（返回页面时不在顶部）
+        var prevFirstIndex = -1
+        var prevFirstOffset = 0
+        var prevVisible = emptyMap<Int, Int>()
+        snapshotFlow {
+            listState.layoutInfo.visibleItemsInfo.map { Triple(it.index, it.offset, it.size) }
+        }.collect { visible ->
+            if (visible.isEmpty()) return@collect
+            visible.forEach { (index, _, size) -> sizes[index] = size }
+            val first = visible.first()
+            if (scrollPx < 0f) {
                 var sum = 0f
-                for (i in 0 until first.index) {
+                for (i in 0 until first.first) {
                     sum += sizes[i]?.toFloat() ?: if (i == 0) firstItemHeightPx else estimatePx
                 }
-                sum - first.offset.toFloat()
-            }.coerceAtLeast(0f)
-            (1f - scrolledPx / travelPx).coerceIn(0f, 1f)
+                scrollPx = (sum - first.second).coerceAtLeast(0f)
+            } else {
+                val delta = when {
+                    // 上一帧首项还在可见区：它的 offset 差就是滚动增量
+                    visible.any { it.first == prevFirstIndex } ->
+                        (prevFirstOffset - visible.first { it.first == prevFirstIndex }.second).toFloat()
+                    // 本帧首项上一帧可见：同理
+                    prevVisible.containsKey(first.first) ->
+                        (prevVisible.getValue(first.first) - first.second).toFloat()
+                    else -> null // 跳转/大幅滚动：回退绝对估算
+                }
+                if (delta != null) {
+                    scrollPx = (scrollPx + delta).coerceAtLeast(0f)
+                } else {
+                    var sum = 0f
+                    for (i in 0 until first.first) {
+                        sum += sizes[i]?.toFloat() ?: if (i == 0) firstItemHeightPx else estimatePx
+                    }
+                    scrollPx = (sum - first.second).coerceAtLeast(0f)
+                }
+            }
+            // 回到顶部强制归零，消除累计漂移
+            if (first.first == 0 && first.second >= 0) scrollPx = 0f
+            prevFirstIndex = first.first
+            prevFirstOffset = first.second
+            prevVisible = visible.associate { it.first to it.second }
+            val next = (1f - scrollPx / travelPx).coerceIn(0f, 1f)
+            if (kotlin.math.abs(next - alphaState.value) > 0.08f) {
+                com.muse.gomepc.player.DebugLog.d("GradientDiag",
+                    "alpha跳变 ${alphaState.value}->$next scrollPx=${scrollPx.toInt()} first=${first.first}/${first.second}")
+            }
+            alphaState.value = next
         }
     }
+    return alphaState
 }
 
 /**
@@ -226,6 +265,10 @@ fun rememberGradientTextColors(
             val next = GradientTextColors(primary, lerp(primary, bg, 0.38f))
             // 次级字随底色连续变会每步重组；只在主字翻档或次级字变化明显时下发
             val prev = state.value
+            if (next.primary != prev.primary) {
+                com.muse.gomepc.player.DebugLog.d("GradientDiag",
+                    "字色翻转 lum=${lum.toInt()} alpha=$a")
+            }
             if (next.primary != prev.primary ||
                 kotlin.math.abs(next.secondary.red - prev.secondary.red) > 0.04f ||
                 kotlin.math.abs(next.secondary.green - prev.secondary.green) > 0.04f ||

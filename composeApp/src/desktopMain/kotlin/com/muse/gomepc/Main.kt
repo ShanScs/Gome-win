@@ -68,7 +68,8 @@ private fun detailIdFor(item: UiMediaItem): String {
 }
 
 // 从列表进详情页：如果单集的 seriesId 为空，先同步取一次再导航，避免拿单集ID进详情页导致选集出不来
-private fun openDetail(item: UiMediaItem, setScreen: (Screen) -> Unit) {
+private fun openDetail(item: UiMediaItem, source: String = "unknown", setScreen: (Screen) -> Unit) {
+    com.muse.gomepc.player.DebugLog.d("NAV", "openDetail source=$source name=${item.name} type=${item.type} id=${item.id}")
     if (item.type == "Episode" && item.seriesId.isEmpty()) {
         kotlinx.coroutines.MainScope().launch {
             val sid = try {
@@ -291,77 +292,69 @@ fun GomeApp(
             else -> Screen.Home as Screen
         }
     }
-    // UI 心跳诊断：主线程每秒打点，间隔>2秒说明主线程被堵住过，
-    // 记一行 [Freeze] 带图片/判定计数，下次卡死日志能定位。正常不打日志不刷屏
-    // 看门狗：主线程卡死不恢复时心跳自己也发不出日志，独立线程盯心跳，
-    // 停顿超 4 秒把所有线程堆栈打进日志，定位卡在哪一行
+    // UI 心跳诊断：两条心跳分开盯——
+    // 1) uiBeat：协程 delay 心跳，主线程/组合调度被堵时停；
+    // 2) frameBeat：withFrameNanos 帧回调，渲染/GPU 提交停滞时停。
+    // 旧版非首页只靠 delay 打 uiBeat，渲染卡死时 delay 照常跳，
+    // 看门狗测不到（1.0.551 首页画面冻结、内部已切详情组合却无堆栈）。
     val uiBeat = remember { java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis()) }
+    val frameBeat = remember { java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis()) }
+    val screenState = androidx.compose.runtime.rememberUpdatedState(screen)
+    val ownerState = androidx.compose.runtime.rememberUpdatedState(owner)
     androidx.compose.runtime.LaunchedEffect(Unit) {
         Thread {
             com.muse.gomepc.player.DebugLog.d("Freeze", "看门狗启动")
-            var dumpedFor = 0L
+            var dumpedEpisode = 0L
             while (true) {
-                Thread.sleep(1000)
-                val beat = uiBeat.get()
-                val stall = System.currentTimeMillis() - beat
-                if (stall > 3000 && dumpedFor != beat) {
-                    dumpedFor = beat
-                    val sb = StringBuilder("主线程卡死超 ${stall}ms，线程堆栈：\n")
+                Thread.sleep(500)
+                val now = System.currentTimeMillis()
+                val uiStall = now - uiBeat.get()
+                // 窗口最小化/隐藏时帧回调天然停，不误报；恢复显示后重新计时
+                val windowHidden = ownerState.value?.let { !it.isShowing } == true
+                if (windowHidden) frameBeat.set(now)
+                val frameStall = now - frameBeat.get()
+                val stall = maxOf(uiStall, frameStall)
+                if (stall <= 3000) {
+                    dumpedEpisode = 0L
+                } else if (dumpedEpisode == 0L) {
+                    dumpedEpisode = now
+                    val reason = when {
+                        uiStall > 3000 && frameStall > 3000 -> "主线程与渲染帧同时停滞"
+                        frameStall > 3000 -> "渲染帧停滞（主线程心跳正常）"
+                        else -> "主线程停滞"
+                    }
+                    val sb = StringBuilder(
+                        "卡死超 ${stall}ms：$reason uiStall=${uiStall}ms frameStall=${frameStall}ms " +
+                            "页面=${screenState.value.javaClass.simpleName} " +
+                            "${com.muse.gomepc.ui.EmbyImageLoader.diagCounts()}，线程堆栈：\n"
+                    )
                     for ((t, frames) in Thread.getAllStackTraces()) {
                         sb.append("[").append(t.name).append("] ").append(t.state).append("\n")
                         frames.take(25).forEach { sb.append("  at ").append(it).append("\n") }
                     }
-                    com.muse.gomepc.player.DebugLog.d("Freeze", sb.toString())
+                    // 同步落盘：不经日志队列，进程随后被杀也不丢堆栈
+                    com.muse.gomepc.player.DebugLog.dSync("Freeze", sb.toString())
                 }
             }
         }.apply { isDaemon = true; name = "ui-watchdog" }.start()
     }
-    // 帧心跳：渲染卡住时帧回调停，看门狗靠这个发现（delay 心跳在渲染卡死时还会跳，测不出来）
-    // 538 诊断帧耗时：每 5 秒采样约 2 秒帧间隔（其余时间不请求帧，不常开渲染），
-    // 汇总均值/p95/最大/超 16/33/50ms 帧数 + 图片诊断汇总记一行 [PerfDiag]。
-    // 帧间隔含 vsync 等待（90Hz 约 11ms），看最大/p95 和超标帧数定位卡顿。
-    val screenState = androidx.compose.runtime.rememberUpdatedState(screen)
+    // 帧心跳：全页面常开，每 250ms 请求一帧确认渲染链还活着。
+    // 只请求一帧就等，不连续 withFrameNanos 空转——旧版首页每 5 秒
+    // 连续采样 2 秒，vsync 节流失效时 2 秒能刷出 2127 帧，
+    // 诊断本身把渲染/GPU 打满，反而制造卡死诱因。
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) {
-            // 只在首页采样帧（paul 首页卡顿定位）；其它页/播放器不请求帧，只刷图片汇总
-            if (screenState.value !is Screen.Home) {
-                repeat(10) {
-                    kotlinx.coroutines.delay(500)
-                    uiBeat.set(System.currentTimeMillis())
-                }
-                com.muse.gomepc.ui.EmbyImageLoader.diagSummaryAndReset()?.let {
-                    com.muse.gomepc.player.DebugLog.d("PerfDiag", "页面=${screenState.value.javaClass.simpleName} $it")
-                }
-                continue
-            }
-            val intervals = mutableListOf<Long>()
-            var lastFrameNs = 0L
-            val sampleEnd = System.nanoTime() + 2_000_000_000L
-            while (System.nanoTime() < sampleEnd) {
-                androidx.compose.runtime.withFrameNanos { frameNs ->
-                    if (lastFrameNs != 0L) intervals.add((frameNs - lastFrameNs) / 1_000_000)
-                    lastFrameNs = frameNs
-                }
-                uiBeat.set(System.currentTimeMillis())
-            }
-            val imgDiag = com.muse.gomepc.ui.EmbyImageLoader.diagSummaryAndReset()
-            if (intervals.isNotEmpty()) {
-                val sorted = intervals.sorted()
-                val p95 = sorted[minOf(sorted.size - 1, (sorted.size * 95) / 100)]
-                com.muse.gomepc.player.DebugLog.d(
-                    "PerfDiag",
-                    "页面=${screenState.value.javaClass.simpleName} 帧样本=${intervals.size} " +
-                        "帧间隔均=${intervals.average().toInt()}ms p95=${p95}ms 最大=${sorted.last()}ms " +
-                        "超16ms=${intervals.count { it > 16 }} 超33ms=${intervals.count { it > 33 }} 超50ms=${intervals.count { it > 50 }}" +
-                        (if (imgDiag != null) " $imgDiag" else " ${com.muse.gomepc.ui.EmbyImageLoader.diagCounts()}")
-                )
-            } else if (imgDiag != null) {
-                com.muse.gomepc.player.DebugLog.d("PerfDiag", "页面=${screenState.value.javaClass.simpleName} 无帧样本 $imgDiag")
-            }
-            // 采样间隙 3 秒：心跳照常打点给看门狗，不请求帧
-            repeat(6) {
-                kotlinx.coroutines.delay(500)
-                uiBeat.set(System.currentTimeMillis())
+            androidx.compose.runtime.withFrameNanos { frameBeat.set(System.currentTimeMillis()) }
+            kotlinx.coroutines.delay(250)
+        }
+    }
+    // 图片诊断汇总：每 5 秒记一行（无图片活动不刷屏），不再靠它打心跳
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(5000)
+            uiBeat.set(System.currentTimeMillis())
+            com.muse.gomepc.ui.EmbyImageLoader.diagSummaryAndReset()?.let {
+                com.muse.gomepc.player.DebugLog.d("PerfDiag", "页面=${screenState.value.javaClass.simpleName} $it")
             }
         }
     }
@@ -369,6 +362,7 @@ fun GomeApp(
         var last = System.currentTimeMillis()
         while (true) {
             kotlinx.coroutines.delay(1000)
+            uiBeat.set(System.currentTimeMillis())
             val now = System.currentTimeMillis()
             val gap = now - last
             if (gap > 2000) {
@@ -466,25 +460,25 @@ fun GomeApp(
     val backgroundContent: @Composable () -> Unit = {
         when (val s = screen) {
                 is Screen.Home -> HomeScreen(
-                    onItemClick = { openDetail(it) { s -> screen = s } },
+                    onItemClick = { openDetail(it, "home") { s -> screen = s } },
                     onResumeMore = { screen = Screen.ResumeList },
                     onServerIconClick = { openCard("settings") },
                     onLibraryClick = { lib -> screen = Screen.Library(lib.id, lib.name) },
                     listState = homeListState
                 )
                 is Screen.ResumeList -> ResumeListScreen(
-                    onItemClick = { openDetail(it) { s -> screen = s } },
+                    onItemClick = { openDetail(it, "resume-list") { s -> screen = s } },
                     onBack = { screen = Screen.Home }
                 )
                 is Screen.Library -> LibraryScreen(
                     libId = s.libId,
                     libName = s.libName,
-                    onItemClick = { openDetail(it) { s -> screen = s } },
+                    onItemClick = { openDetail(it, "library") { s -> screen = s } },
                     onBack = { screen = Screen.Home },
                     sortRequestKey = libSortRequest
                 )
-                is Screen.Search -> SearchScreen(onItemClick = { openDetail(it) { s -> screen = s } })
-                is Screen.Favorites -> FavoritesScreen(onItemClick = { openDetail(it) { s -> screen = s } })
+                is Screen.Search -> SearchScreen(onItemClick = { openDetail(it, "search") { s -> screen = s } })
+                is Screen.Favorites -> FavoritesScreen(onItemClick = { openDetail(it, "favorites") { s -> screen = s } })
                 is Screen.Settings -> SettingsScreen(
                     onServerSelected = { screen = Screen.Home; HomeDataCache.ensureLoaded() },
                     onLogout = {

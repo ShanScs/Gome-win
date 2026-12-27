@@ -32,12 +32,15 @@ import java.security.MessageDigest
  */
 object EmbyImageLoader {
 
-    // 缓存上限：条目 600 + 解码像素总量 192MB（宽*高*4），双上限 LRU 淘汰。
+    // 缓存上限：条目 600 + 解码像素总量 128MB（宽*高*4），双上限 LRU 淘汰。
     // 旧版上限 120 且每张图存 url+hash 两份键，实际只装约 60 张，首页海报远超 60 张，
     // 轮播海报被挤出缓存、翻回来重新下载解码（「老在加载」真因）。
     // 现在 hash 只做别名索引、不占条目名额；同一位图被多个 URL 引用只计一份字节。
     private const val MAX_CACHE = 600
-    private const val MAX_CACHE_BYTES = 192L * 1024 * 1024
+    // 192MB 时实机缓存长期钉在 190MB 上限，切页再叠加详情大图/相册
+    // 纹理上传，Direct3D flushAndSubmit 停滞（1.0.548/1.0.551 两次画面冻结，
+    // 日志缓存均 190-191MB）。降到 128MB 给 GPU 纹理留余量，磁盘缓存兜底重解。
+    private const val MAX_CACHE_BYTES = 128L * 1024 * 1024
     private const val MAX_COLOR_CACHE = 600
     private const val MAX_BANNER_CACHE = 600
     private const val MAX_NEGATIVE_CACHE = 1000
@@ -437,10 +440,30 @@ object EmbyImageLoader {
      * 因为解码根本不在加载线程发生）。逐条读像素逼它在 IO 线程解完并缓存，
      * UI 线程绘制时只剩贴图。读失败不影响返回位图（退回懒解码）。
      */
-    private fun decodeForce(bytes: ByteArray): ImageBitmap? {
-        val bmp = try {
-            SkiaImage.makeFromEncoded(bytes).toComposeImageBitmap()
+    private fun decodeForce(bytes: ByteArray, maxWidth: Int? = null): ImageBitmap? {
+        val srcImage = try {
+            SkiaImage.makeFromEncoded(bytes)
         } catch (_: Exception) { return null }
+        // 服务器不理 maxWidth 时返回原图（实机卡片图 3000x5333/4320x7680，
+        // 单张解码 64-132MB）：不缩放就进缓存，一张挤掉半个缓存，
+        // 滚动时卡片反复淘汰重解+大纹理上传，卡顿闪烁（James 体感）。
+        // 按请求宽等比缩到目标尺寸再缓存/绘制，卡片 120dp 显示足够。
+        val scaledImage = if (maxWidth != null && srcImage.width > maxWidth) {
+            try {
+                val targetH = (srcImage.height.toLong() * maxWidth / srcImage.width).toInt().coerceAtLeast(1)
+                val surface = org.jetbrains.skia.Surface.makeRasterN32Premul(maxWidth, targetH)
+                surface.canvas.drawImageRect(
+                    srcImage,
+                    org.jetbrains.skia.Rect.makeWH(srcImage.width.toFloat(), srcImage.height.toFloat()),
+                    org.jetbrains.skia.Rect.makeWH(maxWidth.toFloat(), targetH.toFloat()),
+                    org.jetbrains.skia.SamplingMode.MITCHELL,
+                    null,
+                    true
+                )
+                surface.makeImageSnapshot()
+            } catch (_: Exception) { srcImage }
+        } else srcImage
+        val bmp = scaledImage.toComposeImageBitmap()
         try {
             val stripH = 64
             val buf = IntArray(bmp.width * minOf(stripH, bmp.height))
@@ -582,7 +605,7 @@ object EmbyImageLoader {
                         return@withContext it
                     }
                     val diagDecT0 = System.nanoTime()
-                    val bmp = decodeForce(diskBytes)
+                    val bmp = decodeForce(diskBytes, maxWidthValueRegex.find(url)?.value?.substringAfter('=')?.toIntOrNull())
                     diagImage(url, diskBytes, bmp, (System.nanoTime() - diagDecT0) / 1_000_000)
                     if (bmp != null) {
                         diagSource("磁盘命中", (System.nanoTime() - diagDiskT0) / 1_000_000)
@@ -630,7 +653,7 @@ object EmbyImageLoader {
                         return@withContext it
                     }
                     val diagDecT0 = System.nanoTime()
-                    val bmp = decodeForce(bytes)
+                    val bmp = decodeForce(bytes, maxWidthValueRegex.find(url)?.value?.substringAfter('=')?.toIntOrNull())
                     diagImage(url, bytes, bmp, (System.nanoTime() - diagDecT0) / 1_000_000)
                     if (bmp != null) {
                         putCached(url, bmp, hashKey)
@@ -712,20 +735,24 @@ fun EmbyImage(
     fallback: @Composable () -> Unit = {}
 ) {
     val candidates = (listOfNotNull(url, fallbackUrl) + fallbackUrls).filter { it.isNotBlank() }.distinct()
+    // 候选链稳定键：调用方每次重组现拼 fallbackUrls 列表，拿列表对象做
+    // remember/LaunchedEffect key 会让图片状态反复重置、加载链重跑，
+    // 缓存被淘汰时闪回占位（海报一直闪）。按 URL 内容拼键，重组不重置。
+    val candidateKey = candidates.joinToString("\n")
     // 初始值查整条候选链的缓存（不只主 url）：轮播翻页重组时兜底图已缓存就先显示，
     // 不闪占位；横图模式优先已缓存的横图，全是竖图先显示第一张、后台继续找横图
-    var bitmap by remember(if (keepPrevious) Unit else url, if (keepPrevious) Unit else fallbackUrl, if (keepPrevious) Unit else fallbackUrls, landscapeOnly) {
+    var bitmap by remember(if (keepPrevious) Unit else candidateKey, landscapeOnly) {
         val cachedList = candidates.mapNotNull { EmbyImageLoader.getCached(it) }
         mutableStateOf(
             if (landscapeOnly) cachedList.firstOrNull { it.width >= it.height } ?: cachedList.firstOrNull()
             else cachedList.firstOrNull()
         )
     }
-    var failed by remember(url, fallbackUrl, fallbackUrls, landscapeOnly) { mutableStateOf(false) }
+    var failed by remember(candidateKey, landscapeOnly) { mutableStateOf(false) }
     // 请求序号：url 变化时旧加载可能仍在 IO 阻塞读，返回后用序号校验丢弃过期结果
     val loadSeq = remember { java.util.concurrent.atomic.AtomicInteger(0) }
 
-    LaunchedEffect(url, fallbackUrl, fallbackUrls, landscapeOnly) {
+    LaunchedEffect(candidateKey, landscapeOnly) {
         val mySeq = loadSeq.incrementAndGet()
         fun isCurrent() = loadSeq.get() == mySeq
         if (url.isNullOrBlank()) {

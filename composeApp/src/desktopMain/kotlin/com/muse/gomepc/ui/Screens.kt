@@ -538,6 +538,27 @@ fun HomeScreen(
             // 安卓底板模型：PosterDark 纯色层整屏盖在页面灰上，alpha 随真实滚动偏移
             // 在 1200dp 行程内变透；换页停稳瞬时换色，不做 tween。
             val homeListState = listState ?: rememberLazyListState()
+            // 滚动误触防护：纵向滚动中/停滚 250ms 内的条目点击不导航。
+            // 拖动滚动松手落在轮播/卡片上曾触发 clickable，内部切到详情
+            // 组合而画面还停在首页（1.0.551 James 未进详情却有 NAV 日志）。
+            var lastHomeScrollEndMs by remember { mutableStateOf(0L) }
+            LaunchedEffect(homeListState) {
+                var wasScrolling = false
+                androidx.compose.runtime.snapshotFlow { homeListState.isScrollInProgress }.collect { scrolling ->
+                    if (wasScrolling && !scrolling) lastHomeScrollEndMs = System.currentTimeMillis()
+                    wasScrolling = scrolling
+                }
+            }
+            fun guardedHomeItemClick(item: UiMediaItem, source: String) {
+                val sinceScrollEnd = System.currentTimeMillis() - lastHomeScrollEndMs
+                if (homeListState.isScrollInProgress || sinceScrollEnd < 250) {
+                    com.muse.gomepc.player.DebugLog.d("NAV",
+                        "忽略滚动误触 source=$source name=${item.name} scrolling=${homeListState.isScrollInProgress} sinceScrollEnd=${sinceScrollEnd}ms")
+                    return
+                }
+                com.muse.gomepc.player.DebugLog.d("NAV", "homeClick source=$source name=${item.name} type=${item.type}")
+                onItemClick(item)
+            }
             val homeScrollAlpha = rememberGradientScrollAlpha(homeListState, sizeCacheKey = "home")
             val homeDarkColor = if (GomeTheme.gradient && bannerBgDone) bannerBg?.let { Color(it) } else null
             val homeEffectiveBgState = remember(homeDarkColor, homeScrollAlpha) {
@@ -548,13 +569,13 @@ fun HomeScreen(
             val homeTextColors by rememberGradientTextColors(homeDarkColor, homeScrollAlpha)
             val homeFadeHeight = if (GomeTheme.gradient) 220.dp else 140.dp
             val homeContentOverlap = if (bannerItems.isNotEmpty() && heroVisible) homeFadeHeight else 0.dp
-            // 预取限量：卡片图串行预解码最多 96 张、滚动暂停；与 192MB 图片缓存对齐，
+            // 预取限量：卡片图串行预解码最多 48 张、滚动暂停；与 128MB 图片缓存对齐，
             // 不再全量预取互相淘汰。轮播只预下一页大图，渐变时另预下一页底板色。
             val prefetchUrls = remember(resume, orderedLibs, libItems) {
                 val urls = mutableListOf<String>()
                 resume?.forEach { it.imageUrl?.let(urls::add) }
                 orderedLibs.forEach { lib -> libItems[lib.id]?.forEach { it.imageUrl?.let(urls::add) } }
-                urls.distinct().take(96)
+                urls.distinct().take(48)
             }
             // 538 诊断：首页实际渲染规模（数据变化时记一行，滚动不记）
             LaunchedEffect(orderedLibs, libItems, resume, latest, prefetchUrls) {
@@ -596,7 +617,7 @@ fun HomeScreen(
                     Box(modifier = Modifier.fillMaxWidth().zIndex(1f)) {
                         BannerCarousel(
                             items = bannerItems,
-                            onItemClick = onItemClick,
+                            onItemClick = { guardedHomeItemClick(it, "carousel") },
                             onBannerBgChange = { bannerBg = it; bannerBgDone = true },
                             onHeroVisibleChange = { heroVisible = it },
                             fadeColor = homeEffectiveBgState,
@@ -622,7 +643,7 @@ fun HomeScreen(
                                 itemCount = resumeItems.size,
                                 itemKey = { idx -> "${resumeItems[idx].id}#$idx" }, cardType = "resume-card"
                             ) { idx ->
-                                ResumeCard(resumeItems[idx], onClick = { onItemClick(resumeItems[idx]) })
+                                ResumeCard(resumeItems[idx], onClick = { guardedHomeItemClick(resumeItems[idx], "resume-card") })
                             }
                         }
                     }
@@ -663,7 +684,7 @@ fun HomeScreen(
                                     itemCount = items.size,
                                     itemKey = { idx -> "${items[idx].id}#$idx" }, cardType = "item-card"
                                 ) { idx ->
-                                    ItemCard(items[idx], onClick = { onItemClick(items[idx]) })
+                                    ItemCard(items[idx], onClick = { guardedHomeItemClick(items[idx], "library-card") })
                                 }
                             }
                         }
@@ -972,7 +993,7 @@ private fun BannerCarousel(
         }
     }
     // 预取只预目标页下一页：大图两主题都预（翻页不闪），底板色只渐变预；
-    // 不再全 12 页预缓存，避免 2560 大图挤爆 192MB 图片缓存互相淘汰。
+    // 不再全 12 页预缓存，避免 2560 大图挤爆图片缓存互相淘汰。
     androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, visibleItems, GomeTheme.gradient) {
         if (visibleItems.size > 1) {
             val next = visibleItems[(pagerState.targetPage + 1) % visibleItems.size]
@@ -1033,7 +1054,10 @@ private fun BannerCarousel(
             androidx.compose.foundation.layout.BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    .clickable { onItemClick(item) }
+                    .clickable {
+                        // 横向翻页拖动松手不误触进详情
+                        if (!pagerState.isScrollInProgress) onItemClick(item)
+                    }
             ) {
                 // 信息位置不动：海报变高多少，信息就上移多少，保持在原来640高处
                 val infoLift = (maxWidth * 9f / 16f - 640.dp).coerceAtLeast(0.dp)
@@ -4977,6 +5001,10 @@ fun DetailScreen(
             val seasons = epData!!.seasons
             // 相册：剧照 + 竖版海报 + 第一集的 Primary，按原宽高横排（像手机端“相册”）
             LaunchedEffect(item, eps) {
+                // 相册在页面下方，进详情先让头图/选集/演职完成首帧与纹理上传，
+                // 延后 2 秒再串行下 12 张 800 宽剧照，避免切页瞬间与
+                // 192MB 级图片缓存叠加打满 GPU 提交（1.0.551 画面冻结）。
+                kotlinx.coroutines.delay(2000)
                 val series = item
                 if (series == null) {
                     albumBitmaps = emptyList()

@@ -39,6 +39,7 @@ object DebugLog {
 
     /** 日志写线程：d() 只格式化 + 入队，文件 I/O 全在写线程做，调用方（含 EDT）永不阻塞在文件上。 */
     private val logQueue = java.util.concurrent.LinkedBlockingQueue<String>(4096)
+    private val writeLock = Any()
     @Volatile private var logWriterStarted = false
     private val tsFormatter = java.time.format.DateTimeFormatter.ofPattern("HH:mm:ss.SSS")
 
@@ -61,9 +62,21 @@ object DebugLog {
 
     /** 写线程内执行：轮转检查 + 追加写（原 d() 里的文件 I/O 全搬到这里，单线程写，无跨线程竞态）。 */
     private fun writeLogLine(line: String) {
+        synchronized(writeLock) {
+            try {
+                if (logFile.exists() && logFile.length() > MAX_BYTES) rotateLogs(logFile)
+                // appendText 每次开/关文件，写完即落盘，不留用户态缓冲
+                logFile.appendText(line)
+            } catch (_: Throwable) { }
+        }
+    }
+
+    /** 紧急同步写：看门狗堆栈专用，不经队列，进程随后被杀也不丢。 */
+    fun dSync(tag: String, msg: String) {
         try {
-            if (logFile.exists() && logFile.length() > MAX_BYTES) rotateLogs(logFile)
-            logFile.appendText(line)
+            ensureLogWriter()
+            val ts = tsFormatter.format(java.time.LocalTime.now())
+            writeLogLine("[$ts][$tag] $msg\n")
         } catch (_: Throwable) { }
     }
 
