@@ -180,10 +180,12 @@ object WinAcrylic {
         var dwmOk = false
         try {
             dwmapi?.let { d ->
-                // DWMWCP_DONOTROUND=1：系统圆角半径固定约 8，与内容
-                // 半径 16 对不上，两套裁剪叠加角部露白月牙。圆角只靠
-                // 上面与内容 shape 对齐的 SetWindowRgn 一套，关掉系统那套。
-                val v = com.sun.jna.ptr.IntByReference(1)
+                // DWMWCP_ROUND=2：acrylic 是合成器背景层，SetWindowRgn
+                // 裁得住窗口内容、裁不住 acrylic 方底（1.0.559 关掉系统
+                // 圆角后实机面板后仍露一层方底，日志 rgn=true dwm=true
+                // bounds 265x720 phys 530x1440 区域尺寸无误）。必须让
+                // DWM 按圆角裁背景层，SetWindowRgn 再按内容半径+2 收角。
+                val v = com.sun.jna.ptr.IntByReference(2)
                 dwmOk = d.DwmSetWindowAttribute(hwnd, 33, v, 4) == 0
             }
         } catch (t: Throwable) {

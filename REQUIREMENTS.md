@@ -228,3 +228,4 @@
 ### 1.0.560 首页卡死修复（2026-12-27，James 日志 gome-debug-fa4180d8）
 - [x] 首页 23:35:17 卡死超 3130ms：渲染帧停滞、主线程心跳正常，堆栈唯一 RUNNABLE 渲染线程 skiko-dispatcher-to-block-on 卡在 Skia Direct3D flushAndSubmit 原生层，AWT/协程全空闲、图片零加载。根因诱因：1.0.553 起 Haze 整屏离屏捕获源常挂（顶栏胶囊常驻真模糊），每帧整屏捕获+模糊提交 GPU。改：恢复 1.0.553 前策略，Haze 源只在弹窗开时捕获（关后保留 400ms 等滑出动画），源不活跃时不下发 LocalHazeState 免胶囊空跑 hazeBlur；顶栏胶囊平时保留 M 玻璃 tint/高光/描边，弹窗开时真模糊；进播放器先抑制源等 150ms 再切页不变
 - [x] 字幕面板四角仍有白色残留、底部两角明显（James 1.0.559 新截图）：裁剪与内容严格对齐时内容抗锯齿半透明边缘压 acrylic 白纱露白。改裁剪半径比内容半径大 2px，角部弧线内移吃掉环带，直边不动，三面板统一
+- [x] 面板后仍露一层方底（James 1.0.559 日志+截图）：roundCorners rgn=true dwm=true bounds 265x720 phys 530x1440 区域尺寸无误，但 acrylic 合成器背景层不被 SetWindowRgn 裁住，1.0.559 关 DWM 系统圆角（DONOTROUND）后方底全露。改 DWMWCP_ROUND 让 DWM 按圆角裁背景层，SetWindowRgn 半径+2 继续收角
