@@ -16,7 +16,9 @@ import javax.swing.border.EmptyBorder
  * 工具栏是独立透明 JWindow、mpv 画面在主窗口，Compose overlay 盖不住，
  * 故用 undecorated 透明 JDialog 自绘玻璃表面（半透明 tint + 顶部高光 + 描边）。
  * 打开前用 Robot 抓卡片区域画面降采样模糊作底（抓到黑帧/失败则只用 tint，
- * 透明窗口本身透出视频）；抓图是打开瞬间一帧，不随视频实时更新。
+ * 透明窗口本身透出视频）；打开后 LiveGlass 每 400ms 从 mpv screenshot-raw
+ * 取视频帧裁面板区域重模糊，模糊底跟随视频（面板盖住区域后 Robot 抓到的是
+ * 面板自己，不能靠屏幕抓取刷新）。
  */
 object PlayerGlassCard {
     data class Row(
@@ -29,10 +31,12 @@ object PlayerGlassCard {
     private var dialog: JDialog? = null
     private var outsideListener: AWTEventListener? = null
     private var slideTimer: Timer? = null
+    private var liveSession: LiveGlass.Session? = null
 
     val dark: Boolean get() = GomeTheme.glassDark
     fun textColor(): Color = if (dark) Color(0xF5, 0xF7, 0xFA) else Color(0x1A, 0x1A, 0x1A)
-    fun subColor(): Color = if (dark) Color(0x99, 0x99, 0x99) else Color(0x8E, 0x8E, 0x93)
+    // 玻璃面次级字：实底上的 #8E8E93 压到半透明玻璃+视频上发虚，加深两档保可读
+    fun subColor(): Color = if (dark) Color(0xC9, 0xC9, 0xD1) else Color(0x4A, 0x4A, 0x52)
     fun accentColor(): Color = if (dark) Color(0x38, 0xBD, 0xF8) else Color(0x2F, 0x6F, 0xED)
 
     /**
@@ -91,6 +95,8 @@ object PlayerGlassCard {
         }
 
     fun dismiss() {
+        try { liveSession?.stop() } catch (_: Exception) { }
+        liveSession = null
         try { slideTimer?.stop() } catch (_: Exception) { }
         slideTimer = null
         try {
@@ -219,8 +225,8 @@ object PlayerGlassCard {
             } catch (_: Exception) { }
         }
 
-        // 打开前抓卡片区域画面做模糊底（失败/黑帧退回纯 tint）
-        val backdrop = captureBlur(Rectangle(targetX, targetY, cardW, cardH))
+        // 打开前抓卡片区域画面做模糊底（失败/黑帧退回纯 tint）；打开后活模糊接管刷新
+        var backdrop = captureBlur(Rectangle(targetX, targetY, cardW, cardH))
 
         val dlg = JDialog(owner as? Frame, "", false).apply {
             isUndecorated = true
@@ -242,8 +248,9 @@ object PlayerGlassCard {
                     g2.drawImage(backdrop, 0, 0, width, height, null)
                 }
                 // tint
-                // 统一 M 玻璃：抓帧模糊底 + 白纱（安卓 #55FFFFFF 为 85，视频上保可读取 110）
-                g2.color = if (dark) Color(24, 30, 38, 150) else Color(255, 255, 255, 110)
+                // 白纱 165：与主页 Haze 设置卡观感对齐（James 两图对比：播放器面板更透、人影可辨；
+                // 主页海报糊到不可辨）。参数等效说法不算数，以观感为准更糊+更实。
+                g2.color = if (dark) Color(24, 30, 38, 185) else Color(255, 255, 255, 165)
                 g2.fill(shape)
                 // 顶部高光
                 val grad = GradientPaint(
@@ -322,6 +329,13 @@ object PlayerGlassCard {
         val startY = if (anchor == null) targetY else targetY + 12
         dlg.setLocation(startX, startY)
         dlg.isVisible = true
+        // 活模糊：面板打开期间模糊底跟随视频，关闭 dismiss 时停
+        liveSession = LiveGlass.start({ dlg.bounds }) { img ->
+            if (dialog === dlg && dlg.isVisible) {
+                backdrop = img
+                root.repaint()
+            }
+        }
         try { dlg.requestFocus() } catch (_: Exception) { }
         val t0 = System.currentTimeMillis()
         slideTimer = Timer(16) {
@@ -366,20 +380,25 @@ object PlayerGlassCard {
             }
             if (n == 0 || sum / (n * 3) < 6) return null
             // 双线性逐步降采样（每次至多减半，避免大倍率直缩丢细节出块）
-            val targetW = (rect.width / 4).coerceAtLeast(1)
-            val targetH = (rect.height / 4).coerceAtLeast(1)
+            val targetW = (rect.width / 8).coerceAtLeast(1)
+            val targetH = (rect.height / 8).coerceAtLeast(1)
             var cur: BufferedImage = shot
             while (cur.width > targetW * 2 || cur.height > targetH * 2) {
                 cur = scaleBilinear(cur, maxOf(targetW, cur.width / 2), maxOf(targetH, cur.height / 2))
             }
-            var small = scaleBilinear(cur, targetW, targetH)
-            // 三遍盒式模糊 ≈ 高斯，半径 8（1/4 尺寸）等效全尺寸 32px
-            repeat(3) { small = boxBlur(small, 8) }
-            // 双线性放大回卡片尺寸
-            scaleBilinear(small, rect.width.coerceAtLeast(1), rect.height.coerceAtLeast(1))
+            val small = scaleBilinear(cur, targetW, targetH)
+            blurSmall(small, rect.width, rect.height)
         } catch (_: Exception) {
             null
         }
+    }
+
+    /** 1/8 尺寸小图四遍盒式模糊（半径 12）后放大回面板尺寸：与主页 Haze 观感对齐，
+     *  人影轮廓糊到不可辨，只剩色块渐变（旧 1/4+半径8 三遍人影清楚，James 实机对比） */
+    fun blurSmall(smallIn: BufferedImage, outW: Int, outH: Int): BufferedImage {
+        var small = smallIn
+        repeat(4) { small = boxBlur(small, 12) }
+        return scaleBilinear(small, outW.coerceAtLeast(1), outH.coerceAtLeast(1))
     }
 
     private fun scaleBilinear(src: BufferedImage, w: Int, h: Int): BufferedImage {
@@ -438,5 +457,134 @@ object PlayerGlassCard {
         val img = BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB)
         img.setRGB(0, 0, w, h, out, 0, w)
         return img
+    }
+}
+
+/**
+ * 播放器玻璃面板活模糊：面板打开期间每 400ms 从 mpv screenshot-raw 取视频帧，
+ * 按面板屏幕坐标裁区域、降采样到 1/4 重模糊，模糊底跟随视频画面。
+ * 面板盖住区域后 Robot 抓到的是面板自己，故必须从 mpv 拿帧。
+ * - 取帧+模糊在单后台线程（fixedDelay，上一帧没完不叠加），不堵 UI/播放
+ * - 暂停且进度没变（没 seek）跳过取帧；seek 后进度变化立即重抓
+ * - 黑帧/取帧失败保留上一帧模糊，不闪回半透明
+ * - 面板关闭 stop() 立即停
+ * PlayerScreen 注册当前 player+视频 Canvas，面板按 Canvas 坐标映射裁剪。
+ */
+object LiveGlass {
+    @Volatile private var player: com.muse.gomepc.player.MpvPlayer? = null
+    @Volatile private var canvas: Component? = null
+
+    fun register(p: com.muse.gomepc.player.MpvPlayer, c: Component) {
+        player = p
+        canvas = c
+    }
+
+    fun unregister(p: com.muse.gomepc.player.MpvPlayer) {
+        if (player === p) {
+            player = null
+            canvas = null
+        }
+    }
+
+    class Session internal constructor(private val exec: java.util.concurrent.ScheduledExecutorService) {
+        @Volatile var stopped = false
+            private set
+        fun stop() {
+            stopped = true
+            try { exec.shutdownNow() } catch (_: Exception) { }
+        }
+    }
+
+    /**
+     * 启动活模糊。bounds 返回面板当前屏幕矩形（滑入动画期间位置在变，每次现取）；
+     * apply 在 EDT 回调新模糊底图。无 player/Canvas 注册时返回 null（保持静态底）。
+     */
+    fun start(bounds: () -> Rectangle?, apply: (BufferedImage) -> Unit): Session? {
+        if (player == null || canvas == null) return null
+        val exec = java.util.concurrent.Executors.newSingleThreadScheduledExecutor { r ->
+            Thread(r, "glass-live-blur").apply { isDaemon = true }
+        }
+        val session = Session(exec)
+        var lastTimePos = Double.NaN
+        var capturedOnce = false
+        var windowFlagFails = 0
+        var useVideoFlag = false
+        exec.scheduleWithFixedDelay({
+            try {
+                if (session.stopped) return@scheduleWithFixedDelay
+                val p = player ?: return@scheduleWithFixedDelay
+                val c = canvas ?: return@scheduleWithFixedDelay
+                if (!c.isShowing || c.width <= 0 || c.height <= 0) return@scheduleWithFixedDelay
+                // 暂停且进度没变：画面没变，不取帧（seek 后 timePos 变，下个周期重抓）
+                val pos = p.timePos
+                if (capturedOnce && p.isPaused && pos == lastTimePos) return@scheduleWithFixedDelay
+                val panel = bounds() ?: return@scheduleWithFixedDelay
+                if (panel.width <= 0 || panel.height <= 0) return@scheduleWithFixedDelay
+                val canvasLoc = try { c.locationOnScreen } catch (_: Exception) { return@scheduleWithFixedDelay }
+                val sampleW = (panel.width / 8).coerceAtLeast(1)
+                val sampleH = (panel.height / 8).coerceAtLeast(1)
+                // 先试 window（坐标与 Canvas 一致、含黑边字幕）；VO 不支持时切 video
+                // （纯视频帧，按显示尺寸 letterbox 映射）。切过去后不再回试。
+                var small: BufferedImage? = null
+                if (!useVideoFlag) {
+                    small = p.screenshotRawCrop("window", sampleW, sampleH) { fw, fh ->
+                        val sx = fw.toDouble() / c.width
+                        val sy = fh.toDouble() / c.height
+                        Rectangle(
+                            ((panel.x - canvasLoc.x) * sx).toInt(),
+                            ((panel.y - canvasLoc.y) * sy).toInt(),
+                            (panel.width * sx).toInt().coerceAtLeast(1),
+                            (panel.height * sy).toInt().coerceAtLeast(1)
+                        )
+                    }
+                    if (small == null && ++windowFlagFails >= 2) useVideoFlag = true
+                }
+                if (small == null && useVideoFlag) {
+                    small = p.screenshotRawCrop("video", sampleW, sampleH) { fw, fh ->
+                        // 视频在 Canvas 内等比居中（letterbox）：先算显示矩形再映射
+                        val scale = minOf(c.width.toDouble() / fw, c.height.toDouble() / fh)
+                        val dispW = fw * scale
+                        val dispH = fh * scale
+                        val offX = (c.width - dispW) / 2
+                        val offY = (c.height - dispH) / 2
+                        Rectangle(
+                            ((panel.x - canvasLoc.x - offX) / scale).toInt(),
+                            ((panel.y - canvasLoc.y - offY) / scale).toInt(),
+                            (panel.width / scale).toInt().coerceAtLeast(1),
+                            (panel.height / scale).toInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+                val img = small ?: return@scheduleWithFixedDelay
+                // 黑帧（切集/缓冲黑屏）保留上一帧，不闪回
+                if (meanLuma(img) < 6) return@scheduleWithFixedDelay
+                lastTimePos = pos
+                capturedOnce = true
+                val blurred = PlayerGlassCard.blurSmall(img, panel.width, panel.height)
+                SwingUtilities.invokeLater {
+                    if (!session.stopped) apply(blurred)
+                }
+            } catch (_: Exception) {
+                // 取帧偶发失败：保留上一帧，下个周期再试
+            }
+        }, 120, 400, java.util.concurrent.TimeUnit.MILLISECONDS)
+        return session
+    }
+
+    private fun meanLuma(img: BufferedImage): Int {
+        var sum = 0L
+        var n = 0
+        var y = 0
+        while (y < img.height) {
+            var x = 0
+            while (x < img.width) {
+                val rgb = img.getRGB(x, y)
+                sum += ((rgb shr 16) and 0xFF) + ((rgb shr 8) and 0xFF) + (rgb and 0xFF)
+                n++
+                x += 4
+            }
+            y += 4
+        }
+        return if (n == 0) 0 else (sum / (n * 3)).toInt()
     }
 }

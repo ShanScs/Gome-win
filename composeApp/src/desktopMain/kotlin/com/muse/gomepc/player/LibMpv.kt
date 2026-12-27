@@ -56,6 +56,9 @@ object MpvFormat {
     const val INT64 = 4
     const val DOUBLE = 5
     const val NODE = 6
+    const val NODE_ARRAY = 7
+    const val NODE_MAP = 8
+    const val BYTE_ARRAY = 9
 }
 
 /** struct mpv_event { int event_id; int error; uint64_t reply_userdata; void *data; } */
@@ -164,6 +167,16 @@ interface LibMpv : Library {
     /** args 必须 NULL 结尾：arrayOf("loadfile", url, "replace", null) */
     fun mpv_command(ctx: Pointer, args: Array<String?>): Int
     fun mpv_command_string(ctx: Pointer, args: String): Int
+
+    /**
+     * mpv_command_node(ctx, args, result)：args/result 均为 mpv_node*（裸内存）。
+     * mpv_node 布局（x64）：union 8 字节 @0，format int @8，总 16 字节。
+     * result 用完必须 mpv_free_node_contents 释放。screenshot-raw 取帧用。
+     */
+    fun mpv_command_node(ctx: Pointer, args: Pointer, result: Pointer): Int
+
+    /** 释放 mpv_command_node / mpv_get_property(NODE) 填充的 node 内容。 */
+    fun mpv_free_node_contents(node: Pointer)
 
     fun mpv_set_property_string(ctx: Pointer, name: String, data: String): Int
 

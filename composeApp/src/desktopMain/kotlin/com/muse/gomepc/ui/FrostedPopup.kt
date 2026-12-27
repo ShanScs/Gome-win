@@ -31,6 +31,7 @@ class FrostedPopup(
     )
 
     private var dialog: JDialog? = null
+    private var liveSession: LiveGlass.Session? = null
 
     // dp = px (mdpi baseline)
     private val POPUP_WIDTH = 210
@@ -79,7 +80,7 @@ class FrostedPopup(
                     g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
                     g2.drawImage(it, 0, 0, width, height, null)
                 }
-                g2.color = if (backdrop != null) Color(255, 255, 255, 110) else Color(255, 255, 255, 0xD9)
+                g2.color = if (backdrop != null) Color(255, 255, 255, 165) else Color(255, 255, 255, 0xD9)
                 g2.fill(shape)
                 g2.paint = GradientPaint(
                     0f, 0f, Color(255, 255, 255, 153),
@@ -109,7 +110,7 @@ class FrostedPopup(
             // "›" 前缀：安卓布局写死，每行都有
             val prefix = JLabel("›").apply {
                 font = Font(Font.SANS_SERIF, Font.PLAIN, PREFIX_SIZE)
-                foreground = Color(0xB0, 0xB0, 0xB0)
+                foreground = Color(0x7A, 0x7A, 0x82)
                 border = EmptyBorder(0, 0, 0, PREFIX_MARGIN)
             }
             rowPanel.add(prefix)
@@ -117,7 +118,7 @@ class FrostedPopup(
             // 文字 (weight=1, 居左)
             val textLabel = JLabel(row.label).apply {
                 font = Font(Font.SANS_SERIF, Font.PLAIN, LABEL_SIZE)
-                foreground = if (row.enabled) Color(0x1A, 0x1A, 0x1A) else Color(150, 150, 150)
+                foreground = if (row.enabled) Color(0x1A, 0x1A, 0x1A) else Color(0x6E, 0x6E, 0x76)
             }
             // 用 glue 实现 weight=1 效果
             val textWrapper = JPanel(BorderLayout()).apply {
@@ -249,11 +250,20 @@ class FrostedPopup(
         outsideListener = listener
         Toolkit.getDefaultToolkit().addAWTEventListener(listener, AWTEvent.MOUSE_EVENT_MASK)
         dlg.isVisible = true
+        // 活模糊：打开期间模糊底跟随视频，dismiss 时停
+        liveSession = LiveGlass.start({ dlg.bounds }) { img ->
+            if (dialog === dlg && dlg.isVisible) {
+                backdrop = img
+                content.repaint()
+            }
+        }
     }
 
     private var outsideListener: AWTEventListener? = null
 
     fun dismiss() {
+        try { liveSession?.stop() } catch (_: Throwable) { }
+        liveSession = null
         try {
             outsideListener?.let { Toolkit.getDefaultToolkit().removeAWTEventListener(it) }
             outsideListener = null

@@ -43,6 +43,7 @@ class EpisodePanel(
 
     private var dialog: JDialog? = null
     private var outsideClickListener: AWTEventListener? = null
+    private var liveSession: LiveGlass.Session? = null
     // 缩略图加载：固定线程池 + 任务列表（关闭面板时取消未完成的）+ URL→图标缓存
     private val thumbFutures = mutableListOf<Future<*>>()
 
@@ -94,7 +95,7 @@ class EpisodePanel(
                     g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
                     g2.drawImage(it, 0, 0, width, height, null)
                 }
-                g2.color = if (PlayerGlassCard.dark) Color(24, 30, 38, 170) else Color(255, 255, 255, 140)
+                g2.color = if (PlayerGlassCard.dark) Color(24, 30, 38, 195) else Color(255, 255, 255, 175)
                 g2.fill(shape)
                 g2.clip = oldClip
                 g2.paint = GradientPaint(0f, 0f,
@@ -226,6 +227,13 @@ class EpisodePanel(
             try { dlg.setLocationRelativeTo(owner) } catch (_: Throwable) { }
         }
         dlg.isVisible = true
+        // 活模糊：打开期间模糊底跟随视频，dismiss 时停
+        liveSession = LiveGlass.start({ dlg.bounds }) { img ->
+            if (dialog === dlg && dlg.isVisible) {
+                backdrop = img
+                content.repaint()
+            }
+        }
         // 只做滚动，不调尺寸
         SwingUtilities.invokeLater {
             try {
@@ -445,6 +453,8 @@ class EpisodePanel(
     }
 
     fun dismiss() {
+        try { liveSession?.stop() } catch (_: Throwable) { }
+        liveSession = null
         // 取消未完成的缩略图加载任务，避免关闭后仍在后台下载/写已销毁组件
         for (f in thumbFutures) {
             try { f.cancel(true) } catch (_: Exception) { }

@@ -389,3 +389,9 @@
 - 顶栏胶囊/窗口按钮实底 #BFBFBF 改 Haze 真模糊 GlassPill，标题栏移入 LocalHazeState provider，hazeSource 常挂（原弹窗开才捕获）。性能红线：首页滚动帧间隔实机复验。
 - 播放器面板：PlayerGlassCard/EpisodePanel 已有 Robot 抓帧模糊，tint 对齐 M 玻璃；FrostedPopup 补抓帧模糊。mpv 视频帧不在 Compose 层，抓帧静态模糊为最接近方案。
 - 版本：1.0.552 → 1.0.553。
+
+## 2026-12-27 播放器面板活模糊 + 玻璃次级字（1.0.554）
+- James 反馈播放器模糊定死只取第一次。Robot 屏幕抓取在面板打开后抓到面板自身，无法刷新；改 mpv screenshot-raw（新增 mpv_command_node/mpv_free_node_contents JNA 绑定，node 裸内存解析 w/h/stride/format/data，bgr0/bgra/rgb0/rgba 四格式，只采样裁剪区域降采样到面板 1/4 不整帧拷贝）。LiveGlass 每 400ms 后台取帧重模糊：window flag 优先（坐标=Canvas），失败两次切 video flag（letterbox 映射）；暂停且 timePos 没变跳过，seek 变化重抓；黑帧（均亮<6）/失败保留上一帧；dismiss 停会话。PlayerScreen 在 Canvas 就绪时注册 player+Canvas、退出注销。
+- 玻璃次级字：DialogSubText #555→#333338（设置导航未选中/说明/分组标题/版本号/行值/chevron 全覆盖），PlayerGlassCard.subColor #8E8E93→#4A4A52，FrostedPopup 前缀 #B0B0B0→#7A7A82、禁用字 150→#6E6E76。
+- 版本：1.0.553 → 1.0.554。PC 布局/高度/顺序/行程未改。实机复验：弹幕设置/选集面板打开时模糊底随视频变、暂停不动、seek 后更新、播放不掉帧、设置卡次级字可读。
+- 模糊强度对齐主页观感：1/8 采样 + 半径 12 四遍盒式模糊 + 白纱 165/175。旧等效 24dp 说法与观感不符（盒式模糊 sigma 小于 Haze 高斯且白纱更透）。

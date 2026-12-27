@@ -878,6 +878,7 @@ fun PlayerScreen(
         val p = player
         setupPlayerListener(p)
         onDispose {
+            LiveGlass.unregister(p)
             // 上报停止（1:1 Android）：切集或退出时把当前进度同步到服务器。
             // 全文件仅此一处 reportStopped（旧的 runBlocking 版已删，避免重复上报+主线程网络卡顿）。
             // 用 timePosRef 取最新位置（直接读 timePos 是 DisposableEffect 创建时的旧值）。
@@ -1419,6 +1420,8 @@ fun PlayerScreen(
                 }
             } catch (_: Throwable) { }
             pendingCanvas = canvas
+            // 注册给玻璃面板活模糊：面板按 Canvas 坐标从 mpv 取帧裁区域
+            LiveGlass.register(player, canvas)
             tryInitPlayer()
         }
     }

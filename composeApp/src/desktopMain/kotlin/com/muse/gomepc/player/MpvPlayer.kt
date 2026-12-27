@@ -512,6 +512,100 @@ class MpvPlayer : Closeable {
         }
     }
 
+    /**
+     * screenshot-raw 取当前视频帧并裁剪降采样（播放器玻璃面板活模糊用）。
+     * 面板盖住屏幕区域后 Robot 抓到的是面板自己，只能从 mpv 拿帧：
+     * flag="window" 为 VO 窗口画面（含字幕、黑边，坐标与 Canvas 一致），
+     * flag="video" 为纯视频帧（坐标为视频显示尺寸）。cropFor 收到帧宽高后
+     * 返回要裁的帧坐标矩形（可越界，采样时钳制到边缘）；结果降采样到
+     * sampleW×sampleH 的 BufferedImage。失败/格式不支持返回 null。
+     * 必须在后台线程调用：取帧含 GPU 回读，堵 UI 会掉帧。
+     */
+    fun screenshotRawCrop(
+        flag: String,
+        sampleW: Int,
+        sampleH: Int,
+        cropFor: (frameW: Int, frameH: Int) -> java.awt.Rectangle
+    ): java.awt.image.BufferedImage? {
+        if (sampleW <= 0 || sampleH <= 0) return null
+        val lib = try { LibMpv.INSTANCE } catch (_: Throwable) { return null }
+        // 构造 args node：NODE_ARRAY ["screenshot-raw", flag]
+        // mpv_node: union@0(8B) format@8(int) 共16B；mpv_node_list: num@0 values@8 keys@16 共24B
+        val listMem = Memory(24)
+        val valuesMem = Memory(16 * 2)
+        val strMem0 = Memory(16); strMem0.setString(0, "screenshot-raw", "UTF-8")
+        val strMem1 = Memory(16); strMem1.setString(0, flag, "UTF-8")
+        valuesMem.setPointer(0, strMem0); valuesMem.setInt(8, MpvFormat.STRING)
+        valuesMem.setPointer(16, strMem1); valuesMem.setInt(24, MpvFormat.STRING)
+        listMem.setInt(0, 2); listMem.setPointer(8, valuesMem); listMem.setPointer(16, null)
+        val argsMem = Memory(16)
+        argsMem.setPointer(0, listMem); argsMem.setInt(8, MpvFormat.NODE_ARRAY)
+        val resultMem = Memory(16)
+        resultMem.setPointer(0, null); resultMem.setInt(8, MpvFormat.NONE)
+        val r = synchronized(initLock) {
+            val ctx = handle ?: return null
+            try { lib.mpv_command_node(ctx, argsMem, resultMem) } catch (_: Throwable) { -1 }
+        }
+        if (r < 0) return null
+        try {
+            if (resultMem.getInt(8) != MpvFormat.NODE_MAP) return null
+            val listPtr = resultMem.getPointer(0) ?: return null
+            val num = listPtr.getInt(0)
+            val vals = listPtr.getPointer(8) ?: return null
+            val keys = listPtr.getPointer(16) ?: return null
+            var w = 0; var h = 0; var stride = 0; var fmt: String? = null
+            var dataPtr: Pointer? = null
+            for (i in 0 until num) {
+                val key = keys.getPointer(i * 8L)?.getString(0, "UTF-8") ?: continue
+                val nodeOff = i * 16L
+                when (key) {
+                    "w" -> w = vals.getLong(nodeOff).toInt()
+                    "h" -> h = vals.getLong(nodeOff).toInt()
+                    "stride" -> stride = vals.getLong(nodeOff).toInt()
+                    "format" -> fmt = vals.getPointer(nodeOff)?.getString(0, "UTF-8")
+                    "data" -> {
+                        val ba = vals.getPointer(nodeOff)
+                        if (ba != null) dataPtr = ba.getPointer(0)
+                    }
+                }
+            }
+            val data = dataPtr ?: return null
+            if (w <= 0 || h <= 0 || stride < w * 4) return null
+            val bgr = when (fmt) {
+                "bgr0", "bgra" -> true
+                "rgb0", "rgba" -> false
+                else -> return null
+            }
+            val crop = cropFor(w, h)
+            if (crop.width <= 0 || crop.height <= 0) return null
+            val out = java.awt.image.BufferedImage(
+                sampleW, sampleH, java.awt.image.BufferedImage.TYPE_INT_ARGB
+            )
+            val px = IntArray(sampleW * sampleH)
+            for (sy in 0 until sampleH) {
+                val fy = (crop.y + (sy + 0.5) * crop.height / sampleH).toInt().coerceIn(0, h - 1)
+                val rowOff = fy.toLong() * stride
+                for (sx in 0 until sampleW) {
+                    val fx = (crop.x + (sx + 0.5) * crop.width / sampleW).toInt().coerceIn(0, w - 1)
+                    val v = data.getInt(rowOff + fx * 4L)
+                    px[sy * sampleW + sx] = if (bgr) {
+                        // 内存序 B,G,R,x → 小端 int 0x00RRGGBB
+                        (0xFF shl 24) or (v and 0x00FFFFFF)
+                    } else {
+                        // 内存序 R,G,B,x → 小端 int 0x00BBGGRR，需换 R/B
+                        (0xFF shl 24) or ((v and 0xFF) shl 16) or (v and 0xFF00) or ((v shr 16) and 0xFF)
+                    }
+                }
+            }
+            out.setRGB(0, 0, sampleW, sampleH, px, 0, sampleW)
+            return out
+        } catch (_: Throwable) {
+            return null
+        } finally {
+            try { lib.mpv_free_node_contents(resultMem) } catch (_: Throwable) { }
+        }
+    }
+
     /** 轨道列表（失败返回空列表）。 */
     fun listTracks(): List<TrackInfo> {
         val count = getPropertyLong("track-list/count") ?: return emptyList()

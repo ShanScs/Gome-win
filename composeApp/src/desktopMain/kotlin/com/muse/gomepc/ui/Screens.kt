@@ -183,9 +183,10 @@ object GomeTheme {
     /** 弹窗正文字：纯黑。 */
     val DialogText: Color
         get() = Color.Black
-    /** 弹窗次级字：#555555。 */
+    /** 玻璃面次级字：#333338。#555 压在 #55 tint 半透明玻璃+海报上发虚（James 实机），
+     *  加深到近正文但保留层级；设置导航未选中/说明/分组标题/版本号/行值共用。 */
     val DialogSubText: Color
-        get() = Color(0xFF555555)
+        get() = Color(0xFF333338)
     /** 分隔线：#D8D8DE。 */
     val Divider: Color
         get() = Color(0xFFD8D8DE)
@@ -4141,7 +4142,7 @@ private fun SettingRowVector(
                 Text(value, fontSize = 19.sp, color = if (LocalGlassCard.current) GomeTheme.DialogSubText else Color(0xFF8E8E93))
                 Spacer(Modifier.width(6.dp))
             }
-            Text("›", fontSize = 28.sp, color = Color(0xFFC7C7CC))
+            Text("›", fontSize = 28.sp, color = if (LocalGlassCard.current) GomeTheme.DialogSubText else Color(0xFFC7C7CC))
         }
         if (showDivider) {
             Box(
@@ -4581,7 +4582,7 @@ private fun SettingRowIcon(
                 }
             }
             if (onClick != null || (onChange == null && trailing == null && value == null)) {
-                Text("›", fontSize = 22.sp, color = Color(0xFFC7C7CC))
+                Text("›", fontSize = 22.sp, color = if (LocalGlassCard.current) GomeTheme.DialogSubText else Color(0xFFC7C7CC))
             }
         }
         if (showDivider) {

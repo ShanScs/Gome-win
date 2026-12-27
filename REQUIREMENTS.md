@@ -199,3 +199,8 @@
 - [x] 顶栏服务器胶囊/收藏/窗口控制按钮由实底 #BFBFBF 改 Haze 真毛玻璃（圆角 20 对齐安卓 serverPillBlur/btnHomeFavBlur）；Haze 源由弹窗开才捕获改为常挂，模糊面积限胶囊/卡片区域。滚动帧间隔需实机复验，回退则收窄捕获
 - [x] 播放器面板统一抓帧模糊+M 玻璃层：弹幕设置等 PlayerGlassCard/选集 EpisodePanel 原已有 Robot 抓帧降采样模糊，tint 165/205 过实降至 110/140、高光对齐 #99；FrostedPopup 原 #D9 实底补抓帧模糊+白纱+高光+描边。视频在 mpv 独立层，Haze 源不含视频帧，抓帧为打开瞬间静态帧、不随视频实时更新（与安卓 mGlassStatic 同类），不假装实时真模糊
 - [x] GlassDialog 调用点均在 Main 叠卡宿主 provider 内（图标选择/确认/简介等已真毛玻璃）；无宿主回退仅剩播放器页等 provider 外调用，播放器面板已走抓帧模糊。系统文件选择器不动
+
+### 1.0.554 播放器面板模糊跟随视频 + 玻璃面次级字加深（2026-12-27，James 实机反馈）
+- [x] James 指出弹幕设置面板模糊定死只取第一次。根因：Robot 抓帧只能在打开前抓，面板盖住区域后抓到的是面板自己。改 LiveGlass：面板打开期间每 400ms 从 mpv screenshot-raw 取视频帧（先 window 坐标与 Canvas 一致，不支持切 video letterbox 映射），按面板屏幕坐标裁区域、降采样 1/4 重模糊，模糊底跟随视频。取帧+模糊单后台线程 fixedDelay 不叠加；暂停且进度没变跳过、seek 后重抓；黑帧/失败保留上一帧不闪回；关闭立即停。PlayerGlassCard/EpisodePanel/FrostedPopup 三面板共用，PlayerScreen 注册 player+Canvas
+- [x] 玻璃面次级字普遍太淡（James 设置卡截图：左侧导航未选中项/说明文字/分组标题/版本号发虚）：DialogSubText #555555→#333338 中央一处覆盖浮层卡全部次级字（33 处引用），玻璃面 chevron 跟随加深；播放器面板 subColor #8E8E93→#4A4A52（深玻璃 #999→#C9C9D1），FrostedPopup 前缀/禁用字同步加深
+- [x] 播放器模糊强度与主页 Haze 观感对齐（James 两图对比：主页设置卡海报糊到不可辨，播放器弹幕面板人影轮廓清楚、更透）：采样 1/4→1/8、盒式模糊半径 8 三遍→12 四遍，白纱 PlayerGlassCard/FrostedPopup 110→165、EpisodePanel 140→175（深玻璃同步加实）。以观感对齐为准，不以等效参数为准
