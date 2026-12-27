@@ -204,3 +204,7 @@
 - [x] James 指出弹幕设置面板模糊定死只取第一次。根因：Robot 抓帧只能在打开前抓，面板盖住区域后抓到的是面板自己。改 LiveGlass：面板打开期间每 400ms 从 mpv screenshot-raw 取视频帧（先 window 坐标与 Canvas 一致，不支持切 video letterbox 映射），按面板屏幕坐标裁区域、降采样 1/4 重模糊，模糊底跟随视频。取帧+模糊单后台线程 fixedDelay 不叠加；暂停且进度没变跳过、seek 后重抓；黑帧/失败保留上一帧不闪回；关闭立即停。PlayerGlassCard/EpisodePanel/FrostedPopup 三面板共用，PlayerScreen 注册 player+Canvas
 - [x] 玻璃面次级字普遍太淡（James 设置卡截图：左侧导航未选中项/说明文字/分组标题/版本号发虚）：DialogSubText #555555→#333338 中央一处覆盖浮层卡全部次级字（33 处引用），玻璃面 chevron 跟随加深；播放器面板 subColor #8E8E93→#4A4A52（深玻璃 #999→#C9C9D1），FrostedPopup 前缀/禁用字同步加深
 - [x] 播放器模糊强度与主页 Haze 观感对齐（James 两图对比：主页设置卡海报糊到不可辨，播放器弹幕面板人影轮廓清楚、更透）：采样 1/4→1/8、盒式模糊半径 8 三遍→12 四遍，白纱 PlayerGlassCard/FrostedPopup 110→165、EpisodePanel 140→175（深玻璃同步加实）。以观感对齐为准，不以等效参数为准
+
+### 1.0.555 播放中主页透出修复（2026-12-27，James 实机截图纠正为正在播放）
+- [x] 播放中主页轮播/继续观看整层透在播放器上（播放器标题/网速/进度条/控制按钮都在、mpv 在播）。根因：1.0.553 hazeSource 常挂整屏离屏捕获，切播放页时捕获层销毁与 SwingPanel heavyweight Canvas 创建同帧叠加，Compose 渲染停在主页帧；AWT 工具栏独立窗口照常更新。改：点播进播放器前先摘 Haze 源、等 150ms 再切页；回主界面恢复源，顶栏胶囊/浮层卡真毛玻璃不变
+- [x] 实时模糊（James 指出抓帧不是实时模糊、播放器以前与主页共用窗口）：查清层级——视频是 mpv 原生 HWND 表面（wid 子窗口或 render API swapchain 画在 Canvas 上），不在 Compose 场景里，主窗口 Haze 模糊源只含 Compose 内容、模糊不到视频；Compose overlay 又被 heavyweight Canvas 压住，故面板走独立 JDialog。改 DWM acrylic（SetWindowCompositionAttribute ACCENT_ENABLE_ACRYLICBLURBEHIND）：系统合成器实时模糊面板背后的视频，零抓帧、随视频实时变；PlayerGlassCard/EpisodePanel/FrostedPopup 三面板接入，acrylic 成功跳过抓帧与白纱自绘（只留高光/描边），失败/非 Windows 回退 LiveGlass 抓帧

@@ -78,6 +78,7 @@ class EpisodePanel(
         }
 
         var backdrop: BufferedImage? = null
+        var acrylic = false
         val content = object : JPanel() {
             init {
                 layout = BoxLayout(this, BoxLayout.Y_AXIS)
@@ -91,12 +92,14 @@ class EpisodePanel(
                 val shape = java.awt.geom.RoundRectangle2D.Float(1f, 1f, (width - 2).toFloat(), (height - 2).toFloat(), 32f, 32f)
                 val oldClip = g2.clip
                 g2.clip(shape)
-                backdrop?.let {
-                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-                    g2.drawImage(it, 0, 0, width, height, null)
+                if (!acrylic) {
+                    backdrop?.let {
+                        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+                        g2.drawImage(it, 0, 0, width, height, null)
+                    }
+                    g2.color = if (PlayerGlassCard.dark) Color(24, 30, 38, 195) else Color(255, 255, 255, 175)
+                    g2.fill(shape)
                 }
-                g2.color = if (PlayerGlassCard.dark) Color(24, 30, 38, 195) else Color(255, 255, 255, 175)
-                g2.fill(shape)
                 g2.clip = oldClip
                 g2.paint = GradientPaint(0f, 0f,
                     if (PlayerGlassCard.dark) Color(255, 255, 255, 36) else Color(255, 255, 255, 153),
@@ -227,8 +230,10 @@ class EpisodePanel(
             try { dlg.setLocationRelativeTo(owner) } catch (_: Throwable) { }
         }
         dlg.isVisible = true
-        // 活模糊：打开期间模糊底跟随视频，dismiss 时停
-        liveSession = LiveGlass.start({ dlg.bounds }) { img ->
+        // 实时模糊优先 DWM acrylic，失败回退抓帧活模糊
+        acrylic = WinAcrylic.apply(dlg, if (PlayerGlassCard.dark) 0xC3181E26.toInt() else 0xAFFFFFFF.toInt())
+        if (acrylic) content.repaint()
+        liveSession = if (acrylic) null else LiveGlass.start({ dlg.bounds }) { img ->
             if (dialog === dlg && dlg.isVisible) {
                 backdrop = img
                 content.repaint()

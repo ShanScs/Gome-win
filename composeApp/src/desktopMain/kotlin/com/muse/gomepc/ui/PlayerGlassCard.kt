@@ -225,8 +225,9 @@ object PlayerGlassCard {
             } catch (_: Exception) { }
         }
 
-        // 打开前抓卡片区域画面做模糊底（失败/黑帧退回纯 tint）；打开后活模糊接管刷新
+        // 打开前抓卡片区域画面做模糊底（acrylic 成功则不用，抓帧只作回退）
         var backdrop = captureBlur(Rectangle(targetX, targetY, cardW, cardH))
+        var acrylic = false
 
         val dlg = JDialog(owner as? Frame, "", false).apply {
             isUndecorated = true
@@ -243,15 +244,18 @@ object PlayerGlassCard {
                 )
                 val oldClip = g2.clip
                 g2.clip(shape)
-                if (backdrop != null) {
+                if (!acrylic && backdrop != null) {
                     g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
                     g2.drawImage(backdrop, 0, 0, width, height, null)
                 }
                 // tint
                 // 白纱 165：与主页 Haze 设置卡观感对齐（James 两图对比：播放器面板更透、人影可辨；
                 // 主页海报糊到不可辨）。参数等效说法不算数，以观感为准更糊+更实。
-                g2.color = if (dark) Color(24, 30, 38, 185) else Color(255, 255, 255, 165)
-                g2.fill(shape)
+                // acrylic 时白纱由系统合成，本地只留高光/描边
+                if (!acrylic) {
+                    g2.color = if (dark) Color(24, 30, 38, 185) else Color(255, 255, 255, 165)
+                    g2.fill(shape)
+                }
                 // 顶部高光
                 val grad = GradientPaint(
                     0f, 0f, if (dark) Color(255, 255, 255, 36) else Color(255, 255, 255, 153),
@@ -329,8 +333,11 @@ object PlayerGlassCard {
         val startY = if (anchor == null) targetY else targetY + 12
         dlg.setLocation(startX, startY)
         dlg.isVisible = true
-        // 活模糊：面板打开期间模糊底跟随视频，关闭 dismiss 时停
-        liveSession = LiveGlass.start({ dlg.bounds }) { img ->
+        // 实时模糊优先：DWM acrylic 模糊面板背后的视频（系统合成、零抓帧）；
+        // 失败回退 LiveGlass 抓帧活模糊
+        acrylic = WinAcrylic.apply(dlg, if (dark) 0xB9181E26.toInt() else 0xA5FFFFFF.toInt())
+        if (acrylic) root.repaint()
+        liveSession = if (acrylic) null else LiveGlass.start({ dlg.bounds }) { img ->
             if (dialog === dlg && dlg.isVisible) {
                 backdrop = img
                 root.repaint()

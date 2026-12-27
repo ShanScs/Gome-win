@@ -61,6 +61,7 @@ class FrostedPopup(
         // 统一 M 玻璃：打开前抓弹窗区域画面降采样模糊作底（同 PlayerGlassCard），
         // 抓不到退回半透明底；上盖 #55FFFFFF 白纱 + 顶部高光 + #AAFFFFFF 描边。
         var backdrop: java.awt.image.BufferedImage? = null
+        var acrylic = false
         val content = object : JPanel() {
             init {
                 isOpaque = false
@@ -76,12 +77,14 @@ class FrostedPopup(
                 )
                 val oldClip = g2.clip
                 g2.clip(shape)
-                backdrop?.let {
-                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-                    g2.drawImage(it, 0, 0, width, height, null)
+                if (!acrylic) {
+                    backdrop?.let {
+                        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+                        g2.drawImage(it, 0, 0, width, height, null)
+                    }
+                    g2.color = if (backdrop != null) Color(255, 255, 255, 165) else Color(255, 255, 255, 0xD9)
+                    g2.fill(shape)
                 }
-                g2.color = if (backdrop != null) Color(255, 255, 255, 165) else Color(255, 255, 255, 0xD9)
-                g2.fill(shape)
                 g2.paint = GradientPaint(
                     0f, 0f, Color(255, 255, 255, 153),
                     0f, height * 0.4f, Color(255, 255, 255, 0)
@@ -250,8 +253,10 @@ class FrostedPopup(
         outsideListener = listener
         Toolkit.getDefaultToolkit().addAWTEventListener(listener, AWTEvent.MOUSE_EVENT_MASK)
         dlg.isVisible = true
-        // 活模糊：打开期间模糊底跟随视频，dismiss 时停
-        liveSession = LiveGlass.start({ dlg.bounds }) { img ->
+        // 实时模糊优先 DWM acrylic，失败回退抓帧活模糊
+        acrylic = WinAcrylic.apply(dlg, 0xA5FFFFFF.toInt())
+        if (acrylic) content.repaint()
+        liveSession = if (acrylic) null else LiveGlass.start({ dlg.bounds }) { img ->
             if (dialog === dlg && dlg.isVisible) {
                 backdrop = img
                 content.repaint()

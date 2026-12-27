@@ -395,3 +395,9 @@
 - 玻璃次级字：DialogSubText #555→#333338（设置导航未选中/说明/分组标题/版本号/行值/chevron 全覆盖），PlayerGlassCard.subColor #8E8E93→#4A4A52，FrostedPopup 前缀 #B0B0B0→#7A7A82、禁用字 150→#6E6E76。
 - 版本：1.0.553 → 1.0.554。PC 布局/高度/顺序/行程未改。实机复验：弹幕设置/选集面板打开时模糊底随视频变、暂停不动、seek 后更新、播放不掉帧、设置卡次级字可读。
 - 模糊强度对齐主页观感：1/8 采样 + 半径 12 四遍盒式模糊 + 白纱 165/175。旧等效 24dp 说法与观感不符（盒式模糊 sigma 小于 Haze 高斯且白纱更透）。
+
+## 2026-12-27 播放中主页透出（1.0.555）
+- James 截图：正在播放但主页轮播/继续观看整层可见，播放器 AWT 工具栏（标题/网速/进度/控制）叠在上面。screen=Player 分支本就早返回、主页不组合，透出的是 Compose 停在主页的旧帧：1.0.553 hazeSource 常挂后整屏离屏捕获层在切页同帧销毁，与 SwingPanel heavyweight 创建叠加触发渲染停滞（旧注释已警告整屏捕获是花屏大头）。
+- 改 Main.kt：hazeActive 状态控制 hazeSource 挂载；onPlay 先 hazeActive=false、delay 150ms 再 screen=Player；LaunchedEffect(screen) 回主界面恢复 true。顶栏胶囊/浮层卡毛玻璃在主界面不变。
+- 版本：1.0.554 → 1.0.555。实机复验：进播放只有视频+播放器 UI、主页不透出；退出回主页顶栏胶囊仍毛玻璃；连续进出多次不残留。
+- 实时模糊：新增 WinAcrylic（JNA user32 SetWindowCompositionAttribute，acrylic blur-behind + ABGR tint）。三播放器面板显示后 apply，成功则不启动 LiveGlass、不画抓帧底与白纱；失败回退抓帧。日志 WinAcrylic apply ok= 记录实机是否生效。

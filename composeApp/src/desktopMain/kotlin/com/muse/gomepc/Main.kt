@@ -271,8 +271,11 @@ fun GomeApp(
     val hazeState = remember { HazeState() }
     // 二级弹窗叠卡宿主（真磨砂、靠左、顶栏下方，叠在设置/服务器卡上逐级返回）
     val glassDialogHost = remember { GlassDialogHostState() }
-    // Haze 源常挂：顶栏胶囊与浮层卡统一真毛玻璃（对齐安卓导航层常驻模糊）。
-    // 模糊面积只有胶囊/卡片区域；滚动帧间隔实机复验，若回退再收窄捕获范围。
+    // Haze 源：主界面常挂（顶栏胶囊与浮层卡统一真毛玻璃，对齐安卓导航层常驻模糊）。
+    // 但进播放器前必须先摘源再切页：整屏离屏捕获层与 SwingPanel heavyweight
+    // Canvas 同帧创建/销毁叠加时 Compose 渲染会停在主页帧（花屏），
+    // AWT 工具栏独立窗口照常更新、mpv 照播，主页整层透在播放器上（1.0.554 实机）。
+    var hazeActive by remember { mutableStateOf(true) }
     fun openCard(card: String) {
         glassDialogHost.clearAll()
         overlayCard = if (overlayCard == card) null else card
@@ -511,6 +514,10 @@ fun GomeApp(
                                 ep.playTicks / 10_000_000.0
                             }
                             com.muse.gomepc.player.DebugLog.d("UI", "点播进播放器: startPositionSec=$posSec")
+                            // 先摘 Haze 源等一帧再切播放页，防离屏捕获层与
+                            // SwingPanel 同帧叠加把 Compose 渲染停在主页帧
+                            hazeActive = false
+                            kotlinx.coroutines.delay(150)
                             screen = Screen.Player(
                                 itemId = seriesId,
                                 itemName = item.name,
@@ -568,7 +575,11 @@ fun GomeApp(
     }
     // 渐变字色由主页/详情页面局部下发；其它页与浮层默认浅底深字。
     // 导航切页时关掉残留叠卡（详情弹窗开着点返回等）
-    androidx.compose.runtime.LaunchedEffect(screen) { glassDialogHost.clearAll() }
+    androidx.compose.runtime.LaunchedEffect(screen) {
+        glassDialogHost.clearAll()
+        // 回主界面恢复 Haze 源（顶栏胶囊/浮层卡真毛玻璃）
+        if (screen !is Screen.Player) hazeActive = true
+    }
     BoxWithConstraints(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
         androidx.compose.runtime.CompositionLocalProvider(
             LocalHazeState provides hazeState,
@@ -577,7 +588,7 @@ fun GomeApp(
         // 背景层：Haze 模糊源
         Box(
             Modifier.fillMaxSize()
-                .hazeSource(state = hazeState)
+                .then(if (hazeActive) Modifier.hazeSource(state = hazeState) else Modifier)
                 .background(GomeTheme.Bg)
         ) {
             backgroundContent()
