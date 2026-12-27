@@ -1,32 +1,24 @@
 package com.muse.gomepc.ui
 
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.layout.layout
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
@@ -180,12 +172,13 @@ fun rememberGradientScrollAlpha(
     }
 }
 
-/** 负上边距：内容照常测量和绘制，但向列表报告的高度少 overlap，下一段位置不变。 */
+/** 负上边距：内容整体上移 overlap 压到大图底部，报告高度同步少 overlap，
+ *  后续位置不变。只缩报告高度不上移会留出 overlap 高的空档（1.0.547 回归）。 */
 fun Modifier.negativeTopMargin(overlap: Dp): Modifier = layout { measurable, constraints ->
     val placeable = measurable.measure(constraints)
     val overlapPx = overlap.roundToPx()
     layout(placeable.width, (placeable.height - overlapPx).coerceAtLeast(0)) {
-        placeable.place(0, 0)
+        placeable.place(0, -overlapPx)
     }
 }
 
@@ -198,33 +191,40 @@ private fun waveProfile(t: Float): Float {
 }
 
 /**
- * WaveFade 透明度模板：波长为宽/2.5，振幅 15dp，上下两端波幅收零；
- * 前 40% 线性、后 60% 减速。wave=false 时是原版直线淡化模板。
+ * WaveFade 透明度模板：固定 720x220 一张，波长为宽/2.5，振幅 15/220，
+ * 上下两端波幅收零；前 40% 线性、后 60% 减速。wave=false 时是直线淡化。
+ * 模板与窗口尺寸、密度无关，绘制时缩放贴合；全进程只建两张（波浪/直线），
+ * 换色只换 tint。旧实现按窗口全宽x220dp 逐像素建图、每页一份，
+ * 改窗口尺寸每帧重建+重传纹理，是 GPU 提交停滞的诱因之一。
  */
-private fun waveFadeMask(widthPx: Int, heightPx: Int, ampPx: Float, wave: Boolean): ImageBitmap? {
-    if (widthPx <= 0 || heightPx <= 0) return null
-    if (widthPx.toLong() * heightPx > 16L * 1024 * 1024) return null
-    val waveLen = (widthPx / 2.5f).coerceAtLeast(1f)
-    val waveX = FloatArray(widthPx) { x ->
-        if (wave) (ampPx * sin(2.0 * PI * x / waveLen)).toFloat() else 0f
-    }
-    val bytes = ByteArray(widthPx * heightPx * 4)
-    var pos = 0
-    for (y in 0 until heightPx) {
-        val t = y.toFloat() / heightPx
-        val envelope = if (wave) sin(PI * t).toFloat() else 0f
-        for (x in 0 until widthPx) {
-            val shifted = (t - waveX[x] * envelope / heightPx).coerceIn(0f, 1f)
-            val a = if (wave) waveProfile(shifted) else shifted
-            bytes[pos++] = 0
-            bytes[pos++] = 0
-            bytes[pos++] = 0
-            bytes[pos++] = (a * 255f).roundToInt().coerceIn(0, 255).toByte()
+private val waveFadeMaskCache = mutableMapOf<Boolean, ImageBitmap?>()
+
+private fun waveFadeMask(wave: Boolean): ImageBitmap? =
+    waveFadeMaskCache.getOrPut(wave) {
+        val widthPx = 720
+        val heightPx = 220
+        val ampPx = 15f
+        val waveLen = widthPx / 2.5f
+        val waveX = FloatArray(widthPx) { x ->
+            if (wave) (ampPx * sin(2.0 * PI * x / waveLen)).toFloat() else 0f
         }
+        val bytes = ByteArray(widthPx * heightPx * 4)
+        var pos = 0
+        for (y in 0 until heightPx) {
+            val t = y.toFloat() / heightPx
+            val envelope = if (wave) sin(PI * t).toFloat() else 0f
+            for (x in 0 until widthPx) {
+                val shifted = (t - waveX[x] * envelope / heightPx).coerceIn(0f, 1f)
+                val a = if (wave) waveProfile(shifted) else shifted
+                bytes[pos++] = 0
+                bytes[pos++] = 0
+                bytes[pos++] = 0
+                bytes[pos++] = (a * 255f).roundToInt().coerceIn(0, 255).toByte()
+            }
+        }
+        val info = ImageInfo(widthPx, heightPx, ColorType.RGBA_8888, ColorAlphaType.PREMUL)
+        SkiaImage.makeRaster(info, bytes, widthPx * 4).toComposeImageBitmap()
     }
-    val info = ImageInfo(widthPx, heightPx, ColorType.RGBA_8888, ColorAlphaType.PREMUL)
-    return SkiaImage.makeRaster(info, bytes, widthPx * 4).toComposeImageBitmap()
-}
 
 /**
  * 内容块背景（安卓详情优化挂法）：调用方用 negativeTopMargin 把内容块拉到大图底部，
@@ -240,70 +240,59 @@ fun WaveFadeContentBox(
     modifier: Modifier = Modifier,
     content: @Composable () -> Unit
 ) {
-    BoxWithConstraints(modifier.fillMaxWidth()) {
-        val density = LocalDensity.current
-        val widthPx = with(density) { maxWidth.roundToPx() }
-        val fadePx = with(density) { fadeHeight.roundToPx() }
-        val ampPx = with(density) { 15.dp.toPx() }
-        val mask = remember(widthPx, fadePx, ampPx, wave) {
-            if (fadePx > 0) waveFadeMask(widthPx, fadePx, ampPx, wave) else null
-        }
-        Box(
-            Modifier
-                .fillMaxWidth()
-                .drawBehind {
-                    val c = color.value
-                    if (size.height > fadePx) {
-                        drawRect(
-                            color = c,
-                            topLeft = Offset(0f, fadePx.toFloat()),
-                            size = Size(size.width, size.height - fadePx)
-                        )
-                    }
-                    if (mask != null && fadePx > 0) {
-                        drawImage(
-                            image = mask,
-                            dstOffset = IntOffset.Zero,
-                            dstSize = IntSize(size.width.roundToInt(), fadePx),
-                            colorFilter = ColorFilter.tint(c)
-                        )
-                    } else if (fadePx > 0) {
-                        drawRect(c, size = Size(size.width, fadePx.toFloat()))
-                    }
+    val density = LocalDensity.current
+    val fadePx = with(density) { fadeHeight.roundToPx() }
+    val mask = remember(wave) { if (fadePx > 0) waveFadeMask(wave) else null }
+    Box(
+        modifier
+            .fillMaxWidth()
+            .drawBehind {
+                val c = color.value
+                if (size.height > fadePx) {
+                    drawRect(
+                        color = c,
+                        topLeft = Offset(0f, fadePx.toFloat()),
+                        size = Size(size.width, size.height - fadePx)
+                    )
                 }
-        ) {
-            content()
-        }
+                if (mask != null && fadePx > 0) {
+                    drawImage(
+                        image = mask,
+                        dstOffset = IntOffset.Zero,
+                        dstSize = IntSize(size.width.roundToInt(), fadePx),
+                        colorFilter = ColorFilter.tint(c)
+                    )
+                } else if (fadePx > 0) {
+                    drawRect(c, size = Size(size.width, fadePx.toFloat()))
+                }
+            }
+    ) {
+        content()
     }
 }
 
 /**
- * 大图底部波浪遮罩：把大图底部 fadeHeight 按 WaveFade 模板渐隐，
- * 露出其下内容块的同色背景。最终像素与安卓“底色淡化层盖图”一致，
- * 但标题/按钮在遮罩外绘制，不会被淡化层盖住。
+ * 大图底部波浪淡化：把有效底色按 WaveFade 模板叠在大图底部 fadeHeight 上。
+ * 像素结果与旧 DstOut 渐隐露底一致（图*(1-a)+底色*a），但不用离屏层：
+ * 旧实现每页一个全宽x大图高 Offscreen 渲染目标，轮播三页常驻、
+ * 每帧整图离屏重绘，是 GPU flush 停滞的主诱因。标题/按钮在遮罩外绘制。
+ * color 用 State 在绘制阶段读取，滚动/换色不重组。
  */
 @Composable
-fun Modifier.waveBottomMask(fadeHeight: Dp, wave: Boolean): Modifier {
+fun Modifier.waveBottomOverlay(color: State<Color>, fadeHeight: Dp, wave: Boolean): Modifier {
     val density = LocalDensity.current
     val fadePx = with(density) { fadeHeight.roundToPx() }
-    val ampPx = with(density) { 15.dp.toPx() }
-    var widthPx by remember { mutableStateOf(0) }
-    val mask = remember(widthPx, fadePx, ampPx, wave) {
-        if (widthPx > 0 && fadePx > 0) waveFadeMask(widthPx, fadePx, ampPx, wave) else null
-    }
-    return this
-        .onSizeChanged { widthPx = it.width }
-        .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
-        .drawWithContent {
-            drawContent()
-            val m = mask
-            if (m != null && fadePx > 0 && size.height > 0f) {
-                drawImage(
-                    image = m,
-                    dstOffset = IntOffset(0, (size.height - fadePx).roundToInt()),
-                    dstSize = IntSize(size.width.roundToInt(), fadePx),
-                    blendMode = BlendMode.DstOut
-                )
-            }
+    val mask = remember(wave) { if (fadePx > 0) waveFadeMask(wave) else null }
+    return this.drawWithContent {
+        drawContent()
+        val m = mask
+        if (m != null && fadePx > 0 && size.height > 0f) {
+            drawImage(
+                image = m,
+                dstOffset = IntOffset(0, (size.height - fadePx).roundToInt()),
+                dstSize = IntSize(size.width.roundToInt(), fadePx),
+                colorFilter = ColorFilter.tint(color.value)
+            )
         }
+    }
 }

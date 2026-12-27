@@ -607,7 +607,8 @@ fun HomeScreen(
                             items = bannerItems,
                             onItemClick = onItemClick,
                             onBannerBgChange = { bannerBg = it; bannerBgDone = true },
-                            onHeroVisibleChange = { heroVisible = it }
+                            onHeroVisibleChange = { heroVisible = it },
+                            fadeColor = homeEffectiveBgState
                         )
                     }
                 }
@@ -867,7 +868,9 @@ private fun BannerCarousel(
     onItemClick: (UiMediaItem) -> Unit,
     // 渐变主题：停稳页的 PosterDark 底板色上报给主页；hero 是否占位供内容块决定重叠
     onBannerBgChange: (Int?) -> Unit = {},
-    onHeroVisibleChange: (Boolean) -> Unit = {}
+    onHeroVisibleChange: (Boolean) -> Unit = {},
+    // 大图底部淡化叠的有效底色（与内容块背景同色，绘制阶段读取）
+    fadeColor: androidx.compose.runtime.State<Color>
 ) {
     if (items.isEmpty()) return
     // 轮播只上横图（用户规矩）：Thumb/Backdrop 里有横板海报/横板剧照才上；
@@ -1013,7 +1016,8 @@ private fun BannerCarousel(
                 val bannerUrls = listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
                 // 大图底部按 WaveFade 模板渐隐，露出内容块同色背景；标题在遮罩外。
                 Box(
-                    Modifier.fillMaxSize().waveBottomMask(
+                    Modifier.fillMaxSize().waveBottomOverlay(
+                        color = fadeColor,
                         fadeHeight = if (GomeTheme.gradient) 220.dp else 140.dp,
                         wave = GomeTheme.gradient
                     )
@@ -5029,7 +5033,8 @@ fun DetailScreen(
                             ) {
                                 val infoLift = (maxWidth * 9f / 16f - 640.dp).coerceAtLeast(0.dp)
                             Box(
-                                Modifier.fillMaxSize().waveBottomMask(
+                                Modifier.fillMaxSize().waveBottomOverlay(
+                                    color = detailEffectiveBgState,
                                     fadeHeight = detailFadeHeight,
                                     wave = GomeTheme.gradient
                                 )

@@ -356,3 +356,9 @@
 - 注释对齐：Prefs 主题 original/gradient、缓存上限 192MB、预取说明、弹窗/玻璃恒浅色固定值、Main 顶栏+浮层形态。
 - dock 残骸删除：DockBar.kt、TrueBlurDock.kt、ModernSidebar.kt、Main 未用 import、设置全屏/浮层 dock 行与弹窗、Prefs.dockStyle；顶栏+浮层导航原样保留。
 - 版本：1.0.547 → 1.0.548（AppVersion 与 packageVersion 同步）。
+
+## 2026-12-27 主页卡死与轮播下空灰修复（1.0.549）
+- 空灰是第二批回归：negativeTopMargin 只把报告高度减 overlap、place(0,0) 未上移，内容块实际排在轮播（640dp）之下再加 padding top 220dp，继续观看被顶下 220dp。改 place(0,-overlap) 真上移压到大图底部，轮播与继续观看恢复相邻；详情页同构同修。波浪淡化与无分割线保留。
+- 卡死（21:04:31 看门狗 3017ms、帧间隔最大 3790ms）：堆栈唯一 RUNNABLE 是 skiko 渲染线程卡在 Direct3D flushAndSubmit native，应用线程全空闲，属 GPU 提交停滞非逻辑死锁。此前帧尖峰 168/191ms，恢复后帧采样 250fps+ 说明 vsync 节流失效。代码侧主诱因：waveBottomMask 每页一个全宽x大图高 Offscreen 渲染目标（轮播 beyondViewport=1 三页常驻）每帧整图离屏重绘+DstOut；mask 按窗口全宽x220dp 逐像素建图、每页一份，改窗口尺寸每帧重建并重传纹理。
+- 修法：大图底部淡化改有效底色按 WaveFade 模板叠色（图*(1-a)+底色*a，与 DstOut 露底像素一致），删离屏层；mask 固定 720x220 模板全进程共享（波浪/直线各一张），绘制缩放贴合，换色只换 tint；WaveFadeContentBox 不再按窗口宽建 mask。Haze 平时不挂源（仅弹窗），与本次无关未动。
+- 版本：1.0.548 → 1.0.549（AppVersion 与 packageVersion 同步）。GPU 停滞是否根除需 Windows 实机复验。
