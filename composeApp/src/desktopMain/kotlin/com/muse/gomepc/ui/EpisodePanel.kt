@@ -94,11 +94,11 @@ class EpisodePanel(
                     g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
                     g2.drawImage(it, 0, 0, width, height, null)
                 }
-                g2.color = if (PlayerGlassCard.dark) Color(24, 30, 38, 190) else Color(255, 255, 255, 205)
+                g2.color = if (PlayerGlassCard.dark) Color(24, 30, 38, 170) else Color(255, 255, 255, 140)
                 g2.fill(shape)
                 g2.clip = oldClip
                 g2.paint = GradientPaint(0f, 0f,
-                    if (PlayerGlassCard.dark) Color(255, 255, 255, 36) else Color(255, 255, 255, 110),
+                    if (PlayerGlassCard.dark) Color(255, 255, 255, 36) else Color(255, 255, 255, 153),
                     0f, height * 0.4f, Color(255, 255, 255, 0))
                 g2.fill(shape)
                 g2.color = if (PlayerGlassCard.dark) Color(255, 255, 255, 60) else Color(255, 255, 255, 170)

@@ -67,7 +67,6 @@ import kotlin.math.roundToInt
 import dev.chrisbanes.haze.HazeInput
 import dev.chrisbanes.haze.HazeState
 import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.HazeColorEffect
 import dev.chrisbanes.haze.blur.hazeBlur
 
 /**
@@ -104,12 +103,14 @@ fun FrostedCardSurface(
 ) {
     val shape = RoundedCornerShape(corner)
     val hazeState = if (useBackdrop) LocalHazeState.current else null
-    val glassTint = GomeTheme.GlassTint
-    val hazeStyle = remember(glassTint) {
+    // 统一 M 玻璃（对齐安卓 DialogHelper.frostedBg/applyDockFrosted）：
+    // 真模糊 radius 24 + #55FFFFFF 底 + 顶部高光 #99FFFFFF→#00FFFFFF + #AAFFFFFF 描边。
+    // tint 不走 Haze colorEffect（会把模糊层整体染色），改模糊层上叠 #55 白，
+    // 与安卓 LayerDrawable 三层同构。
+    val hazeStyle = remember {
         HazeBlurStyle {
-            blurRadius(24.dp)
-            backgroundColor(glassTint)
-            colorEffects(listOf(HazeColorEffect.tint(glassTint)))
+            blurRadius(MGlass.BlurRadius)
+            backgroundColor(MGlass.Tint)
             noiseFactor(0f)
         }
     }
@@ -149,14 +150,17 @@ fun FrostedCardSurface(
             if (hazeState == null) {
                 // Dialog 独立窗口无 Haze 源：半透明 tint 底
                 Box(Modifier.matchParentSize().background(GomeTheme.DialogBg))
+            } else {
+                // M 玻璃底层：#55FFFFFF 压在模糊层上
+                Box(Modifier.matchParentSize().background(MGlass.Tint))
             }
-            // 顶部高光渐变（玻璃质感）
+            // 顶部高光渐变（M 玻璃中层 #99FFFFFF→#00FFFFFF）
             Box(
                 Modifier.matchParentSize().background(
                     Brush.verticalGradient(
-                        0.0f to GomeTheme.GlassHighlight,
-                        0.35f to Color.Transparent,
-                        1.0f to Color.Transparent
+                        0.0f to MGlass.HighlightTop,
+                        0.4f to MGlass.HighlightBottom,
+                        1.0f to MGlass.HighlightBottom
                     )
                 )
             )

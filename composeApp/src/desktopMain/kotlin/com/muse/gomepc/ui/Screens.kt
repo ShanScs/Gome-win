@@ -192,15 +192,15 @@ object GomeTheme {
     /** 磨砂玻璃描边：MGlass.Stroke。 */
     val GlassStroke: Color
         get() = MGlass.Stroke
-    /** 磨砂玻璃顶部高光：40% 白。 */
+    /** 磨砂玻璃顶部高光：M 玻璃 #99FFFFFF。 */
     val GlassHighlight: Color
-        get() = Color(0x66FFFFFF)
+        get() = MGlass.HighlightTop
     /** 玻璃卡内强调色：原版蓝 #2F6FED。 */
     val GlassAccent: Color
         get() = Color(0xFF2F6FED)
-    /** 真磨砂（背景已模糊）时压在模糊层上的 tint：比 DialogBg 透得多，模糊海报透得出来 */
+    /** 真磨砂（背景已模糊）时压在模糊层上的 tint：M 玻璃 #55FFFFFF，与安卓一致 */
     val GlassTint: Color
-        get() = Color(0xB3FFFFFF)
+        get() = MGlass.Tint
 }
 
 /** 红心 vector 图标（对齐 Android ic_heart_red，#F44336） */

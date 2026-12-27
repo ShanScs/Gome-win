@@ -271,14 +271,8 @@ fun GomeApp(
     val hazeState = remember { HazeState() }
     // 二级弹窗叠卡宿主（真磨砂、靠左、顶栏下方，叠在设置/服务器卡上逐级返回）
     val glassDialogHost = remember { GlassDialogHostState() }
-    // Haze 只在弹窗开时捕获：平时不挂 hazeSource，整屏离屏捕获是滚动卡顿/花屏大头；
-    // 关闭后保留 400ms 等滑出动画完再摘源，避免动画中途模糊消失
-    var hazeActive by remember { mutableStateOf(false) }
-    val anyPopupOpen = overlayCard != null || glassDialogHost.hasOpen
-    androidx.compose.runtime.LaunchedEffect(anyPopupOpen) {
-        if (anyPopupOpen) hazeActive = true
-        else { kotlinx.coroutines.delay(400); hazeActive = false }
-    }
+    // Haze 源常挂：顶栏胶囊与浮层卡统一真毛玻璃（对齐安卓导航层常驻模糊）。
+    // 模糊面积只有胶囊/卡片区域；滚动帧间隔实机复验，若回退再收窄捕获范围。
     fun openCard(card: String) {
         glassDialogHost.clearAll()
         overlayCard = if (overlayCard == card) null else card
@@ -583,7 +577,7 @@ fun GomeApp(
         // 背景层：Haze 模糊源
         Box(
             Modifier.fillMaxSize()
-                .then(if (hazeActive) Modifier.hazeSource(state = hazeState) else Modifier)
+                .hazeSource(state = hazeState)
                 .background(GomeTheme.Bg)
         ) {
             backgroundContent()
@@ -631,8 +625,8 @@ fun GomeApp(
             host = glassDialogHost,
             maxCardHeight = (maxHeight - 144.dp).coerceAtLeast(200.dp)
         )
-        }
-        // 统一透明标题栏：悬浮在内容上（内容延伸到窗口边框）
+        // 统一透明标题栏：悬浮在内容上（内容延伸到窗口边框），胶囊真毛玻璃需在 provider 内
+
         CustomTitleBar(
             window = owner,
             config = titleConfig,
@@ -642,5 +636,6 @@ fun GomeApp(
             onClose = onClose,
             modifier = Modifier.align(Alignment.TopCenter)
         )
+        }
     }
 }

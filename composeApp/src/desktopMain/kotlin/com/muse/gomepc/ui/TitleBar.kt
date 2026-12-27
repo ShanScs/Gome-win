@@ -2,6 +2,7 @@ package com.muse.gomepc.ui
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -25,7 +26,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.PathParser
+import dev.chrisbanes.haze.HazeInput
+import dev.chrisbanes.haze.blur.HazeBlurStyle
+import dev.chrisbanes.haze.blur.hazeBlur
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -113,8 +118,9 @@ fun CustomTitleBar(
     onClose: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // 主题色：灰背板+深字
-    val pillTint = Color(0xFFBFBFBF)
+    // 统一 M 玻璃胶囊（对齐安卓顶栏 serverPillBlur/btnHomeFavBlur 真模糊）：
+    // Haze 真模糊 + #55FFFFFF 底 + 顶部高光 + #AAFFFFFF 描边，深字。
+    val pillTint = MGlass.Tint
     val glyphColor = Color(0xFF1A1A1A)
     Box(
         modifier = modifier
@@ -131,10 +137,8 @@ fun CustomTitleBar(
             )
         }
         // 左侧：椭圆毛玻璃背板 + 3 图标（垂直居中）
-        MGlassBox(
-            modifier = Modifier.align(Alignment.CenterStart),
-            corner = 20.dp,
-            tint = pillTint
+        GlassPill(
+            modifier = Modifier.align(Alignment.CenterStart)
         ) {
             Row(
                 modifier = Modifier.height(40.dp).padding(horizontal = 4.dp),
@@ -157,10 +161,8 @@ fun CustomTitleBar(
             )
         }
         // 右侧：椭圆毛玻璃背板 + 最小化/最大化/关闭（垂直居中）
-        MGlassBox(
-            modifier = Modifier.align(Alignment.CenterEnd),
-            corner = 20.dp,
-            tint = pillTint
+        GlassPill(
+            modifier = Modifier.align(Alignment.CenterEnd)
         ) {
             Row(
                 modifier = Modifier.height(40.dp).padding(horizontal = 4.dp),
@@ -174,7 +176,7 @@ fun CustomTitleBar(
                     if (isMaximized) {
                         // 还原：两个叠方块
                         drawRect(ic, Offset(s.width * 0.36f, s.height * 0.28f), androidx.compose.ui.geometry.Size(s.width * 0.36f, s.height * 0.36f), style = Stroke(2.2f))
-                        drawRect(pillTint, Offset(s.width * 0.36f, s.height * 0.28f), androidx.compose.ui.geometry.Size(s.width * 0.36f, s.height * 0.36f), style = Stroke(4f))
+                        drawRect(Color.Transparent, Offset(s.width * 0.36f, s.height * 0.28f), androidx.compose.ui.geometry.Size(s.width * 0.36f, s.height * 0.36f), style = Stroke(4f))
                         drawRect(ic, Offset(s.width * 0.28f, s.height * 0.36f), androidx.compose.ui.geometry.Size(s.width * 0.36f, s.height * 0.36f), style = Stroke(2.2f))
                     } else {
                         drawRect(ic, Offset(s.width * 0.3f, s.height * 0.3f), androidx.compose.ui.geometry.Size(s.width * 0.4f, s.height * 0.4f), style = Stroke(2.2f))
@@ -352,5 +354,48 @@ private fun WindowButton(
         contentAlignment = Alignment.Center
     ) {
         Canvas(Modifier.size(20.dp)) { draw(size) }
+    }
+}
+
+
+/**
+ * 顶栏 M 玻璃胶囊：Haze 真模糊（源为 Main 内容层）+ #55FFFFFF 底 +
+ * 顶部高光 #99FFFFFF→#00FFFFFF + #AAFFFFFF 描边，圆角 20 对齐安卓顶栏胶囊。
+ * 无 Haze 源时退化为 M 玻璃 tint 半透明底。
+ */
+@Composable
+private fun GlassPill(
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit
+) {
+    val shape = RoundedCornerShape(20.dp)
+    val hazeState = LocalHazeState.current
+    val hazeStyle = remember {
+        HazeBlurStyle {
+            blurRadius(MGlass.BlurRadius)
+            backgroundColor(MGlass.Tint)
+            noiseFactor(0f)
+        }
+    }
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .then(
+                if (hazeState != null) Modifier.hazeBlur(
+                    input = HazeInput.Sources(hazeState),
+                    style = hazeStyle
+                ) else Modifier
+            )
+            .background(MGlass.Tint)
+            .background(
+                Brush.verticalGradient(
+                    0.0f to MGlass.HighlightTop,
+                    0.4f to MGlass.HighlightBottom,
+                    1.0f to MGlass.HighlightBottom
+                )
+            )
+            .border(1.dp, MGlass.Stroke, shape)
+    ) {
+        content()
     }
 }

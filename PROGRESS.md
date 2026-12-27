@@ -383,3 +383,9 @@
 - 版本：1.0.551 → 1.0.552（AppVersion 与 packageVersion 同步）。PC 布局/高度/顺序/1200dp 行程未改。
 - 复现判断：21:38:37 重启后日志（至 21:41:10）无 NAV、无卡死，冻结未复现——属偶发 GPU 提交停滞 + 特定路径（滚动误触切页叠加切页纹理上传）触发，非必现。首页体感持续卡顿闪烁属实：滚动窗口帧 p95 144-164ms、超 50ms 帧 10-12 个/窗，卡片图每窗新加载 70-92 张，服务器不理 maxWidth=400 返回 3000x5333、4320x7680 原图（单张解码像素 64-132MB），缓存反复淘汰、滚动重解+大纹理上传。修法：decodeForce 按 URL 请求宽等比缩放后再缓存/绘制；alpha 由估算高度表绝对偏移改滚动增量累计（估算校正瞬间底色跳档是闪烁来源之一），回顶部归零防漂移；GradientDiag 记录 alpha 跳变与字色翻转，下次日志可直接核。
 - 图片闪烁专项：EmbyImage 的 remember/LaunchedEffect 原以 fallbackUrls 列表对象为 key，详情头图等调用方每次重组现拼列表，图片状态被反复重置、候选链重跑，缓存淘汰时闪回占位渐变。改 candidateKey（候选 URL 拼接）稳定键，重组不重置已显示图片。配合解码缩放（卡片图 400x600 约 0.96MB/张）与 128MB 缓存，滚动回收回来仍命中内存缓存不重解；预取 64→48 张避免预取挤掉可见卡片。
+
+## 2026-12-27 统一毛玻璃（1.0.553）
+- 安卓真值核实：applyDockFrosted 半径 24f（20 是顶栏胶囊圆角 cornerDp），frostedBg 三层 #55FFFFFF 底/高光 #99→#00/描边 #AAFFFFFF。PC 原浮层卡半径已 24，但 tint #B3FFFFFF 过实且走 Haze tint effect；改 MGlass 三层同构（模糊层叠 #55 白）。
+- 顶栏胶囊/窗口按钮实底 #BFBFBF 改 Haze 真模糊 GlassPill，标题栏移入 LocalHazeState provider，hazeSource 常挂（原弹窗开才捕获）。性能红线：首页滚动帧间隔实机复验。
+- 播放器面板：PlayerGlassCard/EpisodePanel 已有 Robot 抓帧模糊，tint 对齐 M 玻璃；FrostedPopup 补抓帧模糊。mpv 视频帧不在 Compose 层，抓帧静态模糊为最接近方案。
+- 版本：1.0.552 → 1.0.553。

@@ -57,6 +57,9 @@ class FrostedPopup(
             background = Color(0, 0, 0, 0)
         }
 
+        // 统一 M 玻璃：打开前抓弹窗区域画面降采样模糊作底（同 PlayerGlassCard），
+        // 抓不到退回半透明底；上盖 #55FFFFFF 白纱 + 顶部高光 + #AAFFFFFF 描边。
+        var backdrop: java.awt.image.BufferedImage? = null
         val content = object : JPanel() {
             init {
                 isOpaque = false
@@ -66,9 +69,27 @@ class FrostedPopup(
             override fun paintComponent(g: Graphics) {
                 val g2 = g as Graphics2D
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                // 背景 #D9FFFFFF（spec：217 透明度），16dp 圆角
-                g2.color = Color(255, 255, 255, 0xD9)
-                g2.fillRoundRect(0, 0, width, height, CORNER_RADIUS, CORNER_RADIUS)
+                val shape = java.awt.geom.RoundRectangle2D.Float(
+                    1f, 1f, (width - 2).toFloat(), (height - 2).toFloat(),
+                    CORNER_RADIUS.toFloat(), CORNER_RADIUS.toFloat()
+                )
+                val oldClip = g2.clip
+                g2.clip(shape)
+                backdrop?.let {
+                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+                    g2.drawImage(it, 0, 0, width, height, null)
+                }
+                g2.color = if (backdrop != null) Color(255, 255, 255, 110) else Color(255, 255, 255, 0xD9)
+                g2.fill(shape)
+                g2.paint = GradientPaint(
+                    0f, 0f, Color(255, 255, 255, 153),
+                    0f, height * 0.4f, Color(255, 255, 255, 0)
+                )
+                g2.fill(shape)
+                g2.clip = oldClip
+                g2.color = Color(255, 255, 255, 170)
+                g2.stroke = BasicStroke(1f)
+                g2.draw(shape)
                 super.paintComponent(g)
             }
         }
@@ -205,6 +226,7 @@ class FrostedPopup(
             }
             y = y.coerceAtMost((bounds.y + bounds.height - dlg.height).coerceAtLeast(bounds.y))
             dlg.setLocation(x, y)
+            backdrop = PlayerGlassCard.captureBlur(Rectangle(x, y, width, dlg.height))
         } catch (_: Throwable) {
             dlg.setLocationRelativeTo(owner)
         }

@@ -193,3 +193,9 @@
 - [x] 冻结诱因降载：图片解码缓存 192MB→128MB（两次冻结日志缓存均钉在 190-191MB 上限）、首页预取 96→64 张、详情相册 12 张剧照延后 2 秒串行加载，不与切页首帧叠加打满 GPU 提交
 - [x] 首页持续卡顿闪烁（James 体感为准）：新日志滚动窗口 p95 144-164ms、卡片图每窗加载 70-92 张且服务器不理 maxWidth 返回 3000x5333/4320x7680 原图，单张解码 64-132MB 挤爆缓存反复淘汰重解；解码后按请求宽等比缩放再缓存。alpha 改滚动增量累计，消除高度估算校正瞬间底色跳档闪烁；字色翻转/alpha 跳变加 GradientDiag 诊断日志
 - [x] 海报/图片一直闪（James 精确症状）：EmbyImage 以 fallbackUrls 列表对象为 remember/LaunchedEffect key，调用方重组现拼列表导致图片状态反复重置、加载链重跑，缓存淘汰时闪回占位；改按候选 URL 内容拼稳定键。卡片原图缩放后单张约 1MB，128MB 缓存可容纳百余张不再滚动淘汰重解；预取降至 48 张与缓存对齐，不与可见卡片抢缓存
+
+### 1.0.553 统一毛玻璃（2026-12-27，James 指令“统一毛玻璃”）
+- [x] 参数对齐安卓 M 玻璃（DialogHelper.frostedBg/applyDockFrosted）：真模糊 radius 24（安卓实为 24，20 是顶栏胶囊圆角）+ #55FFFFFF 底 + 顶部高光 #99FFFFFF→#00FFFFFF + #AAFFFFFF 描边。浮层卡原 tint #B3FFFFFF 过实、Haze tint effect 整体染色，改模糊层上叠 #55 白三层同构
+- [x] 顶栏服务器胶囊/收藏/窗口控制按钮由实底 #BFBFBF 改 Haze 真毛玻璃（圆角 20 对齐安卓 serverPillBlur/btnHomeFavBlur）；Haze 源由弹窗开才捕获改为常挂，模糊面积限胶囊/卡片区域。滚动帧间隔需实机复验，回退则收窄捕获
+- [x] 播放器面板统一抓帧模糊+M 玻璃层：弹幕设置等 PlayerGlassCard/选集 EpisodePanel 原已有 Robot 抓帧降采样模糊，tint 165/205 过实降至 110/140、高光对齐 #99；FrostedPopup 原 #D9 实底补抓帧模糊+白纱+高光+描边。视频在 mpv 独立层，Haze 源不含视频帧，抓帧为打开瞬间静态帧、不随视频实时更新（与安卓 mGlassStatic 同类），不假装实时真模糊
+- [x] GlassDialog 调用点均在 Main 叠卡宿主 provider 内（图标选择/确认/简介等已真毛玻璃）；无宿主回退仅剩播放器页等 provider 外调用，播放器面板已走抓帧模糊。系统文件选择器不动

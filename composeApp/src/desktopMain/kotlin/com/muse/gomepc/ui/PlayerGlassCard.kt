@@ -242,11 +242,12 @@ object PlayerGlassCard {
                     g2.drawImage(backdrop, 0, 0, width, height, null)
                 }
                 // tint
-                g2.color = if (dark) Color(24, 30, 38, 150) else Color(255, 255, 255, 165)
+                // 统一 M 玻璃：抓帧模糊底 + 白纱（安卓 #55FFFFFF 为 85，视频上保可读取 110）
+                g2.color = if (dark) Color(24, 30, 38, 150) else Color(255, 255, 255, 110)
                 g2.fill(shape)
                 // 顶部高光
                 val grad = GradientPaint(
-                    0f, 0f, if (dark) Color(255, 255, 255, 36) else Color(255, 255, 255, 110),
+                    0f, 0f, if (dark) Color(255, 255, 255, 36) else Color(255, 255, 255, 153),
                     0f, height * 0.4f, Color(255, 255, 255, 0)
                 )
                 g2.paint = grad
