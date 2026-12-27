@@ -4,7 +4,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.remember
@@ -131,6 +136,9 @@ object PosterDark {
         return if (lum < 128f) Color.White else Color(0xFF1A1A1A)
     }
 
+    fun lumOf(bg: Color): Float =
+        0.299f * bg.red * 255f + 0.587f * bg.green * 255f + 0.114f * bg.blue * 255f
+
     /** 次级字：主字色朝当前有效底色掺 38%（安卓详情次级字做法）。 */
     fun textColorsFor(bg: Color): GradientTextColors {
         val primary = textColorFor(bg)
@@ -147,29 +155,92 @@ val LocalGradientTextColors = compositionLocalOf {
 
 /**
  * 由 LazyColumn 真实滚动偏移算底板 alpha：滚满 1200dp 全透（安卓同式）。
- * 结构固定为第一项 hero（640dp）+ 第二项内容块；返回主页时 listState 还在，
- * layoutInfo 直接给出真实位置，不再靠离开页面即销毁的高度表。
+ * 分区已拆回独立 item（巨型单 item 让全部行常驻组合/绘制，滚动约 7fps），
+ * 累计偏移 = 首个可见 item 之前各 item 高度之和 - 其 offset。
+ * item 高度在滚动经过时记录到进程级缓存（按页面区分），返回页面时
+ * listState 还在、高度表也在，alpha 不跳变；未记录过的 item 用估算值，
+ * 滚过后自动校正。
  */
+private val gradientItemSizeCache = mutableMapOf<String, MutableMap<Int, Int>>()
+
 @Composable
 fun rememberGradientScrollAlpha(
     listState: LazyListState,
-    firstItemHeight: Dp = 640.dp
+    firstItemHeight: Dp = 640.dp,
+    sizeCacheKey: String = "default"
 ): State<Float> {
     val density = LocalDensity.current
     val firstItemHeightPx = with(density) { firstItemHeight.toPx() }
     val travelPx = with(density) { 1200.dp.toPx() }
-    return remember(listState, firstItemHeightPx, travelPx) {
+    val estimatePx = with(density) { 300.dp.toPx() }
+    val sizes = gradientItemSizeCache.getOrPut(sizeCacheKey) { mutableMapOf() }
+    LaunchedEffect(listState, sizeCacheKey) {
+        snapshotFlow { listState.layoutInfo.visibleItemsInfo.map { it.index to it.size } }
+            .collect { visible -> visible.forEach { (index, size) -> sizes[index] = size } }
+    }
+    return remember(listState, firstItemHeightPx, travelPx, sizeCacheKey) {
         derivedStateOf {
             val first = listState.layoutInfo.visibleItemsInfo.firstOrNull()
-            val scrolledPx = when {
-                first == null -> 0f
-                first.index == 0 -> -first.offset.toFloat()
-                first.index == 1 -> firstItemHeightPx - first.offset.toFloat()
-                else -> travelPx
+            val scrolledPx = if (first == null) 0f else {
+                var sum = 0f
+                for (i in 0 until first.index) {
+                    sum += sizes[i]?.toFloat() ?: if (i == 0) firstItemHeightPx else estimatePx
+                }
+                sum - first.offset.toFloat()
             }.coerceAtLeast(0f)
             (1f - scrolledPx / travelPx).coerceIn(0f, 1f)
         }
     }
+}
+
+/**
+ * 渐变字色（硬切 + 迟滞）：有效底色亮度跨 128 翻白/深，但落在
+ * 118..138 迟滞带内保持上一档，滚动在阈值附近来回时不闪。
+ * alpha 量化到 1/64，只在档位真变时才下发新字色，不重组内容。
+ */
+@Composable
+fun rememberGradientTextColors(
+    darkColor: Color?,
+    scrollAlpha: State<Float>
+): State<GradientTextColors> {
+    val state = remember(darkColor) {
+        mutableStateOf(
+            if (darkColor == null) GradientTextColors(Color(0xFF1A1A1A), Color(0xFF555555))
+            else PosterDark.textColorsFor(PosterDark.blend(darkColor, scrollAlpha.value))
+        )
+    }
+    LaunchedEffect(darkColor, scrollAlpha) {
+        if (darkColor == null) {
+            state.value = GradientTextColors(Color(0xFF1A1A1A), Color(0xFF555555))
+            return@LaunchedEffect
+        }
+        snapshotFlow { kotlin.math.round(scrollAlpha.value * 64f) / 64f }.collect { a ->
+            val bg = PosterDark.blend(darkColor, a)
+            val lum = PosterDark.lumOf(bg)
+            val prevPrimary = state.value.primary
+            val primary = when {
+                lum < 118f -> Color.White
+                lum > 138f -> Color(0xFF1A1A1A)
+                else -> prevPrimary
+            }
+            val next = GradientTextColors(primary, lerp(primary, bg, 0.38f))
+            // 次级字随底色连续变会每步重组；只在主字翻档或次级字变化明显时下发
+            val prev = state.value
+            if (next.primary != prev.primary ||
+                kotlin.math.abs(next.secondary.red - prev.secondary.red) > 0.04f ||
+                kotlin.math.abs(next.secondary.green - prev.secondary.green) > 0.04f ||
+                kotlin.math.abs(next.secondary.blue - prev.secondary.blue) > 0.04f
+            ) {
+                state.value = next
+            }
+        }
+    }
+    return state
+}
+
+/** 分区纯色背景：颜色在绘制阶段读 State，滚动改色只重绘本分区背景，不重组内容。 */
+fun Modifier.gradientSolidBg(color: State<Color>): Modifier = drawBehind {
+    drawRect(color.value)
 }
 
 /** 负上边距：内容整体上移 overlap 压到大图底部，报告高度同步少 overlap，

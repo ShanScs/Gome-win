@@ -538,24 +538,14 @@ fun HomeScreen(
             // 安卓底板模型：PosterDark 纯色层整屏盖在页面灰上，alpha 随真实滚动偏移
             // 在 1200dp 行程内变透；换页停稳瞬时换色，不做 tween。
             val homeListState = listState ?: rememberLazyListState()
-            val homeScrollAlpha = rememberGradientScrollAlpha(homeListState)
+            val homeScrollAlpha = rememberGradientScrollAlpha(homeListState, sizeCacheKey = "home")
             val homeDarkColor = if (GomeTheme.gradient && bannerBgDone) bannerBg?.let { Color(it) } else null
             val homeEffectiveBgState = remember(homeDarkColor, homeScrollAlpha) {
                 derivedStateOf {
                     homeDarkColor?.let { PosterDark.blend(it, homeScrollAlpha.value) } ?: GomeTheme.Bg
                 }
             }
-            val homeTextColors by remember(homeDarkColor, homeScrollAlpha) {
-                derivedStateOf {
-                    val dark = homeDarkColor
-                    if (dark == null) GradientTextColors(Color(0xFF1A1A1A), Color(0xFF555555))
-                    else {
-                        // 字色硬切；alpha 量化到 1/64，避免滚动每像素重组整页。
-                        val a = kotlin.math.round(homeScrollAlpha.value * 64f) / 64f
-                        PosterDark.textColorsFor(PosterDark.blend(dark, a))
-                    }
-                }
-            }
+            val homeTextColors by rememberGradientTextColors(homeDarkColor, homeScrollAlpha)
             val homeFadeHeight = if (GomeTheme.gradient) 220.dp else 140.dp
             val homeContentOverlap = if (bannerItems.isNotEmpty() && heroVisible) homeFadeHeight else 0.dp
             // 预取限量：卡片图串行预解码最多 96 张、滚动暂停；与 192MB 图片缓存对齐，
@@ -609,73 +599,106 @@ fun HomeScreen(
                             onItemClick = onItemClick,
                             onBannerBgChange = { bannerBg = it; bannerBgDone = true },
                             onHeroVisibleChange = { heroVisible = it },
-                            fadeColor = homeEffectiveBgState
+                            fadeColor = homeEffectiveBgState,
+                            autoAdvancePaused = { homeListState.isScrollInProgress }
                         )
                     }
                 }
             }
-            // 内容块（安卓详情优化挂法）：负边距重叠轮播底部，背景顶部是 WaveFade 窗口、
-            // 以下同色纯色延续；分区顺序保持 PC 现状：继续观看→媒体库→各库。
-            item(key = "home-content", contentType = "home-content") {
-                WaveFadeContentBox(
-                    color = homeEffectiveBgState,
-                    fadeHeight = homeContentOverlap,
-                    wave = GomeTheme.gradient,
-                    modifier = Modifier.negativeTopMargin(homeContentOverlap)
-                ) {
-                Column(Modifier.padding(top = homeContentOverlap)) {
+            // 分区各自独立 item 恢复懒加载回收（巨型单 item 让全部行常驻
+            // 组合/绘制，滚动约 7fps）；首分区带 WaveFade 负边距挂法重叠
+            // 轮播底部，其余分区纯色背景同色延续，无交接分割线。
+            // 分区顺序保持 PC 现状：继续观看→媒体库→各库。
+            var homeFirstSection = true
             // 继续观看（放媒体库上面）
             if (!resume.isNullOrEmpty()) {
-                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 36.dp)) {
-                        SectionHeader("继续观看", "更多", onAction = onResumeMore)
-                        val resumeItems = resume!!
-                        ArrowScrollRow(
-                            itemCount = resumeItems.size,
-                            itemKey = { idx -> "${resumeItems[idx].id}#$idx" }, cardType = "resume-card"
-                        ) { idx ->
-                            ResumeCard(resumeItems[idx], onClick = { onItemClick(resumeItems[idx]) })
+                val isFirst = homeFirstSection; homeFirstSection = false
+                item(key = "home-resume", contentType = "resume-row") {
+                    HomeSectionBox(isFirst, homeContentOverlap, homeEffectiveBgState) {
+                        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 36.dp)) {
+                            SectionHeader("继续观看", "更多", onAction = onResumeMore)
+                            val resumeItems = resume!!
+                            ArrowScrollRow(
+                                itemCount = resumeItems.size,
+                                itemKey = { idx -> "${resumeItems[idx].id}#$idx" }, cardType = "resume-card"
+                            ) { idx ->
+                                ResumeCard(resumeItems[idx], onClick = { onItemClick(resumeItems[idx]) })
+                            }
                         }
                     }
+                }
             }
             // 媒体库横排（对齐 Android：tvLibTitle + rvLibs）
             if (orderedLibs.isNotEmpty()) {
-                    Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
-                        SectionHeader("媒体库", "")
-                        ArrowScrollRow(
-                            itemCount = orderedLibs.size,
-                            contentPadding = PaddingValues(end = 12.dp),
-                            itemKey = { idx -> "${orderedLibs[idx].id}#$idx" }, cardType = "library-card"
-                        ) { idx ->
-                            val lib = orderedLibs[idx]
-                            LibraryCard(
-                                lib = lib,
-                                posters = (libItems[lib.id] ?: emptyList()).take(4),
-                                onClick = { onLibraryClick(lib) }
-                            )
+                val isFirst = homeFirstSection; homeFirstSection = false
+                item(key = "home-libs", contentType = "libs-row") {
+                    HomeSectionBox(isFirst, homeContentOverlap, homeEffectiveBgState) {
+                        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+                            SectionHeader("媒体库", "")
+                            ArrowScrollRow(
+                                itemCount = orderedLibs.size,
+                                contentPadding = PaddingValues(end = 12.dp),
+                                itemKey = { idx -> "${orderedLibs[idx].id}#$idx" }, cardType = "library-card"
+                            ) { idx ->
+                                val lib = orderedLibs[idx]
+                                LibraryCard(
+                                    lib = lib,
+                                    posters = (libItems[lib.id] ?: emptyList()).take(4),
+                                    onClick = { onLibraryClick(lib) }
+                                )
+                            }
                         }
                     }
+                }
             }
             orderedLibs.forEach { lib ->
                 val items = libItems[lib.id] ?: emptyList()
                 if (items.isNotEmpty()) {
-                        Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
-                            SectionHeader(lib.name, "更多", onAction = { onLibraryClick(lib) })
-                            ArrowScrollRow(
-                                itemCount = items.size,
-                                itemKey = { idx -> "${items[idx].id}#$idx" }, cardType = "item-card"
-                            ) { idx ->
-                                ItemCard(items[idx], onClick = { onItemClick(items[idx]) })
+                    val isFirst = homeFirstSection; homeFirstSection = false
+                    item(key = "home-lib-${lib.id}", contentType = "lib-row") {
+                        HomeSectionBox(isFirst, homeContentOverlap, homeEffectiveBgState) {
+                            Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
+                                SectionHeader(lib.name, "更多", onAction = { onLibraryClick(lib) })
+                                ArrowScrollRow(
+                                    itemCount = items.size,
+                                    itemKey = { idx -> "${items[idx].id}#$idx" }, cardType = "item-card"
+                                ) { idx ->
+                                    ItemCard(items[idx], onClick = { onItemClick(items[idx]) })
+                                }
                             }
                         }
-                }
-            }
-                }
+                    }
                 }
             }
         }
             }
             }
         }
+    }
+}
+
+/**
+ * 主页分区背景：首分区用 WaveFade 负边距挂法重叠轮播底部（淡化与底色同层），
+ * 其余分区纯色背景同色延续。颜色都在绘制阶段读 State，滚动改色不重组内容。
+ */
+@Composable
+private fun HomeSectionBox(
+    isFirst: Boolean,
+    overlap: androidx.compose.ui.unit.Dp,
+    color: androidx.compose.runtime.State<Color>,
+    content: @Composable () -> Unit
+) {
+    if (isFirst) {
+        WaveFadeContentBox(
+            color = color,
+            fadeHeight = overlap,
+            wave = GomeTheme.gradient,
+            modifier = Modifier.negativeTopMargin(overlap)
+        ) {
+            Column(Modifier.padding(top = overlap)) { content() }
+        }
+    } else {
+        Box(Modifier.fillMaxWidth().gradientSolidBg(color)) { content() }
     }
 }
 
@@ -871,7 +894,9 @@ private fun BannerCarousel(
     onBannerBgChange: (Int?) -> Unit = {},
     onHeroVisibleChange: (Boolean) -> Unit = {},
     // 大图底部淡化叠的有效底色（与内容块背景同色，绘制阶段读取）
-    fadeColor: androidx.compose.runtime.State<Color>
+    fadeColor: androidx.compose.runtime.State<Color>,
+    // 纵向滚动中暂停自动翻页，避免翻页动画与滚动叠加掉帧
+    autoAdvancePaused: () -> Boolean = { false }
 ) {
     if (items.isEmpty()) return
     // 轮播只上横图（用户规矩）：Thumb/Backdrop 里有横板海报/横板剧照才上；
@@ -977,7 +1002,7 @@ private fun BannerCarousel(
     androidx.compose.runtime.LaunchedEffect(pagerState) {
         while (true) {
             kotlinx.coroutines.delay(5000)
-            if (!autoPaused && visibleCount > 1) {
+            if (!autoPaused && !autoAdvancePaused() && visibleCount > 1) {
                 val next = (pagerState.currentPage + 1) % visibleCount
                 pagerState.animateScrollToPage(next)
             }
@@ -4869,7 +4894,7 @@ fun DetailScreen(
     // 安卓底板模型：PosterDark 纯色层整屏盖在页面灰上，alpha 随真实滚动偏移
     // 在 1200dp 行程内变透；字色按有效底色硬切，页面局部下发。
     val detailListState = rememberLazyListState()
-    val detailScrollAlpha = rememberGradientScrollAlpha(detailListState)
+    val detailScrollAlpha = rememberGradientScrollAlpha(detailListState, sizeCacheKey = "detail")
     val detailDarkColor = if (GomeTheme.gradient && headerBgDone) headerBg?.let { Color(it) } else null
     val detailEffectiveBgState = remember(detailDarkColor, detailScrollAlpha) {
         derivedStateOf {
