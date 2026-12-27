@@ -49,6 +49,10 @@ fun LoginScreen(
     onLoggedIn: () -> Unit,
     onDemoMode: () -> Unit
 ) {
+    // 登录页恒为浅底，不继承主页/详情的渐变文字状态。
+    androidx.compose.runtime.SideEffect {
+        if (GomeTheme.gradient) GomeTheme.updateGradientTextT(1f)
+    }
     val scope = rememberCoroutineScope()
     // 从 Prefs 预填上次的服务器
     var serverUrl by remember { mutableStateOf(Prefs.baseUrl().takeIf { Prefs.host.isNotEmpty() } ?: "") }
@@ -150,11 +154,11 @@ fun LoginScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Text("Gome", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = GomeTheme.TextPrimary)
+                Text("Gome", fontSize = 32.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1A1A))
                 Text(
                     "连接 Emby 服务器",
                     fontSize = 14.sp,
-                    color = GomeTheme.TextSecondary
+                    color = Color(0xFF555555)
                 )
                 Spacer(Modifier.height(4.dp))
 
@@ -222,7 +226,7 @@ fun LoginScreen(
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("没有服务器？", fontSize = 13.sp, color = GomeTheme.TextSecondary)
+                    Text("没有服务器？", fontSize = 13.sp, color = Color(0xFF555555))
                     TextButton(onClick = onDemoMode, enabled = !busy) {
                         Text("进入演示模式", fontSize = 13.sp, color = GomeTheme.Accent)
                     }

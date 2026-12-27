@@ -38,6 +38,10 @@ object EmbyImageLoader {
     // 现在 hash 只做别名索引、不占条目名额；同一位图被多个 URL 引用只计一份字节。
     private const val MAX_CACHE = 600
     private const val MAX_CACHE_BYTES = 192L * 1024 * 1024
+    private const val MAX_COLOR_CACHE = 600
+    private const val MAX_BANNER_CACHE = 600
+    private const val MAX_NEGATIVE_CACHE = 1000
+    private const val COLOR_FAILURE_TTL_MS = 30_000L
     private const val MAX_BYTES = 20 * 1024 * 1024
 
     private class CacheEntry(val bmp: ImageBitmap, val hashKey: String?)
@@ -168,7 +172,17 @@ object EmbyImageLoader {
 
     // 失败负缓存：URL → 过期时间。404（服务器没这张图）10 分钟内不再请求，
     // 其它失败 30 秒。旧版无负缓存：没 Thumb 的条目每次翻页/进详情都重发 404 请求。
-    private val negativeCache = HashMap<String, Long>()
+    private val negativeCache = LinkedHashMap<String, Long>(256, 0.75f, true)
+
+    /** 有界 LRU 写入；调用方须持 lock。 */
+    private fun <K, V> putBoundedLocked(map: LinkedHashMap<K, V>, key: K, value: V, maxEntries: Int) {
+        map[key] = value
+        while (map.size > maxEntries) {
+            val it = map.entries.iterator()
+            if (!it.hasNext()) break
+            it.next(); it.remove()
+        }
+    }
 
     private fun negativeHit(url: String): Boolean = synchronized(lock) {
         val exp = negativeCache[url] ?: return false
@@ -176,7 +190,12 @@ object EmbyImageLoader {
     }
 
     private fun negativePut(url: String, ttlMs: Long) {
-        synchronized(lock) { negativeCache[url] = System.currentTimeMillis() + ttlMs }
+        synchronized(lock) {
+            val now = System.currentTimeMillis()
+            // 顺手清过期项，避免失败 URL 只增不减；再按 LRU 上限淘汰。
+            negativeCache.entries.removeIf { it.value <= now }
+            putBoundedLocked(negativeCache, url, now + ttlMs, MAX_NEGATIVE_CACHE)
+        }
     }
 
     // 磁盘缓存：原始字节存 ~/.gome/image-cache/（与 home_cache 同在 .gome 下），
@@ -339,22 +358,45 @@ object EmbyImageLoader {
         }
     }
 
-    // 海报主色相缓存（渐变主题用）：URL → 主色相（度，0..360）；NaN 表示该图是黑白灰、没有主色
-    private val hueCache = mutableMapOf<String, Float>()
-    // 海报背景色缓存（渐变主题）：URL -> ARGB 原色；0 表示取不到
-    private val bgCache = mutableMapOf<String, Int>()
+    // 海报主色相缓存（渐变主题用）：URL → 主色相（度，0..360）；NaN 表示本次没取到色。
+    // 失败值只保留短 TTL（见 hueFailureAt），瞬时读图失败不会永久判无色。
+    private val hueCache = LinkedHashMap<String, Float>(256, 0.75f, true)
+    private val hueFailureAt = HashMap<String, Long>()
+    // 海报背景色缓存（渐变主题）：URL -> ARGB 原色；0 表示本次取不到，同样只保留短 TTL。
+    private val bgCache = LinkedHashMap<String, Int>(256, 0.75f, true)
+    private val bgFailureAt = HashMap<String, Long>()
+
+    /** 读色相缓存并处理失败 TTL；调用方须持 lock。null=未知，NaN=TTL 内已知无色。 */
+    private fun hueCachedLocked(key: String): Float? {
+        val v = hueCache[key] ?: return null
+        if (!v.isNaN()) return v
+        val at = hueFailureAt[key] ?: 0L
+        if (System.currentTimeMillis() - at < COLOR_FAILURE_TTL_MS) return Float.NaN
+        hueCache.remove(key); hueFailureAt.remove(key)
+        return null
+    }
+
+    /** 读背景色缓存并处理失败 TTL；调用方须持 lock。null=未知，0=TTL 内已知无色。 */
+    private fun bgCachedLocked(key: String): Int? {
+        val v = bgCache[key] ?: return null
+        if (v != 0) return v
+        val at = bgFailureAt[key] ?: 0L
+        if (System.currentTimeMillis() - at < COLOR_FAILURE_TTL_MS) return 0
+        bgCache.remove(key); bgFailureAt.remove(key)
+        return null
+    }
 
     // 取色缓存键去掉 maxWidth：同一张图不同 maxWidth（轮播/详情 2560 宽、相册 800 宽）
     // 主色一样，键不归一化的话详情页进门还要重新下载取色，渐变慢一拍
     private fun hueKey(url: String): String =
         url.replace(maxWidthRegex, "$1").trimEnd('&', '?')
 
-    fun getHue(url: String): Float? = synchronized(lock) { hueCache[hueKey(url)]?.takeUnless { it.isNaN() } }
+    fun getHue(url: String): Float? = synchronized(lock) { hueCachedLocked(hueKey(url))?.takeUnless { it.isNaN() } }
 
     /** 海报主色相（渐变主题用）：加载图后取色并缓存；拿不到或图是黑白灰返回 null。 */
     suspend fun loadHue(url: String): Float? {
         if (url.isBlank()) return null
-        synchronized(lock) { hueCache[hueKey(url)] }?.let { return if (it.isNaN()) null else it }
+        synchronized(lock) { hueCachedLocked(hueKey(url)) }?.let { return it.takeUnless { h -> h.isNaN() } }
         val bmp = loadForHue(url) ?: return null
         val h = withContext(Dispatchers.IO) {
             hueSemaphore.withPermit {
@@ -369,34 +411,37 @@ object EmbyImageLoader {
             else -> "?"
         }
         com.muse.gomepc.player.DebugLog.d("Hue", "取色 $kind ${bmp.width}x${bmp.height} -> ${h?.let { "%.1f".format(it) } ?: "无色"}")
-        synchronized(lock) { hueCache[hueKey(url)] = h ?: Float.NaN }
+        synchronized(lock) {
+            val key = hueKey(url)
+            putBoundedLocked(hueCache, key, h ?: Float.NaN, MAX_COLOR_CACHE)
+            if (h == null) hueFailureAt[key] = System.currentTimeMillis() else hueFailureAt.remove(key)
+            hueFailureAt.keys.retainAll(hueCache.keys)
+        }
         return h
     }
 
     /**
-     * 同步查候选链主色缓存（渐变零延迟用）：外层 null=还没取过、要走 firstHue 异步取；
-     * 内层 null=已取过且是黑白灰。只在能确定展示图是哪张时返回：
+     * 同步查候选链主色缓存（渐变零延迟用）：null=还没取过、要走 firstHue 异步取；
+     * NaN=TTL 内已取过且无色。只在能确定展示图是哪张时返回：
      * 候选图已缓存且满足横图要求、且其主色已缓存。
      */
-    fun cachedFirstHue(urls: List<String>, landscapeOnly: Boolean = false): Float?? {
+    fun cachedFirstHue(urls: List<String>, landscapeOnly: Boolean = false): Float? {
         var firstOk: String? = null
         for (u in urls) {
             if (u.isBlank()) continue
-            val h = synchronized(lock) { hueCache[hueKey(u)] }
+            val h = synchronized(lock) { hueCachedLocked(hueKey(u)) }
             val bmp = getCached(u)
             if (bmp == null) {
                 // 图没缓存但色已预取（如轮播预取、详情查）：色在即展示图已定
-                if (h != null) return if (h.isNaN()) null else h
+                if (h != null) return h
                 continue
             }
             if (firstOk == null) firstOk = u
             if (landscapeOnly && bmp.height > bmp.width) continue
-            if (h == null) return null
-            return if (h.isNaN()) null else h
+            return h
         }
         val ok = firstOk ?: return null
-        val h = synchronized(lock) { hueCache[hueKey(ok)] } ?: return null
-        return if (h.isNaN()) null else h
+        return synchronized(lock) { hueCachedLocked(hueKey(ok)) }
     }
 
     /**
@@ -406,25 +451,23 @@ object EmbyImageLoader {
      * 全是竖图（或横图都加载失败）时跟展示一致：取第一张成功的图——展示在这种情况下
      * 也是退回第一张图裁剪显示，而不是留白；取色要是直接判没颜色，背景就白了。
      */
-    /** 同步查候选链背景色缓存：外层 null=还没取过；内层 null=取过但取不到。 */
-    fun cachedFirstBg(urls: List<String>, landscapeOnly: Boolean = false): Int?? {
+    /** 同步查候选链背景色缓存：null=还没取过；0=TTL 内取过但取不到；其余为 ARGB。 */
+    fun cachedFirstBg(urls: List<String>, landscapeOnly: Boolean = false): Int? {
         var firstOk: String? = null
         for (u in urls) {
             if (u.isBlank()) continue
-            val c = synchronized(lock) { bgCache[hueKey(u)] }
+            val c = synchronized(lock) { bgCachedLocked(hueKey(u)) }
             val bmp = getCached(u)
             if (bmp == null) {
-                if (c != null) return if (c == 0) null else c
+                if (c != null) return c
                 continue
             }
             if (firstOk == null) firstOk = u
             if (landscapeOnly && bmp.height > bmp.width) continue
-            if (c == null) return null
-            return if (c == 0) null else c
+            return c
         }
         val ok = firstOk ?: return null
-        val c = synchronized(lock) { bgCache[hueKey(ok)] } ?: return null
-        return if (c == 0) null else c
+        return synchronized(lock) { bgCachedLocked(hueKey(ok)) }
     }
 
     /** 候选链第一张展示图的背景色（原色不压暗）；跟展示图一致的规则同 firstHue。 */
@@ -442,13 +485,18 @@ object EmbyImageLoader {
 
     suspend fun loadBg(url: String): Int? {
         if (url.isBlank()) return null
-        synchronized(lock) { bgCache[hueKey(url)] }?.let { return if (it == 0) null else it }
+        synchronized(lock) { bgCachedLocked(hueKey(url)) }?.let { return it.takeIf { c -> c != 0 } }
         val bmp = loadForHue(url) ?: return null
         val c = withContext(Dispatchers.IO) {
             hueSemaphore.withPermit { posterBgColor(bmp) }
         }
         com.muse.gomepc.player.DebugLog.d("Hue", "背景色 ${bmp.width}x${bmp.height} -> ${c?.let { "#%06X".format(it and 0xFFFFFF) } ?: "无"}")
-        synchronized(lock) { bgCache[hueKey(url)] = c ?: 0 }
+        synchronized(lock) {
+            val key = hueKey(url)
+            putBoundedLocked(bgCache, key, c ?: 0, MAX_COLOR_CACHE)
+            if (c == null) bgFailureAt[key] = System.currentTimeMillis() else bgFailureAt.remove(key)
+            bgFailureAt.keys.retainAll(bgCache.keys)
+        }
         return c
     }
 
@@ -678,7 +726,7 @@ object EmbyImageLoader {
     // 轮播横图判定缓存：候选链（Thumb/Backdrop）→ 是否有横图。
     // 规矩：轮播只上横板海报/横板剧照，只有竖版的条目不上轮播；
     // 横竖要加载后看尺寸才知道，判定结果缓存住，同条目不重复判定
-    private val bannerLandscapeCache = HashMap<String, Boolean>()
+    private val bannerLandscapeCache = LinkedHashMap<String, Boolean>(256, 0.75f, true)
 
     // 判定键去掉 maxWidth：判定用 800 小图、展示用 2560 大图，同一张图判定结果通用
     private fun bannerKey(chain: List<String>): String =
@@ -691,10 +739,8 @@ object EmbyImageLoader {
         var out = url.replace(maxWidthValueRegex, "maxWidth=$targetW")
         val mhRegex = Regex("maxHeight=\\d+")
         val mh = mhRegex.find(out)?.value?.substringAfter('=')?.toIntOrNull()
-        if (mh != null) {
-            val newH = (mh.toLong() * targetW / mw).toInt().coerceAtLeast(1)
-            out = out.replace(mhRegex, "maxHeight=$newH")
-        }
+        val newH = if (mh != null) (mh.toLong() * targetW / mw).toInt().coerceAtLeast(1) else null
+        if (newH != null) out = out.replace(mhRegex, "maxHeight=$newH")
         return out
     }
 
@@ -739,7 +785,7 @@ object EmbyImageLoader {
                 break
             }
         }
-        synchronized(lock) { bannerLandscapeCache[bannerKey(chain)] = result }
+        synchronized(lock) { putBoundedLocked(bannerLandscapeCache, bannerKey(chain), result, MAX_BANNER_CACHE) }
         val diagMs = (System.nanoTime() - diagT0) / 1_000_000
         synchronized(diagLock) {
             diagBannerChecked++; if (result) diagBannerPass++ else diagBannerFail++
@@ -868,7 +914,9 @@ object EmbyImageLoader {
             bmpRefs.clear()
             cacheBytes = 0L
             hueCache.clear()
+            hueFailureAt.clear()
             bgCache.clear()
+            bgFailureAt.clear()
             bannerLandscapeCache.clear()
             negativeCache.clear()
         }

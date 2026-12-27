@@ -330,3 +330,12 @@
 - 搜索入口：James 纠正审计第 5 项不成立；核实收藏页右卡已有紧凑搜索面板且可达，本批未改搜索入口，也未动 dock 形态、现代主题、应用锁。
 - 版本：1.0.544 → 1.0.545（AppVersion 与 packageVersion 同步）。
 - 验证：本机 `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（0 错误，仅既有弃用/无用断言等警告）；随后走 GitHub Actions 出 Windows 包。
+
+## 2026-12-27 渐变主题第一批止血（1.0.546）
+- B1/B2：渐变文字状态初值改为浅底深字；登录页与错误框固定深字，主页加载/错误态进入时重置状态。
+- B3：compact 设置浮层不再写全局 `gradientTextT`，打开浮层不污染底下主页/详情文字色。
+- B6：主页轮播底板色按服务器与候选条目批次 key 化；无轮播或候选全部判定不过时显式上报无色，落浅灰+深字。
+- B8：色相/背景色取色失败只做 30 秒 TTL 负缓存，不再永久判无色；色相、背景色、轮播判定、图片负缓存均加 LRU 上限并清理过期负缓存。
+- 版本：1.0.545 → 1.0.546（AppVersion 与 packageVersion 同步）。
+
+- 验证：本机 `:composeApp:compileKotlinDesktop` BUILD SUCCESSFUL（0 错误）。

@@ -150,11 +150,11 @@ object GomeTheme {
         private set
 
     /** 渐变主题下背景是否已变浅（主页/详情页按滚动进度设置；浅底时文字等用原版值） */
-    var gradientLight by mutableStateOf(false)
+    var gradientLight by mutableStateOf(true)
         private set
 
     /** 渐变文字进度：0=深底浅字，1=浅底深字，随背景亮度连续变化（文字也做渐变，不硬切） */
-    var gradientTextT by mutableStateOf(0f)
+    var gradientTextT by mutableStateOf(1f)
         private set
 
     fun updateGradientTextT(t: Float) {
@@ -258,12 +258,12 @@ fun LoadingBox(modifier: Modifier = Modifier) {
 fun ErrorBox(msg: String, onRetry: () -> Unit, modifier: Modifier = Modifier) {
     Box(modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-            Text("加载失败", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = GomeTheme.TextPrimary)
+            Text("加载失败", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = Color(0xFF1A1A1A))
             Spacer(Modifier.height(8.dp))
             Text(
                 msg.take(200),
                 fontSize = 13.sp,
-                color = GomeTheme.TextSecondary,
+                color = Color(0xFF555555),
                 modifier = Modifier.padding(horizontal = 32.dp),
                 textAlign = TextAlign.Center
             )
@@ -538,14 +538,25 @@ fun HomeScreen(
 ) {
     // 主页数据只在第一次启动时后台加载一次，之后切回直接用缓存
     LaunchedEffect(Unit) { HomeDataCache.ensureLoaded() }
-    // 渐变主题：主页背景跟当前轮播海报主色走（BannerCarousel 上报）
-    var bannerBg by remember { mutableStateOf<Int?>(null) }
-    var bannerBgDone by remember { mutableStateOf(false) }
     val libs = HomeDataCache.libs
     val libItems = HomeDataCache.libItems
     val resume = HomeDataCache.resume
     val latest = HomeDataCache.latest
     val error = HomeDataCache.error
+    // 渐变主题：主页背景跟当前轮播海报主色走（BannerCarousel 上报）。
+    // 状态按服务器 + 轮播候选批次 key 化，切服/换批不沿用上一批的底板色。
+    val bannerCandidateIds = remember(libs, latest, libItems) {
+        (if (!latest.isNullOrEmpty()) latest!!
+        else libs?.firstOrNull()?.let { libItems[it.id]?.take(40) } ?: emptyList())
+            .distinctBy { it.id }.map { it.id }
+    }
+    val bannerStateKey = Prefs.currentServerKey() + "|" + bannerCandidateIds.joinToString(",")
+    var bannerBg by remember(bannerStateKey) { mutableStateOf<Int?>(null) }
+    var bannerBgDone by remember(bannerStateKey) { mutableStateOf(false) }
+    // 加载/错误态恒为浅底；先把全局文字状态落到深字，避免沿用详情页的白字状态。
+    androidx.compose.runtime.SideEffect {
+        if (GomeTheme.gradient && (error != null || libs == null)) GomeTheme.updateGradientTextT(1f)
+    }
 
     when {
         error != null -> ErrorBox(error!!, onRetry = { HomeDataCache.retry() })
@@ -603,18 +614,24 @@ fun HomeScreen(
                     EmbyImageLoader.load(u)
                 }
             }
+            val bannerItems = bannerCandidateIds.mapNotNull { id ->
+                (latest ?: emptyList()).firstOrNull { it.id == id }
+                    ?: libs?.firstOrNull()?.let { lib -> libItems[lib.id]?.firstOrNull { it.id == id } }
+            }
+            LaunchedEffect(bannerStateKey, bannerItems.isEmpty()) {
+                if (bannerItems.isEmpty()) {
+                    bannerBg = null
+                    bannerBgDone = true
+                }
+            }
             LazyColumn(
             modifier = Modifier.fillMaxSize().then(homeBgModifier),
             contentPadding = PaddingValues(bottom = 110.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
             state = homeListState
         ) {
-            // 顶部轮播（最新入库）：latest 为空时用第一个媒体库的数据兜底
-            // 轮播图置顶全宽，顶栏悬浮在轮播图上方
-            // 按 id 去重：轮播 Pager 以条目 id 做 key，源数据出现重复 id 会直接崩
-            val bannerItems = (if (!latest.isNullOrEmpty()) latest!!
-                else libs?.firstOrNull()?.let { libItems[it.id]?.take(40) } ?: emptyList())
-                .distinctBy { it.id }
+            // 顶部轮播（最新入库）：latest 为空时用第一个媒体库的数据兜底；
+            // bannerItems 已在 LazyColumn 外按 id 去重并作为底板状态批次键。
             // 轮播图置顶全宽、直通顶边；顶栏已统一为透明悬浮标题栏（Main.GomeApp 叠加）
             if (bannerItems.isNotEmpty()) {
                 item(key = "home-banner", contentType = "banner") {
@@ -938,7 +955,7 @@ private fun BannerCarousel(
         val urls = if (item == null) emptyList() else listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
         val cached = EmbyImageLoader.cachedFirstBg(urls, landscapeOnly = true)
         if (cached != null || urls.isEmpty()) {
-            if (urls.isNotEmpty()) onBannerBgChange(cached)
+            if (urls.isNotEmpty()) onBannerBgChange(cached?.takeIf { it != 0 })
         } else {
             onBannerBgChange(EmbyImageLoader.firstBg(urls, landscapeOnly = true))
         }
@@ -961,6 +978,10 @@ private fun BannerCarousel(
             EmbyImageLoader.firstBg(urls, landscapeOnly = true)
             urls.firstOrNull()?.let { EmbyImageLoader.load(it) }
         }
+    }
+    // 候选全部判定不过时显式上报无色，主页落浅灰+深字，不保留旧底板。
+    androidx.compose.runtime.LaunchedEffect(visibleItems.isEmpty(), checking) {
+        if (visibleItems.isEmpty() && !checking) onBannerBgChange(null)
     }
     // 用户拖动时暂停自动轮播（否则自动滚动与手动滑动打架）
     var autoPaused by remember { mutableStateOf(false) }
@@ -3325,7 +3346,11 @@ fun SettingsScreen(
     compact: Boolean = false,
     onClose: () -> Unit = {}
 ) {
-    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (GomeTheme.Bg.luminance() > 0.50f) 1f else 0f) }
+    // compact 是叠在主页/详情之上的浮层，不能改底下页面的全局文字状态；
+    // 只有全屏设置页才按自身浅底落深字。
+    androidx.compose.runtime.SideEffect {
+        if (!compact && GomeTheme.gradient) GomeTheme.updateGradientTextT(1f)
+    }
     val prefs = com.muse.gomepc.emby.Prefs
     // 弹窗状态
     var showDecodeDialog by remember { mutableStateOf(false) }
@@ -4924,7 +4949,7 @@ fun DetailScreen(
         ).distinct()
     }
     val cachedHeaderBg = remember(itemId) { EmbyImageLoader.cachedFirstBg(headerUrls, landscapeOnly = true) }
-    var headerBg by remember(itemId) { mutableStateOf<Int?>(cachedHeaderBg) }
+    var headerBg by remember(itemId) { mutableStateOf<Int?>(cachedHeaderBg?.takeIf { it != 0 }) }
     var headerBgDone by remember(itemId) { mutableStateOf(cachedHeaderBg != null) }
     LaunchedEffect(itemId) {
         if (cachedHeaderBg == null) {
