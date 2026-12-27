@@ -49,10 +49,7 @@ fun LoginScreen(
     onLoggedIn: () -> Unit,
     onDemoMode: () -> Unit
 ) {
-    // 登录页恒为浅底，不继承主页/详情的渐变文字状态。
-    androidx.compose.runtime.SideEffect {
-        if (GomeTheme.gradient) GomeTheme.updateGradientTextT(1f)
-    }
+    // 登录页恒为浅底深字，不继承主页/详情的页面局部渐变字色。
     val scope = rememberCoroutineScope()
     // 从 Prefs 预填上次的服务器
     var serverUrl by remember { mutableStateOf(Prefs.baseUrl().takeIf { Prefs.host.isNotEmpty() } ?: "") }

@@ -470,7 +470,7 @@ object EmbyImageLoader {
         return synchronized(lock) { bgCachedLocked(hueKey(ok)) }
     }
 
-    /** 候选链第一张展示图的背景色（原色不压暗）；跟展示图一致的规则同 firstHue。 */
+    /** 候选链第一张展示图的 PosterDark 底板色；跟展示图一致的规则同 firstHue。 */
     suspend fun firstBg(urls: List<String>, landscapeOnly: Boolean = false): Int? {
         var firstOk: String? = null
         for (u in urls) {
@@ -488,7 +488,7 @@ object EmbyImageLoader {
         synchronized(lock) { bgCachedLocked(hueKey(url)) }?.let { return it.takeIf { c -> c != 0 } }
         val bmp = loadForHue(url) ?: return null
         val c = withContext(Dispatchers.IO) {
-            hueSemaphore.withPermit { posterBgColor(bmp) }
+            hueSemaphore.withPermit { PosterDark.darkOf(bmp) }
         }
         com.muse.gomepc.player.DebugLog.d("Hue", "背景色 ${bmp.width}x${bmp.height} -> ${c?.let { "#%06X".format(it and 0xFFFFFF) } ?: "无"}")
         synchronized(lock) {
@@ -498,41 +498,6 @@ object EmbyImageLoader {
             bgFailureAt.keys.retainAll(bgCache.keys)
         }
         return c
-    }
-
-    /**
-     * 海报背景色：只采边缘（上/下各 12%、左右各 8%），不采中间人物区；
-     * 颜色量化分桶取出现最多的那一桶，桶内平均出原色，不压暗不降饱和。
-     */
-    private fun posterBgColor(bmp: ImageBitmap): Int? {
-        val w = bmp.width; val h = bmp.height
-        if (w < 16 || h < 16) return null
-        val counts = HashMap<Int, IntArray>() // 桶 -> [count, rSum, gSum, bSum]
-        val rowBuf = IntArray(w)
-        val rows = 48; val cols = 48
-        for (gy in 0 until rows) {
-            val y = ((gy + 0.5f) * h / rows).toInt().coerceIn(0, h - 1)
-            try { bmp.readPixels(rowBuf, 0, y, w, 1, 0, w) } catch (_: Exception) { return null }
-            val yEdge = y < h * 0.12f || y > h * 0.88f
-            for (gx in 0 until cols) {
-                val x = ((gx + 0.5f) * w / cols).toInt().coerceIn(0, w - 1)
-                if (!yEdge && x >= w * 0.08f && x <= w * 0.92f) continue
-                val px = rowBuf[x]
-                val r = (px shr 16) and 0xFF; val g = (px shr 8) and 0xFF; val b = px and 0xFF
-                val key = ((r shr 4) shl 8) or ((g shr 4) shl 4) or (b shr 4)
-                val a = counts.getOrPut(key) { IntArray(4) }
-                a[0]++; a[1] += r; a[2] += g; a[3] += b
-            }
-        }
-        val best = counts.values.maxByOrNull { a ->
-            val r = a[1] / a[0]; val g = a[2] / a[0]; val b = a[3] / a[0]
-            val mx = maxOf(r, g, b); val mn = minOf(r, g, b)
-            val sat = if (mx == 0) 0f else (mx - mn).toFloat() / mx
-            a[0] * (0.25f + sat)
-        } ?: return null
-        if (best[0] < 12) return null
-        val r = best[1] / best[0]; val g = best[2] / best[0]; val b = best[3] / best[0]
-        return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
     suspend fun firstHue(urls: List<String>, landscapeOnly: Boolean = false): Float? {

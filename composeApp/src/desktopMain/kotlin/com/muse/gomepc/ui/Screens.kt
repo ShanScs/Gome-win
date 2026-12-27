@@ -149,25 +149,8 @@ object GomeTheme {
     var gradient by mutableStateOf(Prefs.theme == "gradient")
         private set
 
-    /** 渐变主题下背景是否已变浅（主页/详情页按滚动进度设置；浅底时文字等用原版值） */
-    var gradientLight by mutableStateOf(true)
-        private set
-
-    /** 渐变文字进度：0=深底浅字，1=浅底深字，随背景亮度连续变化（文字也做渐变，不硬切） */
-    var gradientTextT by mutableStateOf(1f)
-        private set
-
-    fun updateGradientTextT(t: Float) {
-        val v = t.coerceIn(0f, 1f)
-        if (kotlin.math.abs(v - gradientTextT) > 0.01f) gradientTextT = v
-        gradientLight = v > 0.5f
-    }
-
-    /** 渐变主题下当前是否深色底子（未滚出第一屏时；深色态按原版为底子，不再借现代值） */
-    private val gradientDark: Boolean
-        get() = gradient && !gradientLight
-
-    fun updateGradientLight(light: Boolean) { gradientLight = light }
+    // 渐变字色不再用全局状态：主页/详情按各自有效底板色通过
+    // LocalGradientTextColors 页面局部下发（安卓硬切），其它页默认浅底深字。
 
     /** 应用主题并持久化："modern"=现代，"gradient"=渐变，其余=原版 */
     fun applyTheme(value: String) {
@@ -183,9 +166,9 @@ object GomeTheme {
     val CardBg: Color
         get() = Color.White
     val TextPrimary: Color
-        get() = if (gradient) androidx.compose.ui.graphics.lerp(Color.White, Color(0xFF1A1A1A), gradientTextT) else Color(0xFF1A1A1A)
+        @Composable get() = if (gradient) LocalGradientTextColors.current.primary else Color(0xFF1A1A1A)
     val TextSecondary: Color
-        get() = if (gradient) androidx.compose.ui.graphics.lerp(Color(0xCCFFFFFF), Color(0xFF555555), gradientTextT) else Color(0xFF555555)
+        @Composable get() = if (gradient) LocalGradientTextColors.current.secondary else Color(0xFF555555)
     val Accent: Color
         get() = Color(0xFF2F6FED)
     val SidebarBg: Color
@@ -502,32 +485,6 @@ fun ItemCard(
 }
 
 /** 首页：继续观看 + 各媒体库横排（参考 MainFragment 横屏版） */
-/**
- * 按滚动进度计算背景淡出：第一屏内为 0（海报色不变），滚出一屏后渐变到 1（一屏内淡完）。
- * 用实测的每项高度累计已滚动像素（LazyListState 不直接提供总滚动量）。
- */
-@Composable
-private fun rememberScrollFadeProgress(listState: androidx.compose.foundation.lazy.LazyListState): Float {
-    // 记录每项高度（只在变化时写，避免重组循环）
-    val itemHeights = remember { androidx.compose.runtime.mutableStateMapOf<Int, Int>() }
-    androidx.compose.runtime.SideEffect {
-        listState.layoutInfo.visibleItemsInfo.forEach {
-            if (itemHeights[it.index] != it.size) itemHeights[it.index] = it.size
-        }
-    }
-    val progress by remember {
-        derivedStateOf {
-            val idx = listState.firstVisibleItemIndex
-            val before = (0 until idx).sumOf { itemHeights[it] ?: 0 }
-            val scrolled = before + listState.firstVisibleItemScrollOffset
-            val viewportH = listState.layoutInfo.viewportSize.height.toFloat().coerceAtLeast(1f)
-            (scrolled / (viewportH * 1.2f)).coerceIn(0f, 1f)
-        }
-    }
-    return progress
-}
-
-
 @Composable
 fun HomeScreen(
     onItemClick: (UiMediaItem) -> Unit,
@@ -553,10 +510,7 @@ fun HomeScreen(
     val bannerStateKey = Prefs.currentServerKey() + "|" + bannerCandidateIds.joinToString(",")
     var bannerBg by remember(bannerStateKey) { mutableStateOf<Int?>(null) }
     var bannerBgDone by remember(bannerStateKey) { mutableStateOf(false) }
-    // 加载/错误态恒为浅底；先把全局文字状态落到深字，避免沿用详情页的白字状态。
-    androidx.compose.runtime.SideEffect {
-        if (GomeTheme.gradient && (error != null || libs == null)) GomeTheme.updateGradientTextT(1f)
-    }
+    var heroVisible by remember(bannerStateKey) { mutableStateOf(true) }
 
     when {
         error != null -> ErrorBox(error!!, onRetry = { HomeDataCache.retry() })
@@ -574,19 +528,40 @@ fun HomeScreen(
                     (sorted + remaining).distinctBy { it.id }
                 }
             }
-            // 原渐变（538 隔离层/顶部块已撤）：主页背景 = 当前轮播海报主色渐变，
-            // 整页背景 0~0.9 纯顶部色、0.9~1 到下档色；黑白海报用浅灰底
-            val homeGrad = if (GomeTheme.gradient && bannerBgDone) bannerBg?.let { gradientBgColors(Color(it)) } ?: gradientGrayColors() else null
-            val animHomeC1 by androidx.compose.animation.animateColorAsState(homeGrad?.first ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
-            val animHomeC2 by androidx.compose.animation.animateColorAsState(homeGrad?.second ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
+            val bannerItems = bannerCandidateIds.mapNotNull { id ->
+                (latest ?: emptyList()).firstOrNull { it.id == id }
+                    ?: libs?.firstOrNull()?.let { lib -> libItems[lib.id]?.firstOrNull { it.id == id } }
+            }
+            LaunchedEffect(bannerStateKey, bannerItems.isEmpty()) {
+                if (bannerItems.isEmpty()) {
+                    bannerBg = null
+                    bannerBgDone = true
+                    heroVisible = false
+                }
+            }
+            // 安卓底板模型：PosterDark 纯色层整屏盖在页面灰上，alpha 随真实滚动偏移
+            // 在 1200dp 行程内变透；换页停稳瞬时换色，不做 tween。
             val homeListState = listState ?: rememberLazyListState()
-            val homeFade = rememberScrollFadeProgress(homeListState)
-            val homeTextTarget = if (bannerBgDone && bannerBg == null) 1f else if (!homeListState.isScrollInProgress) (if (lightenToGray(animHomeC1, homeFade).luminance() > 0.50f) 1f else 0f) else ((lightenToGray(animHomeC1, homeFade).luminance() - 0.38f) / 0.12f).coerceIn(0f, 1f)
-            val homeTextT by androidx.compose.animation.core.animateFloatAsState(homeTextTarget, androidx.compose.animation.core.tween(250), label = "homeTextT")
-            androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(homeTextT) }
-            val bgHomeC1 = lightenToGray(animHomeC1, homeFade)
-            val bgHomeC2 = lightenToGray(animHomeC2, homeFade)
-            val homeBgModifier = if (GomeTheme.gradient) Modifier.background(Brush.verticalGradient(0.0f to bgHomeC1, 0.9f to bgHomeC1, 1.0f to bgHomeC2)) else Modifier.background(GomeTheme.Bg)
+            val homeScrollAlpha = rememberGradientScrollAlpha(homeListState)
+            val homeDarkColor = if (GomeTheme.gradient && bannerBgDone) bannerBg?.let { Color(it) } else null
+            val homeEffectiveBgState = remember(homeDarkColor, homeScrollAlpha) {
+                derivedStateOf {
+                    homeDarkColor?.let { PosterDark.blend(it, homeScrollAlpha.value) } ?: GomeTheme.Bg
+                }
+            }
+            val homeTextColors by remember(homeDarkColor, homeScrollAlpha) {
+                derivedStateOf {
+                    val dark = homeDarkColor
+                    if (dark == null) GradientTextColors(Color(0xFF1A1A1A), Color(0xFF555555))
+                    else {
+                        // 字色硬切；alpha 量化到 1/64，避免滚动每像素重组整页。
+                        val a = kotlin.math.round(homeScrollAlpha.value * 64f) / 64f
+                        PosterDark.textColorsFor(PosterDark.blend(dark, a))
+                    }
+                }
+            }
+            val homeFadeHeight = if (GomeTheme.gradient) 220.dp else 140.dp
+            val homeContentOverlap = if (bannerItems.isNotEmpty() && heroVisible) homeFadeHeight else 0.dp
             // 预取：只预卡片图(maxWidth=400)提前解码进缓存，滚动不现解。
             // 轮播大图不全预取——12 张全下是启动卡死大头（见 BannerCarousel），
             // 轮播自己只判 800 小图 + 预当前/下一页。urls 作 effect key（结构相等），
@@ -614,18 +589,19 @@ fun HomeScreen(
                     EmbyImageLoader.load(u)
                 }
             }
-            val bannerItems = bannerCandidateIds.mapNotNull { id ->
-                (latest ?: emptyList()).firstOrNull { it.id == id }
-                    ?: libs?.firstOrNull()?.let { lib -> libItems[lib.id]?.firstOrNull { it.id == id } }
-            }
-            LaunchedEffect(bannerStateKey, bannerItems.isEmpty()) {
-                if (bannerItems.isEmpty()) {
-                    bannerBg = null
-                    bannerBgDone = true
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalGradientTextColors provides homeTextColors
+            ) {
+            Box(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
+                if (homeDarkColor != null) {
+                    Box(
+                        Modifier.fillMaxSize().drawBehind {
+                            drawRect(homeDarkColor.copy(alpha = homeScrollAlpha.value))
+                        }
+                    )
                 }
-            }
             LazyColumn(
-            modifier = Modifier.fillMaxSize().then(homeBgModifier),
+            modifier = Modifier.fillMaxSize(),
             contentPadding = PaddingValues(bottom = 110.dp),
             verticalArrangement = Arrangement.spacedBy(0.dp),
             state = homeListState
@@ -635,14 +611,28 @@ fun HomeScreen(
             // 轮播图置顶全宽、直通顶边；顶栏已统一为透明悬浮标题栏（Main.GomeApp 叠加）
             if (bannerItems.isNotEmpty()) {
                 item(key = "home-banner", contentType = "banner") {
-                    Box(modifier = Modifier.fillMaxWidth()) {
-                        BannerCarousel(items = bannerItems, onItemClick = onItemClick, onBannerBgChange = { bannerBg = it; bannerBgDone = true }, gradientTopColor = bgHomeC1)
+                    Box(modifier = Modifier.fillMaxWidth().zIndex(1f)) {
+                        BannerCarousel(
+                            items = bannerItems,
+                            onItemClick = onItemClick,
+                            onBannerBgChange = { bannerBg = it; bannerBgDone = true },
+                            onHeroVisibleChange = { heroVisible = it }
+                        )
                     }
                 }
             }
+            // 内容块（安卓详情优化挂法）：负边距重叠轮播底部，背景顶部是 WaveFade 窗口、
+            // 以下同色纯色延续；分区顺序保持 PC 现状：继续观看→媒体库→各库。
+            item(key = "home-content", contentType = "home-content") {
+                WaveFadeContentBox(
+                    color = homeEffectiveBgState,
+                    fadeHeight = homeContentOverlap,
+                    wave = GomeTheme.gradient,
+                    modifier = Modifier.negativeTopMargin(homeContentOverlap)
+                ) {
+                Column(Modifier.padding(top = homeContentOverlap)) {
             // 继续观看（放媒体库上面）
             if (!resume.isNullOrEmpty()) {
-                item(key = "home-resume", contentType = "resume-row") {
                     Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 36.dp)) {
                         SectionHeader("继续观看", "更多", onAction = onResumeMore)
                         val resumeItems = resume!!
@@ -653,11 +643,9 @@ fun HomeScreen(
                             ResumeCard(resumeItems[idx], onClick = { onItemClick(resumeItems[idx]) })
                         }
                     }
-                }
             }
             // 媒体库横排（对齐 Android：tvLibTitle + rvLibs）
             if (orderedLibs.isNotEmpty()) {
-                item(key = "home-libs", contentType = "libs-row") {
                     Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
                         SectionHeader("媒体库", "")
                         ArrowScrollRow(
@@ -673,12 +661,10 @@ fun HomeScreen(
                             )
                         }
                     }
-                }
             }
             orderedLibs.forEach { lib ->
                 val items = libItems[lib.id] ?: emptyList()
                 if (items.isNotEmpty()) {
-                    item(key = "home-lib-${lib.id}", contentType = "lib-row") {
                         Column(Modifier.padding(start = 20.dp, end = 20.dp, top = 12.dp)) {
                             SectionHeader(lib.name, "更多", onAction = { onLibraryClick(lib) })
                             ArrowScrollRow(
@@ -688,10 +674,14 @@ fun HomeScreen(
                                 ItemCard(items[idx], onClick = { onItemClick(items[idx]) })
                             }
                         }
-                    }
+                }
+            }
+                }
                 }
             }
         }
+            }
+            }
         }
     }
 }
@@ -812,7 +802,6 @@ fun ResumeListScreen(
     onItemClick: (UiMediaItem) -> Unit,
     onBack: () -> Unit
 ) {
-    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (GomeTheme.Bg.luminance() > 0.50f) 1f else 0f) }
     var items by remember { mutableStateOf<List<UiMediaItem>?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
@@ -885,9 +874,9 @@ fun ResumeListScreen(
 private fun BannerCarousel(
     items: List<UiMediaItem>,
     onItemClick: (UiMediaItem) -> Unit,
-    // 渐变主题：当前页海报主色上报给主页背景；渐变时轮播底边淡出到的目标色
+    // 渐变主题：停稳页的 PosterDark 底板色上报给主页；hero 是否占位供内容块决定重叠
     onBannerBgChange: (Int?) -> Unit = {},
-    gradientTopColor: Color = Color.Transparent
+    onHeroVisibleChange: (Boolean) -> Unit = {}
 ) {
     if (items.isEmpty()) return
     // 轮播只上横图（用户规矩）：Thumb/Backdrop 里有横板海报/横板剧照才上；
@@ -947,25 +936,26 @@ private fun BannerCarousel(
     }
     // pager 状态在提前 return 之前声明，避免条件组合让 remember 槽位错位
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { visibleItems.size })
-    // 渐变主题：当前页变化时取该页海报主色，上报给主页背景
-    // 用 targetPage 而非 currentPage：翻页动画一开始就报目标页主色，
-    // 等 currentPage 过半才报的话背景比海报慢半拍；主色已预取时同步命中不走异步
-    androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, visibleItems) {
-        val item = visibleItems.getOrNull(pagerState.targetPage)
-        val urls = if (item == null) emptyList() else listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
-        val cached = EmbyImageLoader.cachedFirstBg(urls, landscapeOnly = true)
-        if (cached != null || urls.isEmpty()) {
-            if (urls.isNotEmpty()) onBannerBgChange(cached?.takeIf { it != 0 })
-        } else {
-            onBannerBgChange(EmbyImageLoader.firstBg(urls, landscapeOnly = true))
+    // 安卓换色时机：滑动途中保持上一张底板色，停稳到新页才瞬时换色。
+    androidx.compose.runtime.LaunchedEffect(pagerState, visibleItems) {
+        androidx.compose.runtime.snapshotFlow { pagerState.settledPage }.collect { page ->
+            val item = visibleItems.getOrNull(page) ?: return@collect
+            val urls = listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
+            if (urls.isEmpty()) {
+                onBannerBgChange(null)
+            } else {
+                val cached = EmbyImageLoader.cachedFirstBg(urls, landscapeOnly = true)
+                if (cached != null) onBannerBgChange(cached.takeIf { it != 0 })
+                else onBannerBgChange(EmbyImageLoader.firstBg(urls, landscapeOnly = true))
+            }
         }
-        // 只预下一页的图+主色（firstHue 会把展示图加载进缓存），
-        // 自动翻页 5 秒一页，预一张足够；12 张全预是启动卡死大头，已去掉
+    }
+    // 预取只预目标页下一页的图+底板色，不上报、不提前换色。
+    androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, visibleItems) {
         if (visibleItems.size > 1) {
             val next = visibleItems[(pagerState.targetPage + 1) % visibleItems.size]
             val nextUrls = listOfNotNull(next.thumbUrl, next.backdropUrl).distinct()
             EmbyImageLoader.firstBg(nextUrls, landscapeOnly = true)
-            // 双缓冲：下一页展示大图提前解码进缓存，翻页直接贴图不闪
             nextUrls.firstOrNull()?.let { EmbyImageLoader.load(it) }
         }
     }
@@ -979,8 +969,9 @@ private fun BannerCarousel(
             urls.firstOrNull()?.let { EmbyImageLoader.load(it) }
         }
     }
-    // 候选全部判定不过时显式上报无色，主页落浅灰+深字，不保留旧底板。
+    // hero 占位状态上报主页；候选全部判定不过时显式上报无色，不保留旧底板。
     androidx.compose.runtime.LaunchedEffect(visibleItems.isEmpty(), checking) {
+        onHeroVisibleChange(visibleItems.isNotEmpty() || checking)
         if (visibleItems.isEmpty() && !checking) onBannerBgChange(null)
     }
     // 用户拖动时暂停自动轮播（否则自动滚动与手动滑动打架）
@@ -1037,36 +1028,24 @@ private fun BannerCarousel(
                 // 背景大图：只上横板海报(Thumb) → 横板剧照(Backdrop)，不拿竖版海报兜底；
                 // 能进轮播的条目判定阶段已确认其中一张是横图且已进缓存
                 val bannerUrls = listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
-                EmbyImage(
-                    url = bannerUrls.getOrNull(0),
-                    contentDescription = null,
-                    modifier = Modifier.fillMaxSize(),
-                    contentScale = ContentScale.Crop,
-                    fallbackUrl = bannerUrls.getOrNull(1),
-                    fallbackUrls = bannerUrls.drop(2),
-                    landscapeOnly = true,
-                    keepPrevious = true
-                )
-                // 底部淡出（平滑曲线多档）；目标色在 draw 阶段读 State，
-                // 滚动淡出只重画本层、不重组轮播页
+                // 大图底部按 WaveFade 模板渐隐，露出内容块同色背景；标题在遮罩外。
                 Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .drawBehind {
-                            val target = if (GomeTheme.gradient) gradientTopColor else GomeTheme.Bg
-                            drawRect(
-                                Brush.verticalGradient(
-                                    0.60f to target.copy(alpha = 0f),
-                                    0.70f to target.copy(alpha = 0.10f),
-                                    0.78f to target.copy(alpha = 0.28f),
-                                    0.85f to target.copy(alpha = 0.52f),
-                                    0.91f to target.copy(alpha = 0.76f),
-                                    0.96f to target.copy(alpha = 0.92f),
-                                    1f to target
-                                )
-                            )
-                        }
-                )
+                    Modifier.fillMaxSize().waveBottomMask(
+                        fadeHeight = if (GomeTheme.gradient) 220.dp else 140.dp,
+                        wave = GomeTheme.gradient
+                    )
+                ) {
+                    EmbyImage(
+                        url = bannerUrls.getOrNull(0),
+                        contentDescription = null,
+                        modifier = Modifier.fillMaxSize(),
+                        contentScale = ContentScale.Crop,
+                        fallbackUrl = bannerUrls.getOrNull(1),
+                        fallbackUrls = bannerUrls.drop(2),
+                        landscapeOnly = true,
+                        keepPrevious = true
+                    )
+                }
                 // 剧名/评分/年份/类型/简介（左下角一列，左对齐）
                 Column(
                     modifier = Modifier
@@ -1325,7 +1304,6 @@ fun LibraryScreen(
     }
 
     // 顶栏已统一为透明悬浮标题栏（Main.GomeApp 叠加）：库名居中、排序/返回在标题栏
-    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (GomeTheme.Bg.luminance() > 0.50f) 1f else 0f) } // 按底色深浅自适应，不定死
     Column(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
         if (libItems == null) {
             LoadingBox(Modifier.weight(1f))
@@ -1752,7 +1730,7 @@ private fun ServerCardsGrid(
                 .size(60.dp)
                 .clip(androidx.compose.foundation.shape.CircleShape)
                 // 渐变深色态 Accent 为白色，白底白字看不见（同 408 重试按钮），改原版蓝底
-                .background(if (GomeTheme.gradient && !GomeTheme.gradientLight) Color(0xFF2F6FED) else GomeTheme.Accent)
+                .background(GomeTheme.Accent)
                 // 按下即触发，同设置页添加按钮，首点不被吞
                 .pressClick { showAddDialog = true },
             contentAlignment = Alignment.Center
@@ -2963,7 +2941,6 @@ private fun ServerField(label: String, value: String, isPassword: Boolean = fals
 /** 搜索（对齐 Android activity_search.xml：白底，药丸+圆角搜索框） */
 @Composable
 fun SearchScreen(onItemClick: (UiMediaItem) -> Unit) {
-    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (GomeTheme.Bg.luminance() > 0.50f) 1f else 0f) }
     var query by remember { mutableStateOf("") }
     var results by remember { mutableStateOf<List<UiMediaItem>?>(null) }
     var searching by remember { mutableStateOf(false) }
@@ -3168,7 +3145,6 @@ fun SearchScreen(onItemClick: (UiMediaItem) -> Unit) {
 /** 收藏页：左右两张等大卡片，左边收藏（5列），右边搜索（3列） */
 @Composable
 fun FavoritesScreen(onItemClick: (UiMediaItem) -> Unit) {
-    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(if (GomeTheme.Bg.luminance() > 0.50f) 1f else 0f) }
     var items by remember { mutableStateOf<List<UiMediaItem>?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
 
@@ -3346,11 +3322,7 @@ fun SettingsScreen(
     compact: Boolean = false,
     onClose: () -> Unit = {}
 ) {
-    // compact 是叠在主页/详情之上的浮层，不能改底下页面的全局文字状态；
-    // 只有全屏设置页才按自身浅底落深字。
-    androidx.compose.runtime.SideEffect {
-        if (!compact && GomeTheme.gradient) GomeTheme.updateGradientTextT(1f)
-    }
+    // compact 设置浮层与全屏设置都用默认浅底深字，不继承底下主页/详情的渐变字色。
     val prefs = com.muse.gomepc.emby.Prefs
     // 弹窗状态
     var showDecodeDialog by remember { mutableStateOf(false) }
@@ -4957,21 +4929,30 @@ fun DetailScreen(
             headerBgDone = true
         }
     }
-    // 海报没取到色（黑白海报）时用浅灰底，不再瞎给一个颜色
-    val detailGrad = if (GomeTheme.gradient && headerBgDone) headerBg?.let { gradientBgColors(Color(it)) } ?: gradientGrayColors() else null
     // 相册：剧照（Backdrop 各张）+ 竖版海报，按原宽高横排；
     // 只显示加载成功的，没有的直接不出现；同一张图（内容相同）只显示一次
     var albumBitmaps by remember(itemId) { mutableStateOf<List<Pair<String, ImageBitmap>>>(emptyList()) }
-    val animDetailC1 by androidx.compose.animation.animateColorAsState(detailGrad?.first ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
-    val animDetailC2 by androidx.compose.animation.animateColorAsState(detailGrad?.second ?: GomeTheme.Bg, animationSpec = androidx.compose.animation.core.tween(200))
-    // 滚出第一屏后背景从海报色淡到原版浅底（第一屏内不变）；文字随背景深浅自动切换
+    // 安卓底板模型：PosterDark 纯色层整屏盖在页面灰上，alpha 随真实滚动偏移
+    // 在 1200dp 行程内变透；字色按有效底色硬切，页面局部下发。
     val detailListState = rememberLazyListState()
-    val detailFade = rememberScrollFadeProgress(detailListState)
-    val detailTextTarget = if (headerBgDone && headerBg == null) 1f else if (!detailListState.isScrollInProgress) (if (lightenToGray(animDetailC1, detailFade).luminance() > 0.50f) 1f else 0f) else ((lightenToGray(animDetailC1, detailFade).luminance() - 0.38f) / 0.12f).coerceIn(0f, 1f)
-    val detailTextT by androidx.compose.animation.core.animateFloatAsState(detailTextTarget, androidx.compose.animation.core.tween(250), label = "detailTextT")
-    androidx.compose.runtime.SideEffect { if (GomeTheme.gradient) GomeTheme.updateGradientTextT(detailTextT) }
-    val bgDetailC1 = lightenToGray(animDetailC1, detailFade)
-    val bgDetailC2 = lightenToGray(animDetailC2, detailFade)
+    val detailScrollAlpha = rememberGradientScrollAlpha(detailListState)
+    val detailDarkColor = if (GomeTheme.gradient && headerBgDone) headerBg?.let { Color(it) } else null
+    val detailEffectiveBgState = remember(detailDarkColor, detailScrollAlpha) {
+        derivedStateOf {
+            detailDarkColor?.let { PosterDark.blend(it, detailScrollAlpha.value) } ?: GomeTheme.Bg
+        }
+    }
+    val detailTextColors by remember(detailDarkColor, detailScrollAlpha) {
+        derivedStateOf {
+            val dark = detailDarkColor
+            if (dark == null) GradientTextColors(Color(0xFF1A1A1A), Color(0xFF555555))
+            else {
+                val a = kotlin.math.round(detailScrollAlpha.value * 64f) / 64f
+                PosterDark.textColorsFor(PosterDark.blend(dark, a))
+            }
+        }
+    }
+    val detailFadeHeight = if (GomeTheme.gradient) 220.dp else 140.dp
     // 选中的剧集索引（点击选集只选中加框，不进播放器；点播放按钮才进）
     var selectedEpIndex by remember(itemId) { mutableStateOf(0) }
     // 自动选中只做一次：首次进详情页时选中带进度的那集；切季/刷新时不再自动重选，避免覆盖用户选择
@@ -5092,26 +5073,38 @@ fun DetailScreen(
                 seasonLoading = false
             }
 
-            Box(
-                Modifier.fillMaxSize().then(
-                    if (GomeTheme.gradient) Modifier.background(Brush.verticalGradient(0.0f to bgDetailC1, 0.9f to bgDetailC1, 1.0f to bgDetailC2)) else Modifier.background(GomeTheme.Bg)
-                )
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalGradientTextColors provides detailTextColors
             ) {
+            Box(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
+                if (detailDarkColor != null) {
+                    Box(
+                        Modifier.fillMaxSize().drawBehind {
+                            drawRect(detailDarkColor.copy(alpha = detailScrollAlpha.value))
+                        }
+                    )
+                }
                 LazyColumn(
                     Modifier.fillMaxSize(),
                     state = detailListState,
                     contentPadding = PaddingValues(bottom = 110.dp)
                 ) {
-                    // 海报头 640dp（1:1 安卓：标题/5圆按钮/播放/简介叠在海报上）
-                    item {
+                    // 海报头保持 PC 现状 640dp（James 决定 D4 不动）
+                    item(key = "detail-header", contentType = "detail-header") {
                         androidx.compose.foundation.layout.BoxWithConstraints(
-                                Modifier.fillMaxWidth().layout { measurable, constraints ->
+                                Modifier.fillMaxWidth().zIndex(1f).layout { measurable, constraints ->
                                     val posterH = constraints.maxWidth * 9 / 16
                                     val placeable = measurable.measure(constraints.copy(minHeight = posterH, maxHeight = posterH))
                                     layout(constraints.maxWidth, 640.dp.roundToPx()) { placeable.place(0, 0) }
                                 }
                             ) {
                                 val infoLift = (maxWidth * 9f / 16f - 640.dp).coerceAtLeast(0.dp)
+                            Box(
+                                Modifier.fillMaxSize().waveBottomMask(
+                                    fadeHeight = detailFadeHeight,
+                                    wave = GomeTheme.gradient
+                                )
+                            ) {
                             if (it.imageUrl != null) {
                                 // 头图：横板海报(Thumb) → 剧照(Backdrop) → 竖版海报(Primary)
                                 val headerUrls = listOf(
@@ -5135,23 +5128,8 @@ fun DetailScreen(
                                 val (c1, c2) = posterColors(it.hue)
                                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(c1, c2))))
                             }
-                            if (GomeTheme.gradient) {
-                                // 渐变主题：不压暗，海报下部平滑淡化到背景原色（同轮播）
-                                Box(
-                                    Modifier.fillMaxSize().background(
-                                        Brush.verticalGradient(
-                                            0.60f to bgDetailC1.copy(alpha = 0f),
-                                            0.70f to bgDetailC1.copy(alpha = 0.10f),
-                                            0.78f to bgDetailC1.copy(alpha = 0.28f),
-                                            0.85f to bgDetailC1.copy(alpha = 0.52f),
-                                            0.91f to bgDetailC1.copy(alpha = 0.76f),
-                                            0.96f to bgDetailC1.copy(alpha = 0.92f),
-                                            1f to bgDetailC1
-                                        )
-                                    )
-                                )
-                            } else {
-                                // 底部深色渐变（保证白色文字可读，对齐安卓）
+                            if (!GomeTheme.gradient) {
+                                // 原版底部深色渐变（保证白色文字可读）；与大图一起被底部遮罩渐隐到页面灰。
                                 Box(
                                     Modifier.fillMaxSize().background(
                                         Brush.verticalGradient(
@@ -5161,14 +5139,7 @@ fun DetailScreen(
                                         )
                                     )
                                 )
-                                Box(
-                                    Modifier.fillMaxSize().background(
-                                        Brush.verticalGradient(
-                                            0.85f to Color.Transparent,
-                                            1f to bgDetailC1
-                                        )
-                                    )
-                                )
+                            }
                             }
                             // 叠加内容：标题 + 5白圆按钮 + 播放/简介行
                             Column(
@@ -5449,8 +5420,17 @@ fun DetailScreen(
                             }
                         }
                     }
+                    // 内容块（安卓详情优化挂法）：负边距重叠大图底部，背景顶部 WaveFade 窗口、
+                    // 以下同色纯色延续到选集/演员/相册底下，无上下交接分割线。
+                    item(key = "detail-content", contentType = "detail-content") {
+                        WaveFadeContentBox(
+                            color = detailEffectiveBgState,
+                            fadeHeight = detailFadeHeight,
+                            wave = GomeTheme.gradient,
+                            modifier = Modifier.negativeTopMargin(detailFadeHeight)
+                        ) {
+                        Column(Modifier.padding(top = detailFadeHeight)) {
                     // 季选择行
-                    item {
                         if (seasons.size > 1) {
                             Box(modifier = Modifier.fillMaxWidth()) {
                                 Row(
@@ -5493,9 +5473,7 @@ fun DetailScreen(
                                 }
                             }
                         }
-                    }
                     // 集数横滑缩略图
-                    item {
                         if (seasonLoading) {
                             Box(Modifier.fillMaxWidth().height(120.dp), contentAlignment = Alignment.Center) {
                                 CircularProgressIndicator(color = GomeTheme.Accent)
@@ -5523,9 +5501,7 @@ fun DetailScreen(
                                 )
                             }
                         }
-                    }
                     // 演职人员
-                    item {
                         if (it.people.isNotEmpty()) {
                             Text(
                                 "演职人员",
@@ -5568,9 +5544,7 @@ fun DetailScreen(
                                 }
                             }
                         }
-                    }
                     // 相册：剧照 + 竖版海报，按原宽高横排（像手机端“相册”）
-                    item {
                         if (albumBitmaps.isNotEmpty()) {
                             Text(
                                 "相册",
@@ -5596,6 +5570,8 @@ fun DetailScreen(
                                 }
                             }
                             Spacer(Modifier.height(24.dp))
+                        }
+                        }
                         }
                     }
                 }
@@ -5676,6 +5652,7 @@ fun DetailScreen(
                         Text(msg, fontSize = 14.sp, color = Color.White)
                     }
                 }
+            }
             }
         }
     }
