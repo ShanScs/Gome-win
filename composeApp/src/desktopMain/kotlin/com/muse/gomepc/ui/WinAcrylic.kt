@@ -138,10 +138,15 @@ object WinAcrylic {
         // 内容 shape 与窗口边之间留 1px 环带，环带内只有 acrylic 白纱
         // 没有内容高光/描边，角部环带最宽呈白色月牙（James 实机截图）。
         // AWT shape 先设（非 Windows/回退路径靠它），同样内缩 1。
+        // 裁剪半径比内容半径大 2px：严格对齐时内容 shape 抗锯齿边缘的
+        // 半透明像素压在 acrylic 白纱上，四角仍露白色残留（1.0.559
+        // 字幕面板底部两角实机截图）。半径加大使角部弧线内移吃掉环带，
+        // 直边不受影响。
+        val clipRadiusPx = radiusPx + 2
         try {
             window.shape = java.awt.geom.RoundRectangle2D.Float(
                 1f, 1f, (window.width - 2).toFloat(), (window.height - 2).toFloat(),
-                radiusPx * 2f, radiusPx * 2f)
+                clipRadiusPx * 2f, clipRadiusPx * 2f)
         } catch (_: Throwable) { }
         val u = user32 ?: return
         val hwnd = try { Native.getWindowPointer(window) } catch (_: Throwable) { null } ?: return
@@ -152,7 +157,7 @@ object WinAcrylic {
         } catch (_: Throwable) { 1.0 }
         val pw = kotlin.math.round(window.width * scale).toInt()
         val ph = kotlin.math.round(window.height * scale).toInt()
-        val pr = kotlin.math.round(radiusPx * scale).toInt()
+        val pr = kotlin.math.round(clipRadiusPx * scale).toInt()
         // 内缩 1 逻辑像素与内容 shape 对齐（物理像素 inset=scale）
         val inset = kotlin.math.round(scale).toInt().coerceAtLeast(1)
         // rgn 与 dwm 各自独立 try：一条抛错不能拖死另一条（1.0.557 教训）
