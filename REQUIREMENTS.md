@@ -217,3 +217,7 @@
 ### 1.0.557 面板方角与位置未生效修复（2026-12-27，James 实机：2个问题都没解决）
 - [x] 弹幕菜单面板四角仍方角、下沿伸进底部黑边。根因：AWT Window.shape 裁不住 DWM acrylic 整矩形合成；位置只按锚点上移 52，工具栏隐藏/坐标滞后时仍越界。改 WinAcrylic.roundCorners：DWM 窗口圆角偏好 + SetWindowRgn 圆角区域，显示后调用，三面板统一；面板下沿硬钳制到主窗口底边上方 104（控制栏区外）
 - [x] 鼠标在卡片上是箭头时无法点击和滚动，只有变手才行（James 实机）。根因：透明窗口按像素 alpha 命中测试，acrylic 是合成器视觉层不参与命中；面板高光渐变下半 alpha=0、无填充区域点击/滚轮穿透到下层窗口，光标呈下层箭头。改：三面板 paint 全形填 alpha=1，视觉无变化、命中全覆盖
+
+### 1.0.558 面板方角真修复（2026-12-27，James 日志实锤）
+- [x] WinAcrylic roundCorners 失败：CreateRoundRectRgn 挂错 DLL（在 gdi32 不在 user32），JNA 抛错且抛错点在 DWM 圆角代码之前，DWM 那条根本没执行，双保险一条没生效。改 gdi32 绑定、rgn/dwm 独立 try、SetWindowRgn 用 DPI 物理像素、滑入动画后复apply，日志记 rgn/dwm/scale/bounds
+- 面板位置 James 确认已在控制栏上面、没问题，不改下沿位置

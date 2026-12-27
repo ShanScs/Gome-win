@@ -18,7 +18,14 @@ object WinAcrylic {
     private interface User32 : Library {
         fun SetWindowCompositionAttribute(hwnd: Pointer, data: WindowCompositionAttributeData): Boolean
         fun SetWindowRgn(hwnd: Pointer, hrgn: Pointer?, redraw: Boolean): Int
+    }
+
+    // CreateRoundRectRgn 在 gdi32 不在 user32：1.0.557 挂错 DLL，JNA 查找
+    // 函数直接抛错，且抛错点在 DWM 圆角代码之前，DWM 那条根本没执行到，
+    // 双保险一条都没生效（James 日志实锤 roundCorners 失败找不到程序）。
+    private interface Gdi32 : Library {
         fun CreateRoundRectRgn(x1: Int, y1: Int, x2: Int, y2: Int, w: Int, h: Int): Pointer?
+        fun DeleteObject(obj: Pointer): Boolean
     }
 
     private interface Dwmapi : Library {
@@ -58,6 +65,17 @@ object WinAcrylic {
             } else null
         } catch (t: Throwable) {
             DebugLog.d("UI", "WinAcrylic user32 加载失败: ${t.message}")
+            null
+        }
+    }
+
+    private val gdi32: Gdi32? by lazy {
+        try {
+            if (System.getProperty("os.name", "").lowercase().contains("win")) {
+                Native.load("gdi32", Gdi32::class.java)
+            } else null
+        } catch (t: Throwable) {
+            DebugLog.d("UI", "WinAcrylic gdi32 加载失败: ${t.message}")
             null
         }
     }
@@ -103,6 +121,17 @@ object WinAcrylic {
      * DWMWCP_ROUND=2）+ SetWindowRgn 圆角区域双保险，须在窗口显示后调用。
      */
     fun roundCorners(window: java.awt.Window, radiusPx: Int) {
+        applyRoundCorners(window, radiusPx)
+        // 入场滑入动画（240ms）期间窗口在移动，显示后立刻设的区域可能被
+        // 后续 show/resize 重置；动画结束后复apply 一次兜底。
+        try {
+            javax.swing.Timer(360) {
+                if (window.isShowing) applyRoundCorners(window, radiusPx)
+            }.apply { isRepeats = false; start() }
+        } catch (_: Throwable) { }
+    }
+
+    private fun applyRoundCorners(window: java.awt.Window, radiusPx: Int) {
         // AWT shape 先设（非 Windows/回退路径靠它）
         try {
             window.shape = java.awt.geom.RoundRectangle2D.Float(
@@ -110,18 +139,41 @@ object WinAcrylic {
                 radiusPx * 2f, radiusPx * 2f)
         } catch (_: Throwable) { }
         val u = user32 ?: return
+        val hwnd = try { Native.getWindowPointer(window) } catch (_: Throwable) { null } ?: return
+        // SetWindowRgn 坐标是物理像素，AWT 尺寸是逻辑像素，DPI 缩放下
+        // 必须乘 defaultTransform，否则区域比窗口小、裁掉右/下边。
+        val scale = try {
+            window.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0
+        } catch (_: Throwable) { 1.0 }
+        val pw = kotlin.math.round(window.width * scale).toInt()
+        val ph = kotlin.math.round(window.height * scale).toInt()
+        val pr = kotlin.math.round(radiusPx * scale).toInt()
+        // rgn 与 dwm 各自独立 try：一条抛错不能拖死另一条（1.0.557 教训）
+        var rgnOk = false
         try {
-            val hwnd = Native.getWindowPointer(window) ?: return
-            val hrgn = u.CreateRoundRectRgn(0, 0, window.width + 1, window.height + 1, radiusPx * 2, radiusPx * 2)
-            val rgnOk = if (hrgn != null) u.SetWindowRgn(hwnd, hrgn, true) != 0 else false
-            var dwmOk = false
+            val g = gdi32
+            if (g != null) {
+                val hrgn = g.CreateRoundRectRgn(0, 0, pw + 1, ph + 1, pr * 2, pr * 2)
+                if (hrgn != null) {
+                    rgnOk = u.SetWindowRgn(hwnd, hrgn, true) != 0
+                    // SetWindowRgn 成功后区域归系统所有，不能 DeleteObject；
+                    // 失败才自己删。
+                    if (!rgnOk) try { g.DeleteObject(hrgn) } catch (_: Throwable) { }
+                }
+            }
+        } catch (t: Throwable) {
+            DebugLog.d("UI", "WinAcrylic roundCorners rgn 失败: ${t.message}")
+        }
+        var dwmOk = false
+        try {
             dwmapi?.let { d ->
                 val v = com.sun.jna.ptr.IntByReference(2)
                 dwmOk = d.DwmSetWindowAttribute(hwnd, 33, v, 4) == 0
             }
-            DebugLog.d("UI", "WinAcrylic roundCorners rgn=$rgnOk dwm=$dwmOk r=$radiusPx ${window.width}x${window.height}")
         } catch (t: Throwable) {
-            DebugLog.d("UI", "WinAcrylic roundCorners 失败: ${t.message}")
+            DebugLog.d("UI", "WinAcrylic roundCorners dwm 失败: ${t.message}")
         }
+        DebugLog.d("UI", "WinAcrylic roundCorners rgn=$rgnOk dwm=$dwmOk r=$radiusPx scale=$scale " +
+            "bounds=${window.x},${window.y} ${window.width}x${window.height} phys=${pw}x$ph")
     }
 }

@@ -411,3 +411,6 @@
 ## 2026-12-27 面板方角/位置未生效（1.0.557）
 - James 实机 1.0.556 弹幕菜单仍方角、下沿进黑边。AWT shape 对 acrylic 无效，改 DWM 圆角偏好+SetWindowRgn，日志 WinAcrylic roundCorners rgn/dwm 记录生效情况；下沿按主窗口底边-104 硬钳制。版本 1.0.556→1.0.557。
 - 追加命中修复：透明窗口 alpha 命中穿透，三面板 paint 全形 alpha=1 填充，箭头区域点击/滚轮不再穿透。
+
+## 2026-12-27 面板方角真修复（1.0.558）
+- James 日志实锤 roundCorners 失败：CreateRoundRectRgn 在 gdi32，1.0.557 挂 user32 抛错且挡住 DWM 代码。改 gdi32 绑定+独立 try+DPI 物理像素+动画后复apply。面板位置 James 确认没问题，未改。版本 1.0.557→1.0.558。
