@@ -422,3 +422,9 @@
 - James 日志 23:35:17 Freeze：frameStall=3130ms 页面=Home，渲染线程卡 Skia Direct3D flushAndSubmit，主线程/图片均空闲。诱因为 1.0.553 Haze 整屏捕获常挂。恢复弹窗开才捕获+源不活跃不下发 state，胶囊平时 tint 玻璃、弹窗开真模糊。版本 1.0.559→1.0.560。
 - 追加四角残留修复：WinAcrylic 裁剪半径内容半径+2px 吃抗锯齿白边环带。并入 1.0.560。
 - 追加方底修复：DWM 圆角偏好 DONOTROUND→ROUND，合成器裁 acrylic 背景层。并入 1.0.560。
+
+## 2026-12-27 面板四角残留换路线（1.0.561）
+- James 实机 1.0.560 字幕面板底部两角仍白。acrylic 合成器白纱层与内容圆角 shape 之间永远有环带，1.0.558/559/560 三版裁剪微调（gdi32 绑定、内缩对齐、半径+2、DWM 圆角）治不好。
+- 换路线：三面板（PlayerGlassCard/EpisodePanel/FrostedPopup）弃 DWM acrylic，删 WinAcrylic.kt；模糊回 LiveGlass 抓帧自绘（打开前 Robot 抓底 + 打开后每 250ms mpv screenshot-raw 取帧重模糊，原 400ms 提速），模糊底被 paint clip 严格裁在圆角内，四角只有透明区透出视频、无合成器层残留。取舍：模糊 250ms 步进跟随而非合成器实时，换四角一次干净；取帧失败保留上一帧/静态底。
+- 版本 1.0.560→1.0.561。实机复验：字幕/弹幕菜单/选集面板四角无白残留无方底、模糊底随场景变、面板点击滚动正常、播放不掉帧。
+- 追加顶栏胶囊常驻真模糊恢复：James 反馈 1.0.560 后主页顶栏模糊没了。新增 TitleBackdrop：Main 背景层只录顶部 80dp 条带 1/2 降采样进 GraphicsLayer（约整屏 1/16 像素），GlassPill 绘制该层加 BlurEffect 24，常驻跟随滚动；弹窗卡 Haze 仍弹窗开才捕获，不整屏常挂。实机复验：顶栏胶囊滚动时模糊跟随海报、首页滚动/idle 无 Freeze。

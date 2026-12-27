@@ -69,7 +69,6 @@ class FrostedPopup(
         // 统一 M 玻璃：打开前抓弹窗区域画面降采样模糊作底（同 PlayerGlassCard），
         // 抓不到退回半透明底；上盖 #55FFFFFF 白纱 + 顶部高光 + #AAFFFFFF 描边。
         var backdrop: java.awt.image.BufferedImage? = null
-        var acrylic = false
         val content = object : JPanel() {
             init {
                 isOpaque = false
@@ -85,18 +84,16 @@ class FrostedPopup(
                 )
                 val oldClip = g2.clip
                 g2.clip(shape)
-                // 命中测试保险：透明窗口按像素 alpha 命中，acrylic 不参与；
-                // alpha=0 区域点击穿透（箭头处点不动）。全形 alpha=1 填满。
+                // 命中测试保险：透明窗口按像素 alpha 命中，alpha=0 区域
+                // 点击穿透（箭头处点不动）。全形 alpha=1 填满。
                 g2.color = Color(255, 255, 255, 1)
                 g2.fill(shape)
-                if (!acrylic) {
-                    backdrop?.let {
-                        g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
-                        g2.drawImage(it, 0, 0, width, height, null)
-                    }
-                    g2.color = if (backdrop != null) Color(255, 255, 255, 165) else Color(255, 255, 255, 0xD9)
-                    g2.fill(shape)
+                backdrop?.let {
+                    g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
+                    g2.drawImage(it, 0, 0, width, height, null)
                 }
+                g2.color = if (backdrop != null) Color(255, 255, 255, 165) else Color(255, 255, 255, 0xD9)
+                g2.fill(shape)
                 g2.paint = GradientPaint(
                     0f, 0f, Color(255, 255, 255, 153),
                     0f, height * 0.4f, Color(255, 255, 255, 0)
@@ -225,7 +222,7 @@ class FrostedPopup(
         dlg.pack()
         dlg.size = Dimension(width, dlg.height)
         dlg.validate()
-        // 窗口圆角裁剪：acrylic 整矩形模糊不裁形状底部呈方角
+        // 窗口形状与内容 shape 一致，四角无合成器层残留
         try {
             dlg.shape = java.awt.geom.RoundRectangle2D.Float(
                 1f, 1f, (dlg.width - 2).toFloat(), (dlg.height - 2).toFloat(),
@@ -280,11 +277,8 @@ class FrostedPopup(
         Toolkit.getDefaultToolkit().addAWTEventListener(listener, AWTEvent.MOUSE_EVENT_MASK)
         dlg.isVisible = true
         dlg.toFront()
-        // 实时模糊优先 DWM acrylic，失败回退抓帧活模糊
-        acrylic = WinAcrylic.apply(dlg, 0xA5FFFFFF.toInt())
-        WinAcrylic.roundCorners(dlg, CORNER_RADIUS / 2)
-        if (acrylic) content.repaint()
-        liveSession = if (acrylic) null else LiveGlass.start({ dlg.bounds }) { img ->
+        // 模糊走 LiveGlass 抓帧自绘（弃 acrylic，理由见 PlayerGlassCard）
+        liveSession = LiveGlass.start({ dlg.bounds }) { img ->
             if (dialog === dlg && dlg.isVisible) {
                 backdrop = img
                 content.repaint()

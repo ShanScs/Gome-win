@@ -28,9 +28,19 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.PathParser
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.hazeBlur
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -359,9 +369,25 @@ private fun WindowButton(
 
 
 /**
- * 顶栏 M 玻璃胶囊：Haze 真模糊（源为 Main 内容层）+ #55FFFFFF 底 +
+ * 顶栏胶囊专用 backdrop：Main 背景层只把顶部条带（80dp）以 1/2 降采样
+ * 录进 GraphicsLayer（约整屏 1/16 像素），胶囊绘制该层加 BlurEffect。
+ * 不用 Haze 整屏源常挂——整屏离屏捕获是首页 GPU 提交停滞诱因
+ * （1.0.560 改弹窗开才捕获后胶囊模糊没了，James 反馈恢复常驻真模糊）。
+ */
+class TitleBackdrop(val layer: GraphicsLayer) {
+    var version by mutableIntStateOf(0)
+    companion object {
+        const val SCALE = 0.5f
+        const val STRIP_DP = 80f
+    }
+}
+
+val LocalTitleBackdrop = staticCompositionLocalOf<TitleBackdrop?> { null }
+
+/**
+ * 顶栏 M 玻璃胶囊：顶条捕获真模糊 + #55FFFFFF 底 +
  * 顶部高光 #99FFFFFF→#00FFFFFF + #AAFFFFFF 描边，圆角 20 对齐安卓顶栏胶囊。
- * 无 Haze 源时退化为 M 玻璃 tint 半透明底。
+ * 无 backdrop 时退化为 M 玻璃 tint 半透明底。
  */
 @Composable
 private fun GlassPill(
@@ -369,33 +395,45 @@ private fun GlassPill(
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(20.dp)
-    val hazeState = LocalHazeState.current
-    val hazeStyle = remember {
-        HazeBlurStyle {
-            blurRadius(MGlass.BlurRadius)
-            backgroundColor(MGlass.Tint)
-            noiseFactor(0f)
-        }
-    }
+    val backdrop = LocalTitleBackdrop.current
+    var pos by remember { mutableStateOf(Offset.Zero) }
     Box(
         modifier = modifier
+            .onGloballyPositioned { pos = it.positionInRoot() }
             .clip(shape)
-            .then(
-                if (hazeState != null) Modifier.hazeBlur(
-                    input = HazeInput.Sources(hazeState),
-                    style = hazeStyle
-                ) else Modifier
-            )
-            .background(MGlass.Tint)
-            .background(
-                Brush.verticalGradient(
-                    0.0f to MGlass.HighlightTop,
-                    0.4f to MGlass.HighlightBottom,
-                    1.0f to MGlass.HighlightBottom
-                )
-            )
             .border(1.dp, MGlass.Stroke, shape)
     ) {
+        if (backdrop != null) {
+            Box(
+                Modifier.matchParentSize()
+                    .graphicsLayer {
+                        renderEffect = BlurEffect(24f, 24f, TileMode.Clamp)
+                        clip = true
+                        this.shape = shape
+                    }
+                    .drawWithContent {
+                        // 读 version：背景顶条重录后胶囊跟随重绘
+                        backdrop.version
+                        withTransform({
+                            translate(-pos.x, -pos.y)
+                            scale(1f / TitleBackdrop.SCALE, 1f / TitleBackdrop.SCALE, Offset.Zero)
+                        }) {
+                            drawLayer(backdrop.layer)
+                        }
+                    }
+            )
+        }
+        Box(
+            Modifier.matchParentSize()
+                .background(MGlass.Tint)
+                .background(
+                    Brush.verticalGradient(
+                        0.0f to MGlass.HighlightTop,
+                        0.4f to MGlass.HighlightBottom,
+                        1.0f to MGlass.HighlightBottom
+                    )
+                )
+        )
         content()
     }
 }

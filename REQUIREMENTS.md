@@ -229,3 +229,7 @@
 - [x] 首页 23:35:17 卡死超 3130ms：渲染帧停滞、主线程心跳正常，堆栈唯一 RUNNABLE 渲染线程 skiko-dispatcher-to-block-on 卡在 Skia Direct3D flushAndSubmit 原生层，AWT/协程全空闲、图片零加载。根因诱因：1.0.553 起 Haze 整屏离屏捕获源常挂（顶栏胶囊常驻真模糊），每帧整屏捕获+模糊提交 GPU。改：恢复 1.0.553 前策略，Haze 源只在弹窗开时捕获（关后保留 400ms 等滑出动画），源不活跃时不下发 LocalHazeState 免胶囊空跑 hazeBlur；顶栏胶囊平时保留 M 玻璃 tint/高光/描边，弹窗开时真模糊；进播放器先抑制源等 150ms 再切页不变
 - [x] 字幕面板四角仍有白色残留、底部两角明显（James 1.0.559 新截图）：裁剪与内容严格对齐时内容抗锯齿半透明边缘压 acrylic 白纱露白。改裁剪半径比内容半径大 2px，角部弧线内移吃掉环带，直边不动，三面板统一
 - [x] 面板后仍露一层方底（James 1.0.559 日志+截图）：roundCorners rgn=true dwm=true bounds 265x720 phys 530x1440 区域尺寸无误，但 acrylic 合成器背景层不被 SetWindowRgn 裁住，1.0.559 关 DWM 系统圆角（DONOTROUND）后方底全露。改 DWMWCP_ROUND 让 DWM 按圆角裁背景层，SetWindowRgn 半径+2 继续收角
+
+### 1.0.561 面板四角残留换路线（2026-12-27，James 实机 1.0.560 字幕面板底部两角仍白）
+- [x] acrylic 合成器裁剪路线三版失败（1.0.558 gdi32 绑定、1.0.559 内缩对齐、1.0.560 半径+2+DWM 圆角）：合成器白纱层与内容圆角之间永远有环带。换路线弃 acrylic 删 WinAcrylic，三面板模糊回 LiveGlass 抓帧自绘（250ms 取帧），paint clip 严格裁圆角。取舍：250ms 步进跟随换四角干净
+- [x] 追加：主页顶栏模糊恢复常驻真模糊（James 1.0.560 反馈模糊没了）：TitleBackdrop 顶条 80dp 1/2 降采样捕获 + 胶囊 BlurEffect，不整屏捕获防卡死；弹窗卡 Haze 策略不变
