@@ -274,7 +274,7 @@ fun GomeApp(
     var lastOverlayCard by remember { mutableStateOf("settings") }
     // Haze 磨砂：背景层标记为模糊源，卡片 hazeBlur 硬件加速模糊跟随
     val hazeState = remember { HazeState() }
-    // 顶栏胶囊 backdrop：只录顶部条带降采样，不整屏捕获（见 TitleBackdrop）
+    // 顶栏胶囊 backdrop：只录顶部条带，不整屏捕获（见 TitleBackdrop）
     val titleLayer = rememberGraphicsLayer()
     val titleBackdrop = remember(titleLayer) { TitleBackdrop(titleLayer) }
     // 二级弹窗叠卡宿主（真磨砂、靠左、顶栏下方，叠在设置/服务器卡上逐级返回）
@@ -284,7 +284,7 @@ fun GomeApp(
     // Skia Direct3D flushAndSubmit 原生层 3.1s（1.0.559 实机日志 23:35:17，
     // 主线程空闲、图片零加载）。顶栏胶囊平时保留 M 玻璃 tint/高光/描边，
     // 弹窗开时与浮层卡一起真模糊，关闭后保留 400ms 等滑出动画完再摘源。
-    // 顶栏胶囊常驻模糊走 TitleBackdrop 顶条降采样捕获，不靠 Haze 源。
+    // 顶栏胶囊常驻模糊走 TitleBackdrop 顶条捕获，不靠 Haze 源。
     // 进播放器前先抑制源再切页：捕获层与 SwingPanel heavyweight Canvas
     // 同帧创建/销毁叠加时 Compose 渲染会停在主页帧（1.0.554 实机花屏）。
     var hazeLinger by remember { mutableStateOf(false) }
@@ -613,8 +613,9 @@ fun GomeApp(
                 .then(
                     if (screen !is Screen.Player && !hazeSuppressedForPlayer) {
                         Modifier.drawWithContent {
-                            // 只录顶部条带（80dp）1/2 降采样供顶栏胶囊模糊，
-                            // 捕获量约整屏 1/16，不整屏离屏（卡死红线）
+                            // 只录顶部条带（80dp）1:1 供顶栏胶囊模糊（降采样 scale
+                            // 变换会让右侧胶囊模糊滤镜偏移失效，见 TitleBackdrop），
+                            // 捕获量约整屏 1/9，不整屏离屏（卡死红线）
                             val stripPx = TitleBackdrop.STRIP_DP.dp.toPx()
                             val scale = TitleBackdrop.SCALE
                             titleLayer.record(

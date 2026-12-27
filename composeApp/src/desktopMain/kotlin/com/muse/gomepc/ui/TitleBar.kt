@@ -369,15 +369,19 @@ private fun WindowButton(
 
 
 /**
- * 顶栏胶囊专用 backdrop：Main 背景层只把顶部条带（80dp）以 1/2 降采样
- * 录进 GraphicsLayer（约整屏 1/16 像素），胶囊绘制该层加 BlurEffect。
+ * 顶栏胶囊专用 backdrop：Main 背景层只把顶部条带（80dp）1:1
+ * 录进 GraphicsLayer（约整屏 1/9 像素），胶囊绘制该层加 BlurEffect。
+ * 条带必须 1:1：1.0.561 用 1/2 降采样、胶囊 scale(2) 放大绘制，
+ * Skia 模糊滤镜在 scale 变换下边界偏移随胶囊 x 增大而漂移——左侧
+ * 胶囊模糊正常、右侧胶囊模糊失效呈锐利错位（James 实机截图，
+ * 离屏复现三胶囊验证 scale=1 后左右都对齐模糊）。
  * 不用 Haze 整屏源常挂——整屏离屏捕获是首页 GPU 提交停滞诱因
  * （1.0.560 改弹窗开才捕获后胶囊模糊没了，James 反馈恢复常驻真模糊）。
  */
 class TitleBackdrop(val layer: GraphicsLayer) {
     var version by mutableIntStateOf(0)
     companion object {
-        const val SCALE = 0.5f
+        const val SCALE = 1f
         const val STRIP_DP = 80f
     }
 }

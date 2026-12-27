@@ -233,8 +233,9 @@ object PlayerGlassCard {
         // 只按锚点上移 52 不够：工具栏自动隐藏/锚点坐标滞后时面板仍伸进黑边（1.0.556 实机）
         targetY = targetY.coerceAtMost(ownerLoc.y + topOwner.height - 104 - cardH)
             .coerceAtLeast(ownerLoc.y + 8)
-        // 打开前抓卡片区域画面做模糊底，打开后 LiveGlass 周期取帧更新
+        // 打开前抓卡片区域画面做模糊底（acrylic 成功则不用，抓帧只作回退）
         var backdrop = captureBlur(Rectangle(targetX, targetY, cardW, cardH))
+        var acrylic = false
 
         // owner 挂最顶层主窗口（旧写法 owner as? Frame 在 owner 是工具栏
         // JWindow 时铸空 + alwaysOnTop，面板成全局置顶，切应用盖住其他窗口）
@@ -247,21 +248,27 @@ object PlayerGlassCard {
             override fun paintComponent(g: Graphics) {
                 val g2 = g as Graphics2D
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                // 内容全覆盖不留环带：shape 贴窗口边，与 BlurBehind 圆角区域
+                // 同半径同范围，四角无合成器层残留
                 val shape = java.awt.geom.RoundRectangle2D.Float(
-                    1f, 1f, (width - 2).toFloat(), (height - 2).toFloat(), 32f, 32f
+                    0f, 0f, width.toFloat(), height.toFloat(), 32f, 32f
                 )
                 val oldClip = g2.clip
                 g2.clip(shape)
-                // 命中测试保险：透明窗口按像素 alpha 命中，高光渐变下半
-                // alpha=0 区域点击/滚轮会穿透（箭头处点不动，James 实机）。
+                // 命中测试保险：透明窗口按像素 alpha 命中，acrylic 是合成器
+                // 视觉层不参与命中；高光渐变下半 alpha=0 的区域点击/滚轮
+                // 会穿透到下层窗口（光标箭头处点不动、变手处才行，James 实机）。
                 // 全形填 alpha=1，视觉无变化，命中全覆盖。
                 g2.color = Color(255, 255, 255, 1)
                 g2.fill(shape)
-                if (backdrop != null) {
+                if (!acrylic && backdrop != null) {
                     g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
                     g2.drawImage(backdrop, 0, 0, width, height, null)
                 }
-                // tint 白纱 165：与主页 Haze 设置卡观感对齐（James 两图对比）。
+                // tint
+                // 白纱 165：与主页 Haze 设置卡观感对齐（James 两图对比：播放器面板更透、人影可辨；
+                // 主页海报糊到不可辨）。参数等效说法不算数，以观感为准更糊+更实。
+                // BlurBehind 只模糊无白纱，白纱本地全覆盖绘制
                 g2.color = if (dark) Color(24, 30, 38, 185) else Color(255, 255, 255, 165)
                 g2.fill(shape)
                 // 顶部高光
@@ -312,10 +319,10 @@ object PlayerGlassCard {
         root.add(scroll, BorderLayout.CENTER)
         dlg.contentPane = root
         dlg.setSize(cardW, cardH)
-        // 窗口形状与内容 shape 一致：四角透明区透出视频，无合成器层残留
+        // 窗口圆角裁剪：acrylic 是系统合成整矩形模糊，不裁窗口形状底部呈方角
         try {
             dlg.shape = java.awt.geom.RoundRectangle2D.Float(
-                1f, 1f, (cardW - 2).toFloat(), (cardH - 2).toFloat(), 32f, 32f)
+                0f, 0f, cardW.toFloat(), cardH.toFloat(), 32f, 32f)
         } catch (_: Exception) { }
 
         // Esc 关闭
@@ -348,10 +355,12 @@ object PlayerGlassCard {
         dlg.setLocation(startX, startY)
         dlg.isVisible = true
         dlg.toFront()
-        // 模糊走 LiveGlass 抓帧自绘（1.0.561 弃 DWM acrylic：合成器白纱层
-        // 与内容圆角之间永远有环带，四角白色残留三版裁剪微调治不好；
-        // 自绘模糊底被 paint clip 严格裁在圆角内，一次干净）
-        liveSession = LiveGlass.start({ dlg.bounds }) { img ->
+        // 实时模糊优先：DWM acrylic 模糊面板背后的视频（系统合成、零抓帧）；
+        // 失败回退 LiveGlass 抓帧活模糊
+        acrylic = WinAcrylic.apply(dlg, if (dark) 0xB9181E26.toInt() else 0xA5FFFFFF.toInt(), 16)
+        WinAcrylic.roundCorners(dlg, 16)
+        if (acrylic) root.repaint()
+        liveSession = if (acrylic) null else LiveGlass.start({ dlg.bounds }) { img ->
             if (dialog === dlg && dlg.isVisible) {
                 backdrop = img
                 root.repaint()
@@ -482,7 +491,7 @@ object PlayerGlassCard {
 }
 
 /**
- * 播放器玻璃面板活模糊：面板打开期间每 250ms 从 mpv screenshot-raw 取视频帧，
+ * 播放器玻璃面板活模糊：面板打开期间每 400ms 从 mpv screenshot-raw 取视频帧，
  * 按面板屏幕坐标裁区域、降采样到 1/4 重模糊，模糊底跟随视频画面。
  * 面板盖住区域后 Robot 抓到的是面板自己，故必须从 mpv 拿帧。
  * - 取帧+模糊在单后台线程（fixedDelay，上一帧没完不叠加），不堵 UI/播放
@@ -588,7 +597,7 @@ object LiveGlass {
             } catch (_: Exception) {
                 // 取帧偶发失败：保留上一帧，下个周期再试
             }
-        }, 120, 250, java.util.concurrent.TimeUnit.MILLISECONDS)
+        }, 120, 400, java.util.concurrent.TimeUnit.MILLISECONDS)
         return session
     }
 

@@ -428,3 +428,8 @@
 - 换路线：三面板（PlayerGlassCard/EpisodePanel/FrostedPopup）弃 DWM acrylic，删 WinAcrylic.kt；模糊回 LiveGlass 抓帧自绘（打开前 Robot 抓底 + 打开后每 250ms mpv screenshot-raw 取帧重模糊，原 400ms 提速），模糊底被 paint clip 严格裁在圆角内，四角只有透明区透出视频、无合成器层残留。取舍：模糊 250ms 步进跟随而非合成器实时，换四角一次干净；取帧失败保留上一帧/静态底。
 - 版本 1.0.560→1.0.561。实机复验：字幕/弹幕菜单/选集面板四角无白残留无方底、模糊底随场景变、面板点击滚动正常、播放不掉帧。
 - 追加顶栏胶囊常驻真模糊恢复：James 反馈 1.0.560 后主页顶栏模糊没了。新增 TitleBackdrop：Main 背景层只录顶部 80dp 条带 1/2 降采样进 GraphicsLayer（约整屏 1/16 像素），GlassPill 绘制该层加 BlurEffect 24，常驻跟随滚动；弹窗卡 Haze 仍弹窗开才捕获，不整屏常挂。实机复验：顶栏胶囊滚动时模糊跟随海报、首页滚动/idle 无 Freeze。
+
+## 2026-12-28 面板实时模糊恢复 + 右侧胶囊错位修复（1.0.562）
+- James 否决 250ms 步进取舍：实时与四角都要。恢复合成器实时模糊，路线改 DwmEnableBlurBehindWindow 圆角区域（hRgnBlur=内容半径）替代 acrylic 整矩形白纱层；内容 shape 贴边全覆盖、白纱本地绘制，三面板统一，失败回退 LiveGlass。
+- 顶栏右侧胶囊模糊错位：顶条 backdrop 1/2 降采样 + 胶囊 scale(2) 使 Skia 模糊滤镜边界随 x 漂移，右侧失效。离屏三胶囊复现验证后条带改 1:1 录制（约整屏 1/9），左右胶囊模糊都对齐。
+- 版本 1.0.561→1.0.562。实机复验：面板模糊实时跟随视频且四角无白残留（日志 WinAcrylic blurBehind ok=true）、顶栏左右胶囊模糊都与下方海报对齐、首页无 Freeze。
