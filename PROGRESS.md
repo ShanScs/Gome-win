@@ -417,3 +417,6 @@
 
 ## 2026-12-27 面板四角白月牙（1.0.559）
 - James 截图弹幕菜单四角白色月牙，日志 rgn=true dwm=true r=16 scale=2.0。内容 shape 内缩 1px 半径 16，裁剪贴外沿留 acrylic-only 环带；DWM 系统圆角约 8 与内容两套叠加。改 WinAcrylic：区域内缩 1 逻辑像素对齐内容、DWMWCP_DONOTROUND 关系统圆角、三面板 dlg.shape 内缩。版本 1.0.558→1.0.559。
+
+## 2026-12-27 首页卡死（1.0.560）
+- James 日志 23:35:17 Freeze：frameStall=3130ms 页面=Home，渲染线程卡 Skia Direct3D flushAndSubmit，主线程/图片均空闲。诱因为 1.0.553 Haze 整屏捕获常挂。恢复弹窗开才捕获+源不活跃不下发 state，胶囊平时 tint 玻璃、弹窗开真模糊。版本 1.0.559→1.0.560。

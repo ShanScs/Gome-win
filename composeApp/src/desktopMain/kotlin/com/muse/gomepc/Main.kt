@@ -271,11 +271,21 @@ fun GomeApp(
     val hazeState = remember { HazeState() }
     // 二级弹窗叠卡宿主（真磨砂、靠左、顶栏下方，叠在设置/服务器卡上逐级返回）
     val glassDialogHost = remember { GlassDialogHostState() }
-    // Haze 源：主界面常挂（顶栏胶囊与浮层卡统一真毛玻璃，对齐安卓导航层常驻模糊）。
-    // 但进播放器前必须先摘源再切页：整屏离屏捕获层与 SwingPanel heavyweight
-    // Canvas 同帧创建/销毁叠加时 Compose 渲染会停在主页帧（花屏），
-    // AWT 工具栏独立窗口照常更新、mpv 照播，主页整层透在播放器上（1.0.554 实机）。
-    var hazeActive by remember { mutableStateOf(true) }
+    // Haze 源只在弹窗开时捕获（恢复 1.0.553 之前策略）：整屏离屏捕获常挂
+    // 是 GPU 提交停滞诱因——1.0.553 改常挂后首页 idle/滚动后渲染线程卡在
+    // Skia Direct3D flushAndSubmit 原生层 3.1s（1.0.559 实机日志 23:35:17，
+    // 主线程空闲、图片零加载）。顶栏胶囊平时保留 M 玻璃 tint/高光/描边，
+    // 弹窗开时与浮层卡一起真模糊。关闭后保留 400ms 等滑出动画完再摘源。
+    // 进播放器前先抑制源再切页：捕获层与 SwingPanel heavyweight Canvas
+    // 同帧创建/销毁叠加时 Compose 渲染会停在主页帧（1.0.554 实机花屏）。
+    var hazeLinger by remember { mutableStateOf(false) }
+    var hazeSuppressedForPlayer by remember { mutableStateOf(false) }
+    val anyPopupOpen = overlayCard != null || glassDialogHost.hasOpen
+    androidx.compose.runtime.LaunchedEffect(anyPopupOpen) {
+        if (anyPopupOpen) hazeLinger = true
+        else { kotlinx.coroutines.delay(400); hazeLinger = false }
+    }
+    val hazeActive = (anyPopupOpen || hazeLinger) && !hazeSuppressedForPlayer && screen !is Screen.Player
     fun openCard(card: String) {
         glassDialogHost.clearAll()
         overlayCard = if (overlayCard == card) null else card
@@ -516,7 +526,7 @@ fun GomeApp(
                             com.muse.gomepc.player.DebugLog.d("UI", "点播进播放器: startPositionSec=$posSec")
                             // 先摘 Haze 源等一帧再切播放页，防离屏捕获层与
                             // SwingPanel 同帧叠加把 Compose 渲染停在主页帧
-                            hazeActive = false
+                            hazeSuppressedForPlayer = true
                             kotlinx.coroutines.delay(150)
                             screen = Screen.Player(
                                 itemId = seriesId,
@@ -577,12 +587,13 @@ fun GomeApp(
     // 导航切页时关掉残留叠卡（详情弹窗开着点返回等）
     androidx.compose.runtime.LaunchedEffect(screen) {
         glassDialogHost.clearAll()
-        // 回主界面恢复 Haze 源（顶栏胶囊/浮层卡真毛玻璃）
-        if (screen !is Screen.Player) hazeActive = true
+        // 回主界面解除播放抑制（Haze 源仍只在弹窗开时捕获）
+        if (screen !is Screen.Player) hazeSuppressedForPlayer = false
     }
     BoxWithConstraints(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
         androidx.compose.runtime.CompositionLocalProvider(
-            LocalHazeState provides hazeState,
+            // 源不活跃时不下发 state：胶囊/卡片不空跑 hazeBlur 渲染效应
+            LocalHazeState provides if (hazeActive) hazeState else null,
             LocalGlassDialogHost provides glassDialogHost
         ) {
         // 背景层：Haze 模糊源

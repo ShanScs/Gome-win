@@ -224,3 +224,6 @@
 
 ### 1.0.559 面板四角白月牙修复（2026-12-27，James 实机截图）
 - [x] 面板四角圆了但角上白色月牙。根因：内容 shape 内缩 1 逻辑像素、半径 16（FrostedPopup 8），窗口裁剪区域贴窗口外沿，环带内只有 acrylic 白纱无内容，角部最宽呈月牙；DWM 系统圆角半径约 8 与内容 16 两套裁剪叠加。改：裁剪区域内缩 1 与内容 shape 严格对齐（物理像素乘 DPI），DWM 圆角偏好关掉（DONOTROUND）只靠 SetWindowRgn 一套，三面板 dlg.shape 同步内缩。面板位置不动
+
+### 1.0.560 首页卡死修复（2026-12-27，James 日志 gome-debug-fa4180d8）
+- [x] 首页 23:35:17 卡死超 3130ms：渲染帧停滞、主线程心跳正常，堆栈唯一 RUNNABLE 渲染线程 skiko-dispatcher-to-block-on 卡在 Skia Direct3D flushAndSubmit 原生层，AWT/协程全空闲、图片零加载。根因诱因：1.0.553 起 Haze 整屏离屏捕获源常挂（顶栏胶囊常驻真模糊），每帧整屏捕获+模糊提交 GPU。改：恢复 1.0.553 前策略，Haze 源只在弹窗开时捕获（关后保留 400ms 等滑出动画），源不活跃时不下发 LocalHazeState 免胶囊空跑 hazeBlur；顶栏胶囊平时保留 M 玻璃 tint/高光/描边，弹窗开时真模糊；进播放器先抑制源等 150ms 再切页不变
