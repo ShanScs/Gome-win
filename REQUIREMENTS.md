@@ -272,3 +272,6 @@
 - [x] 3 外挂字幕：详情字幕弹窗读 IsExternal/Codec 标外挂，三字段 subtitleExternal/Index/Codec 贯通 PlaybackSelection/Screen.Player/PlayerScreen；YambyClient.downloadSubtitleBytes 1MB 上限抛错；fileLoaded 后下载 BOM 转 UTF-8 写临时文件 sub-add select 置手动标志，失败提示回落默认简中，代际校验，切集/切版本不带
 - [x] 4 跳过片头片尾：YambyClient.getIntroRange 拉 Chapters 首个 intro 章节，区间内出跳过片头按钮 seek 章末不自动；手动片头 fileLoaded 后自动 seek 一次；手动片尾 remain<manualOutro+5 起 5 秒倒计时提前；最后一集退出播放器倒计时标已看退出；标记按钮前后 3 分钟出现，电影不出现，0 秒拒绝提示；门控 fileLoaded、seek 重置倒计时、切版本期间暂停判定、集列表未到不立倒计时
 - [x] 追加：音量条拖动无效修复（刻度不一致：拖动回写 0-1、同步再除 100 刷回近 0；且只松手写音量。改全程 0-100、按下/拖动/松手实时写 mpv volume、拖动中同步不回写）
+- [x] 1.0.569 恢复控制栏自动隐藏原功能（James 纠正：让删的是 Muse 后加代码，不是整个功能；1.0.567 误删 1.0.543 原有 3 秒计时隐藏+失焦隐藏）。恢复 PlayerScreen 3 秒无交互自动隐藏（566 前原样，无面板暂停分支）、ToolbarWindowManager 失焦隐藏；只删 Muse 后加的 1.0.566 面板暂停与三面板 isOpen（已删不恢复）。面板打开时控制栏行为回原源码状态。双层旧控制栏删除、播放连续性保留。
+- [x] 1.0.569 追加：片尾标记按钮不出现修复（James 1.0.568 截图剩余 1:11 无按钮）。显示条件本身对（!isMovie && 剩余<180），根因是按钮为 Compose 轻量覆盖层，被 heavyweight 视频 Canvas 压住。跳过片头/设片头/设片尾/下一集倒计时/提示五件改 AWT JWindow 悬浮 Canvas 上方，位置文案点击逻辑同原版。
+- [x] 1.0.569 追加：切集 Canvas 未就绪修复（James 1.0.568 切第15集初始化失败，日志 Canvas 已创建 0x0）。根因：videoUrl 兜底只等 500ms 就报 initError，报错后 VideoCanvasArea 移除、Canvas 永不再创建；新 Canvas 0x0 创建后单次 invokeLater 漏通知。改兜底最长等 10s 轮询可用即初始化，Canvas 就绪通知改 250ms 周期复查至成功（15s 停）。

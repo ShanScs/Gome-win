@@ -120,6 +120,19 @@ private fun defaultHwdec(): String =
  * 视频渲染区独立组件：与工具栏显隐状态隔离，避免 controlsVisible 变化时触发重构
  * 导致 SwingPanel 重建、HWND 被 Windows DWM 拉到顶层压死 Compose 轻量级 UI。
  */
+/**
+ * 播放器悬浮按钮（跳过片头/设片头/设片尾/下一集倒计时/提示）。
+ * Compose 轻量覆盖层会被 heavyweight 视频 Canvas 压住（1.0.568 实机剩余 1:11
+ * 片尾标记按钮不出现），改 AWT JWindow 悬浮在 Canvas 上方，位置/文案同原 Compose 版。
+ */
+private data class OverlayBtn(
+    val text: String,
+    val bottomEnd: Boolean,
+    val bottomOffset: Int,
+    val center: Boolean = false,
+    val action: (() -> Unit)? = null,
+)
+
 @Composable
 private fun VideoCanvasArea(
     episodeId: String,
@@ -174,6 +187,16 @@ private fun VideoCanvasArea(
                     try { canvas.parent?.validate() } catch (_: Throwable) { }
                     tryNotify()
                 }
+                // 切集时新 Canvas 可能先以 0x0 创建、布局后才有尺寸，单次 invokeLater
+                // 太早会漏通知（1.0.568 切第15集 Canvas 未就绪）。周期复查直到通知成功，
+                // Canvas 被移除（parent 为空且已通知过/超时 15s）停表。
+                val notifyTimer = javax.swing.Timer(250) { e ->
+                    try { canvas.parent?.validate() } catch (_: Throwable) { }
+                    tryNotify()
+                    if (hasNotified) (e.source as javax.swing.Timer).stop()
+                }
+                notifyTimer.start()
+                javax.swing.Timer(15000) { notifyTimer.stop() }.apply { isRepeats = false; start() }
                 val playerMouseListener = object : java.awt.event.MouseAdapter() {
                     private fun wakeUpControls() {
                         lastInteraction.set(System.currentTimeMillis())
@@ -570,8 +593,22 @@ fun PlayerScreen(
     // 线程安全的可见性（供 Swing EDT 的工具栏 Timer 读取，避免 Compose State 跨线程读不到更新）
     // 用 remember 持有 AtomicBoolean，避免重组时重置
     val toolbarVisibleFlag = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
-    // 最后交互时间戳（鼠标活动记录；控制栏自动隐藏已按 James 要求删除，常显）
+    // 最后交互时间戳，每次鼠标动刷新，3秒无交互自动隐藏
     val lastInteraction = remember { java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis()) }
+    // 显示后3秒自动隐藏（时间戳方式，每次交互重置）
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(100)
+            val visible = controlsVisibleState.value
+            toolbarVisibleFlag.set(visible)
+            if (visible && !dragging) {
+                if (System.currentTimeMillis() - lastInteraction.get() > 3000) {
+                    com.muse.gomepc.player.DebugLog.d("UI", "controlsVisible 自动隐藏")
+                    controlsVisibleState.value = false
+                }
+            }
+        }
+    }
     // 兼容旧日志：controlsVisible变化时打日志
     LaunchedEffect(controlsVisible) {
         com.muse.gomepc.player.DebugLog.d("UI", "controlsVisible 变化: $controlsVisible")
@@ -633,6 +670,83 @@ fun PlayerScreen(
         java.util.concurrent.atomic.AtomicReference<com.muse.gomepc.danmaku.GpuDanmakuRenderer?>(null)
     }
     val canvasRootRef = remember { java.util.concurrent.atomic.AtomicReference<javax.swing.JFrame?>(null) }
+    // 悬浮按钮 AWT 窗口：Compose 覆盖层被 Canvas 压住，按钮改 JWindow 悬浮
+    val overlayBtnsRef = remember { java.util.concurrent.atomic.AtomicReference<List<OverlayBtn>>(emptyList()) }
+    val overlayWindowRef = remember { java.util.concurrent.atomic.AtomicReference<javax.swing.JWindow?>(null) }
+    val overlaySigRef = remember { java.util.concurrent.atomic.AtomicReference("") }
+    LaunchedEffect(Unit) {
+        while (true) {
+            kotlinx.coroutines.delay(300)
+            val btns = overlayBtnsRef.get()
+            val canvas = pendingCanvas
+            val root = canvasRootRef.get()
+            javax.swing.SwingUtilities.invokeLater {
+                try {
+                    if (btns.isEmpty() || canvas == null || root == null || !canvas.isShowing) {
+                        overlayWindowRef.get()?.isVisible = false
+                        return@invokeLater
+                    }
+                    var win = overlayWindowRef.get()
+                    if (win == null) {
+                        win = javax.swing.JWindow(root)
+                        win.background = java.awt.Color(0, 0, 0, 0)
+                        win.contentPane.layout = null
+                        (win.contentPane as javax.swing.JComponent).isOpaque = false
+                        overlayWindowRef.set(win)
+                    }
+                    val loc = canvas.locationOnScreen
+                    val nb = java.awt.Rectangle(loc.x, loc.y, canvas.width, canvas.height)
+                    if (win.bounds != nb) win.bounds = nb
+                    val sig = btns.joinToString("|") { it.text + "@" + it.bottomOffset + it.bottomEnd + it.center } +
+                        "#" + canvas.width + "x" + canvas.height
+                    if (sig != overlaySigRef.get()) {
+                        overlaySigRef.set(sig)
+                        win.contentPane.removeAll()
+                        for (b in btns) {
+                            val comp: javax.swing.JComponent = if (b.action != null) {
+                                javax.swing.JButton(b.text).apply {
+                                    isFocusable = false
+                                    addActionListener { b.action.invoke() }
+                                }
+                            } else {
+                                javax.swing.JLabel(b.text, javax.swing.SwingConstants.CENTER)
+                            }
+                            comp.background = java.awt.Color.BLACK
+                            comp.foreground = java.awt.Color.WHITE
+                            comp.font = java.awt.Font("SansSerif", java.awt.Font.BOLD, 14)
+                            comp.isOpaque = true
+                            if (comp is javax.swing.JButton) comp.border =
+                                javax.swing.BorderFactory.createEmptyBorder(10, 16, 10, 16)
+                            if (comp is javax.swing.JLabel) comp.border =
+                                javax.swing.BorderFactory.createEmptyBorder(10, 16, 10, 16)
+                            val sz = comp.preferredSize
+                            val x = when {
+                                b.center -> (canvas.width - sz.width) / 2
+                                b.bottomEnd -> canvas.width - 20 - sz.width
+                                else -> 20
+                            }
+                            val y = canvas.height - b.bottomOffset - sz.height
+                            comp.setBounds(x, y, sz.width, sz.height)
+                            win.contentPane.add(comp)
+                        }
+                        win.contentPane.revalidate()
+                        win.contentPane.repaint()
+                    }
+                    if (!win.isVisible) win.isVisible = true
+                    win.toFront()
+                } catch (_: Throwable) { }
+            }
+        }
+    }
+    androidx.compose.runtime.DisposableEffect(Unit) {
+        onDispose {
+            try {
+                overlayWindowRef.get()?.isVisible = false
+                overlayWindowRef.get()?.dispose()
+            } catch (_: Throwable) { }
+            overlayWindowRef.set(null)
+        }
+    }
     // 是否走 GPU 路径尝试：只有 Windows 默认 gpu-next 才试（用户显式改 vo 时尊重其选择走 wid）
     val gpuEligible = isWindows() && vo == "gpu-next"
 
@@ -1571,11 +1685,22 @@ fun PlayerScreen(
     LaunchedEffect(videoUrl) {
         tryPlay(videoUrl)
         // 兜底：Canvas 就绪回调若一直没触发，pendingCanvas 恒为 null（或持有已移除的旧 Canvas），
-        // tryInitPlayer 会静默早退、永不报错。2s 后仍无可用 Canvas 时给真实错误，不静默卡死。
+        // tryInitPlayer 会静默早退、永不报错。切集时新 Canvas 创建/布局可能慢于 500ms，
+        // 原 500ms 就报错且报错后 VideoCanvasArea 被移除、Canvas 永不再创建（1.0.568 切集失败）。
+        // 改最长等 10s 轮询，Canvas 可用即触发初始化，超时才给真实错误。
         if (videoUrl != null && (pendingCanvas == null || pendingCanvas?.parent == null)) {
-            kotlinx.coroutines.delay(500)
-            if ((pendingCanvas == null || pendingCanvas?.parent == null) && videoUrl != null && initError == null && urlError == null) {
-                initError = "视频画布未创建（Canvas 未就绪），请点重试"
+            var waited = 0
+            while (waited < 10000 && videoUrl != null && initError == null && urlError == null &&
+                (pendingCanvas == null || pendingCanvas?.parent == null)) {
+                kotlinx.coroutines.delay(250)
+                waited += 250
+            }
+            if (videoUrl != null && initError == null && urlError == null) {
+                if (pendingCanvas == null || pendingCanvas?.parent == null) {
+                    initError = "视频画布未创建（Canvas 未就绪），请点重试"
+                } else {
+                    tryInitPlayer()
+                }
             }
         }
     }
@@ -1851,141 +1976,80 @@ fun PlayerScreen(
             )
         }
 
-        // 跳过片头按钮（服务器章节区间内，右下角控制条上方；点击 seek 章末，不自动）
-        if (showSkipIntro) {
-            Box(
-                Modifier.align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = 90.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xCC000000))
-                    .clickable {
-                        val target = skipIntroTarget
-                        if (target != null) {
-                            player.seek(target)
-                            engineOnSeek()
-                            countdownResetKey++
-                            showSkipIntro = false
-                        }
-                    }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("跳过片头", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        // 标记按钮保留 PC 悬浮形态，只改语义+电影门控；skipMarkVersion 读一次保证标记后重组
+        // 悬浮按钮改 AWT JWindow（Compose 覆盖层被 heavyweight Canvas 压住，1.0.568
+        // 实机剩余 1:11 片尾标记按钮不出现）；此处只组装按钮清单，窗口同步见 overlayBtnsRef。
         @Suppress("UNUSED_EXPRESSION") skipMarkVersion
-        // 设片头按钮（前3分钟内显示，左下角；电影不出现）
         val showIntroMark = !isMovie && timePos < 180 && timePos >= 0
-        if (showIntroMark) {
-            val curIntroSet = prefs.getSkipIntroSec(seriesKey) > 0
-            Box(
-                Modifier.align(Alignment.BottomStart)
-                    .padding(start = 20.dp, bottom = 140.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xCC000000).copy(alpha = if (curIntroSet) 1f else 0.7f))
-                    .clickable {
-                        val cur = prefs.getSkipIntroSec(seriesKey)
-                        if (cur > 0) {
-                            prefs.setSkipIntroSec(seriesKey, 0)
-                            playerHint = "已取消片头跳过"
-                        } else {
-                            val sec = timePos.toInt().coerceAtLeast(0)
-                            if (sec <= 0) {
-                                playerHint = "当前时间太靠前，无法设为片头"
-                            } else {
-                                prefs.setSkipIntroSec(seriesKey, sec)
-                                introSkipped = false
-                                playerHint = "已设片头跳过：${formatTime(sec.toDouble())}"
-                            }
-                        }
-                        skipMarkVersion++
-                    }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(if (curIntroSet) "片头✓" else "设片头", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        // 设片尾按钮（剩余3分钟内显示，右下角；电影不出现）
         val showOutroMark = !isMovie && duration > 0 && (duration - timePos) < 180 && (duration - timePos) >= 0
-        if (showOutroMark) {
-            val curOutroSet = prefs.getSkipOutroSec(seriesKey) > 0
-            Box(
-                Modifier.align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = 190.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xCC000000).copy(alpha = if (curOutroSet) 1f else 0.7f))
-                    .clickable {
-                        val cur = prefs.getSkipOutroSec(seriesKey)
-                        if (cur > 0) {
-                            prefs.setSkipOutroSec(seriesKey, 0)
-                            playerHint = "已取消片尾跳过"
-                        } else {
-                            val remain = (duration - timePos).toInt().coerceAtLeast(0)
-                            if (remain <= 0 || duration <= 0) {
-                                playerHint = "无法获取剩余时间"
-                            } else {
-                                prefs.setSkipOutroSec(seriesKey, remain)
-                                playerHint = "已设片尾跳过：剩余${formatTime(remain.toDouble())}"
-                            }
-                        }
-                        skipMarkVersion++
-                    }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(if (curOutroSet) "片尾✓" else "设片尾", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            }
-        }
-        // 片尾倒计时按钮（右下角；下一集/退出播放器，与"跳过片头"错开）
-        if (showNextEp) {
-            Box(
-                Modifier.align(Alignment.BottomEnd)
-                    .padding(end = 20.dp, bottom = 150.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xCC000000))
-                    .clickable {
-                        if (outroIsExit) {
-                            exitPlayerAsLastEpisodeFinished()
-                        } else {
-                            // 立即跳：先按集标记已取消并隐藏按钮（解析失败也不弹回），再走统一解析切换
-                            outroDismissed[episodeId] = true
-                            showNextEp = false
-                            requestAutoAdvance("点击")
-                        }
-                    }
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    when {
-                        outroIsExit && nextEpCountdown > 0 -> "退出播放器 ($nextEpCountdown)"
-                        outroIsExit -> "退出播放器"
-                        nextEpCountdown > 0 -> "跳到下一集 ($nextEpCountdown)"
-                        else -> "跳到下一集"
-                    },
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold
-                )
-            }
-        }
-
-        // 提示（自动跳集/外挂/标记/切版本），居中靠下，4 秒自动消失
         val hintText = playerHint ?: autoNextHint
-        if (hintText != null) {
-            Box(
-                Modifier.align(Alignment.BottomCenter)
-                    .padding(bottom = 150.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(Color(0xCC000000))
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(hintText, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+        overlayBtnsRef.set(buildList {
+            if (showSkipIntro) add(OverlayBtn("跳过片头", bottomEnd = true, bottomOffset = 90) {
+                val target = skipIntroTarget
+                if (target != null) {
+                    player.seek(target)
+                    engineOnSeek()
+                    countdownResetKey++
+                    showSkipIntro = false
+                }
+            })
+            if (showIntroMark) {
+                val curIntroSet = prefs.getSkipIntroSec(seriesKey) > 0
+                add(OverlayBtn(if (curIntroSet) "片头✓" else "设片头", bottomEnd = false, bottomOffset = 140) {
+                    val cur = prefs.getSkipIntroSec(seriesKey)
+                    if (cur > 0) {
+                        prefs.setSkipIntroSec(seriesKey, 0)
+                        playerHint = "已取消片头跳过"
+                    } else {
+                        val sec = timePos.toInt().coerceAtLeast(0)
+                        if (sec <= 0) {
+                            playerHint = "当前时间太靠前，无法设为片头"
+                        } else {
+                            prefs.setSkipIntroSec(seriesKey, sec)
+                            introSkipped = false
+                            playerHint = "已设片头跳过：${formatTime(sec.toDouble())}"
+                        }
+                    }
+                    skipMarkVersion++
+                })
             }
-        }
+            if (showOutroMark) {
+                val curOutroSet = prefs.getSkipOutroSec(seriesKey) > 0
+                add(OverlayBtn(if (curOutroSet) "片尾✓" else "设片尾", bottomEnd = true, bottomOffset = 190) {
+                    val cur = prefs.getSkipOutroSec(seriesKey)
+                    if (cur > 0) {
+                        prefs.setSkipOutroSec(seriesKey, 0)
+                        playerHint = "已取消片尾跳过"
+                    } else {
+                        val remain = (duration - timePos).toInt().coerceAtLeast(0)
+                        if (remain <= 0 || duration <= 0) {
+                            playerHint = "无法获取剩余时间"
+                        } else {
+                            prefs.setSkipOutroSec(seriesKey, remain)
+                            playerHint = "已设片尾跳过：剩余${formatTime(remain.toDouble())}"
+                        }
+                    }
+                    skipMarkVersion++
+                })
+            }
+            if (showNextEp) {
+                val label = when {
+                    outroIsExit && nextEpCountdown > 0 -> "退出播放器 ($nextEpCountdown)"
+                    outroIsExit -> "退出播放器"
+                    nextEpCountdown > 0 -> "跳到下一集 ($nextEpCountdown)"
+                    else -> "跳到下一集"
+                }
+                add(OverlayBtn(label, bottomEnd = true, bottomOffset = 150) {
+                    if (outroIsExit) {
+                        exitPlayerAsLastEpisodeFinished()
+                    } else {
+                        outroDismissed[episodeId] = true
+                        showNextEp = false
+                        requestAutoAdvance("点击")
+                    }
+                })
+            }
+            if (hintText != null) add(OverlayBtn(hintText, bottomEnd = true, bottomOffset = 150, center = true))
+        })
 
         // 旧 Compose 顶/底控制条已删（James 实机双层叠加）：控制栏只留 AwtToolbarPanel 一层
 
