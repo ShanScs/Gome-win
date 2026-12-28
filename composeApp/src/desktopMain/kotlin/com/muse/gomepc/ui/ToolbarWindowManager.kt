@@ -24,7 +24,16 @@ object ToolbarWindowManager {
             val v = try { currentIsVisible?.invoke() ?: false } catch (_: Throwable) { false }
             // 失焦隐藏：主窗口与工具栏窗口都不在前台时隐藏（切到别的 App 时不悬在上面）
             val anyFocused = try {
-                owner.isFocused || w.isFocused
+                // 焦点在主窗口的 owned 窗口（悬浮按钮/面板）上也算在前台，
+                // 否则悬浮窗抢焦后工具栏失焦隐藏、鼠标唤不回。
+                var fw: java.awt.Window? =
+                    java.awt.KeyboardFocusManager.getCurrentKeyboardFocusManager().focusedWindow
+                var ownedFocused = false
+                while (fw != null) {
+                    if (fw == owner) { ownedFocused = true; break }
+                    fw = fw.owner
+                }
+                owner.isFocused || w.isFocused || ownedFocused
             } catch (_: Throwable) { true }
             val show = v && anyFocused
             if (w.isVisible != show) {
@@ -169,6 +178,18 @@ object ToolbarWindowManager {
             val p = try { owner.locationOnScreen } catch (_: Throwable) { java.awt.Point(0, 0) }
             java.awt.Rectangle(p.x, p.y, owner.width, owner.height)
         }
+    }
+
+    /** 工具栏窗口实际可见（自动隐藏/失焦隐藏都算）：悬浮按钮显隐跟随它，
+     *  不能只看 controlsVisible 标志（失焦隐藏时标志仍 true，按钮会悬着）。 */
+    fun isToolbarShowing(): Boolean = window?.isVisible == true
+
+    /** 进度条屏幕 bounds，工具栏隐藏时 null */
+    fun seekBoundsOnScreen(): java.awt.Rectangle? {
+        val w = window ?: return null
+        if (!w.isVisible) return null
+        val panel = w.contentPane.getComponent(0) as? AwtToolbarPanel ?: return null
+        return try { panel.seekBoundsOnScreen() } catch (_: Throwable) { null }
     }
 
     @Synchronized

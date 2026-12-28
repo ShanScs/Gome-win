@@ -98,6 +98,13 @@ class AwtToolbarPanel(
         onBackCb = cb
     }
 
+    /** 进度条屏幕 bounds（片头/片尾标记按钮定位到进度条上方左右端用） */
+    fun seekBoundsOnScreen(): java.awt.Rectangle? {
+        if (!::seekBar.isInitialized || !seekBar.isShowing) return null
+        val p = seekBar.locationOnScreen
+        return java.awt.Rectangle(p.x, p.y, seekBar.width, seekBar.height)
+    }
+
     /** 单例复用时更新剧名 */
     fun updateItemName(name: String) {
         itemNameState = name

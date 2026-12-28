@@ -679,8 +679,23 @@ fun PlayerScreen(
     val lastInteraction = remember { java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis()) }
     // 显示后3秒自动隐藏（时间戳方式，每次交互重置）
     LaunchedEffect(Unit) {
+        var lastPointer: java.awt.Point? = null
         while (true) {
             kotlinx.coroutines.delay(100)
+            // 鼠标位置轮询唤出：工具栏/弹幕/悬浮按钮窗口盖住 Canvas 时
+            // mouseMoved 到不了 Canvas 监听，靠事件唤出会失效（控制栏不出现）。
+            try {
+                val p = java.awt.MouseInfo.getPointerInfo()?.location
+                if (p != null && p != lastPointer) {
+                    val moved = lastPointer != null
+                    lastPointer = p
+                    val rootWin = javax.swing.SwingUtilities.getRoot(owner) ?: owner
+                    if (moved && rootWin.isShowing && rootWin.bounds.contains(p)) {
+                        lastInteraction.set(System.currentTimeMillis())
+                        if (!controlsVisibleState.value) controlsVisibleState.value = true
+                    }
+                }
+            } catch (_: Throwable) { }
             val visible = controlsVisibleState.value
             toolbarVisibleFlag.set(visible)
             if (visible && !dragging) {
@@ -766,7 +781,10 @@ fun PlayerScreen(
             val btns = overlayBtnsRef.get()
             val canvas = pendingCanvas
             val root = canvasRootRef.get()
-            val controlsOn = toolbarVisibleFlag.get()
+            // 跟随工具栏窗口实际可见：只看 controlsVisible 标志时失焦隐藏
+            // 标志仍 true，返回/标记悬着不隐藏（1.0.571 实机截图）。
+            val controlsOn = ToolbarWindowManager.isToolbarShowing()
+            val seekBounds = ToolbarWindowManager.seekBoundsOnScreen()
             javax.swing.SwingUtilities.invokeLater {
                 try {
                     val visibleBtns = btns.filter { !it.followControls || controlsOn }
@@ -777,7 +795,26 @@ fun PlayerScreen(
                     val loc = canvas.locationOnScreen
                     val sig = visibleBtns.joinToString("|") {
                         it.text + "@" + it.bottomOffset + "/" + it.topOffset + it.bottomEnd + it.center + it.alphaFrac
-                    } + "#" + canvas.width + "x" + canvas.height + "@" + loc.x + "," + loc.y
+                    } + "#" + canvas.width + "x" + canvas.height + "@" + loc.x + "," + loc.y +
+                        "#seek" + (seekBounds?.let { "${it.x},${it.y},${it.width}" } ?: "null")
+                    // 标记按钮（MARK 且非返回钮）定位进度条上方左右端（安卓
+                    // btnIntroMark start|top margin7 / btnOutroMark end|top margin7，
+                    // 52x32）；旧 bottomOffset=12 是贴画布底，实机左下角贴底。
+                    fun btnPos(b: OverlayBtn, sz: java.awt.Dimension): java.awt.Point {
+                        if (b.style == OverlayStyle.MARK && b.topOffset < 0 && seekBounds != null) {
+                            val x = if (b.bottomEnd) seekBounds.x + seekBounds.width - 7 - sz.width
+                                else seekBounds.x + 7
+                            return java.awt.Point(x, seekBounds.y - sz.height - 4)
+                        }
+                        val x = loc.x + when {
+                            b.center -> (canvas.width - sz.width) / 2
+                            b.bottomEnd -> canvas.width - 24 - sz.width
+                            else -> 24
+                        }
+                        val y = if (b.topOffset >= 0) loc.y + b.topOffset
+                            else loc.y + canvas.height - b.bottomOffset - sz.height
+                        return java.awt.Point(x, y)
+                    }
                     var wins = overlayWindowsRef.get()
                     if (sig != overlaySigRef.get()) {
                         overlaySigRef.set(sig)
@@ -785,6 +822,10 @@ fun PlayerScreen(
                         if (wins.size < visibleBtns.size) {
                             val extra = (wins.size until visibleBtns.size).map {
                                 javax.swing.JWindow(root).apply {
+                                    // 不抢焦点：可聚焦悬浮窗 toFront 后主窗口失焦，
+                                    // 工具栏失焦隐藏且 anyFocused 恒 false 唤不回
+                                    // （1.0.571 实机控制栏不出现、返回/标记悬着）。
+                                    focusableWindowState = false
                                     background = java.awt.Color(0, 0, 0, 0)
                                     contentPane.layout = java.awt.BorderLayout()
                                     (contentPane as javax.swing.JComponent).isOpaque = false
@@ -798,16 +839,10 @@ fun PlayerScreen(
                             val b = visibleBtns[i]
                             val comp = OverlayButtonComponent(b.text, b.style, b.alphaFrac, b.action)
                             val sz = comp.preferredSize
-                            val x = loc.x + when {
-                                b.center -> (canvas.width - sz.width) / 2
-                                b.bottomEnd -> canvas.width - 24 - sz.width
-                                else -> 24
-                            }
-                            val y = if (b.topOffset >= 0) loc.y + b.topOffset
-                                else loc.y + canvas.height - b.bottomOffset - sz.height
+                            val pos = btnPos(b, sz)
                             win.contentPane.removeAll()
                             win.contentPane.add(comp, java.awt.BorderLayout.CENTER)
-                            win.bounds = java.awt.Rectangle(x, y, sz.width, sz.height)
+                            win.bounds = java.awt.Rectangle(pos.x, pos.y, sz.width, sz.height)
                             if (!win.isVisible) win.isVisible = true
                             // 毛玻璃实时模糊 + 圆角裁剪（半径16对齐安卓按钮）
                             WinAcrylic.apply(win, 0x55FFFFFF, 16)
@@ -819,15 +854,8 @@ fun PlayerScreen(
                         wins.forEachIndexed { i, win ->
                             if (i >= visibleBtns.size) return@forEachIndexed
                             val b = visibleBtns[i]
-                            val sz = win.size
-                            val x = loc.x + when {
-                                b.center -> (canvas.width - sz.width) / 2
-                                b.bottomEnd -> canvas.width - 24 - sz.width
-                                else -> 24
-                            }
-                            val y = if (b.topOffset >= 0) loc.y + b.topOffset
-                                else loc.y + canvas.height - b.bottomOffset - sz.height
-                            if (win.x != x || win.y != y) win.setLocation(x, y)
+                            val pos = btnPos(b, win.size)
+                            if (win.x != pos.x || win.y != pos.y) win.setLocation(pos.x, pos.y)
                             if (!win.isVisible) win.isVisible = true
                         }
                     }
@@ -893,6 +921,7 @@ fun PlayerScreen(
         try {
             disposeAwtOverlay()
             val danmakuWindow = javax.swing.JWindow(root)
+            danmakuWindow.focusableWindowState = false
             danmakuWindow.background = java.awt.Color(0, 0, 0, 0)
             val danmakuPanel = com.muse.gomepc.danmaku.AwtDanmakuPanel(engine, null, { player.timePos }) {
                 lastInteraction.set(System.currentTimeMillis())
@@ -2003,6 +2032,7 @@ fun PlayerScreen(
                     // 先黑屏转圈网速，之后再建弹幕工具栏
                     try {
                         val lw = javax.swing.JWindow(root)
+                        lw.focusableWindowState = false
                         lw.background = java.awt.Color.BLACK
                         val label = javax.swing.JLabel("加载中…", javax.swing.SwingConstants.CENTER)
                         label.foreground = java.awt.Color.WHITE
