@@ -133,6 +133,11 @@ private data class OverlayBtn(
     val bottomOffset: Int,
     val center: Boolean = false,
     val style: OverlayStyle = OverlayStyle.SKIP,
+    /** >=0 时贴顶偏移（返回钮），否则按 bottomOffset 贴底 */
+    val topOffset: Int = -1,
+    /** 跟随控制栏显隐（返回/标记），跳过/倒计时/提示独立显示 */
+    val followControls: Boolean = false,
+    val alphaFrac: Float = 1f,
     val action: (() -> Unit)? = null,
 )
 
@@ -144,6 +149,7 @@ private data class OverlayBtn(
 private class OverlayButtonComponent(
     private val label: String,
     private val style: OverlayStyle,
+    private val alphaFrac: Float = 1f,
     private val action: (() -> Unit)?,
 ) : javax.swing.JComponent() {
     init {
@@ -166,7 +172,7 @@ private class OverlayButtonComponent(
     override fun getPreferredSize(): java.awt.Dimension {
         val fm = getFontMetrics(font)
         // 安卓：标记 52x32dp 固定，跳过 padding 20/10dp
-        return if (style == OverlayStyle.MARK) java.awt.Dimension(64, 32)
+        return if (style == OverlayStyle.MARK) java.awt.Dimension(52, 32)
         else java.awt.Dimension(fm.stringWidth(label) + 40, fm.height + 20)
     }
 
@@ -181,20 +187,23 @@ private class OverlayButtonComponent(
                 java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
                 java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON,
             )
-            // 安卓真值：跳过 bg_dialog_rounded 半透明白 #F2FFFFFF 圆角16 深色字 #1A1A1A；
-            // 标记 bg_skip_mark #80000000 白描边2 圆角16 白字
-            if (style == OverlayStyle.MARK) {
-                g2.color = java.awt.Color(0, 0, 0, 128)
-                g2.fillRoundRect(1, 1, width - 2, height - 2, 32, 32)
-                g2.color = java.awt.Color.WHITE
-                g2.stroke = java.awt.BasicStroke(2f)
-                g2.drawRoundRect(1, 1, width - 3, height - 3, 32, 32)
-                g2.color = java.awt.Color.WHITE
-            } else {
-                g2.color = java.awt.Color(255, 255, 255, 242)
-                g2.fillRoundRect(0, 0, width, height, 32, 32)
-                g2.color = java.awt.Color(0x1A, 0x1A, 0x1A)
-            }
+            // 背板统一毛玻璃（James 定）：窗口 acrylic 合成器实时模糊，
+            // 本地只画 M 玻璃白纱 #55FFFFFF + 顶部高光 #99->#00 + 白描边
+            // #AAFFFFFF，圆角16；文字深色（毛玻璃面同主页）。位置文字照安卓。
+            g2.composite = java.awt.AlphaComposite.getInstance(
+                java.awt.AlphaComposite.SRC_OVER, alphaFrac)
+            val arc = 32
+            g2.color = java.awt.Color(255, 255, 255, 85)
+            g2.fillRoundRect(0, 0, width, height, arc, arc)
+            val grad = java.awt.GradientPaint(
+                0f, 0f, java.awt.Color(255, 255, 255, 153),
+                0f, height.toFloat(), java.awt.Color(255, 255, 255, 0))
+            g2.paint = grad
+            g2.fillRoundRect(0, 0, width, height, arc, arc)
+            g2.color = java.awt.Color(255, 255, 255, 170)
+            g2.stroke = java.awt.BasicStroke(1f)
+            g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
+            g2.color = java.awt.Color(0x1A, 0x1A, 0x1A)
             g2.font = font
             val fm = g2.fontMetrics
             val x = (width - fm.stringWidth(label)) / 2
@@ -745,7 +754,11 @@ fun PlayerScreen(
     val canvasRootRef = remember { java.util.concurrent.atomic.AtomicReference<javax.swing.JFrame?>(null) }
     // 悬浮按钮 AWT 窗口：Compose 覆盖层被 Canvas 压住，按钮改 JWindow 悬浮
     val overlayBtnsRef = remember { java.util.concurrent.atomic.AtomicReference<List<OverlayBtn>>(emptyList()) }
-    val overlayWindowRef = remember { java.util.concurrent.atomic.AtomicReference<javax.swing.JWindow?>(null) }
+    // 每按钮独立 JWindow + acrylic 毛玻璃实时模糊（整画布窗口开 acrylic
+    // 会模糊整个视频，只能逐按钮小窗口）
+    val overlayWindowsRef = remember {
+        java.util.concurrent.atomic.AtomicReference<List<javax.swing.JWindow>>(emptyList())
+    }
     val overlaySigRef = remember { java.util.concurrent.atomic.AtomicReference("") }
     LaunchedEffect(Unit) {
         while (true) {
@@ -753,45 +766,71 @@ fun PlayerScreen(
             val btns = overlayBtnsRef.get()
             val canvas = pendingCanvas
             val root = canvasRootRef.get()
+            val controlsOn = toolbarVisibleFlag.get()
             javax.swing.SwingUtilities.invokeLater {
                 try {
-                    if (btns.isEmpty() || canvas == null || root == null || !canvas.isShowing) {
-                        overlayWindowRef.get()?.isVisible = false
+                    val visibleBtns = btns.filter { !it.followControls || controlsOn }
+                    if (visibleBtns.isEmpty() || canvas == null || root == null || !canvas.isShowing) {
+                        overlayWindowsRef.get().forEach { it.isVisible = false }
                         return@invokeLater
                     }
-                    var win = overlayWindowRef.get()
-                    if (win == null) {
-                        win = javax.swing.JWindow(root)
-                        win.background = java.awt.Color(0, 0, 0, 0)
-                        win.contentPane.layout = null
-                        (win.contentPane as javax.swing.JComponent).isOpaque = false
-                        overlayWindowRef.set(win)
-                    }
                     val loc = canvas.locationOnScreen
-                    val nb = java.awt.Rectangle(loc.x, loc.y, canvas.width, canvas.height)
-                    if (win.bounds != nb) win.bounds = nb
-                    val sig = btns.joinToString("|") { it.text + "@" + it.bottomOffset + it.bottomEnd + it.center } +
-                        "#" + canvas.width + "x" + canvas.height
+                    val sig = visibleBtns.joinToString("|") {
+                        it.text + "@" + it.bottomOffset + "/" + it.topOffset + it.bottomEnd + it.center + it.alphaFrac
+                    } + "#" + canvas.width + "x" + canvas.height + "@" + loc.x + "," + loc.y
+                    var wins = overlayWindowsRef.get()
                     if (sig != overlaySigRef.get()) {
                         overlaySigRef.set(sig)
-                        win.contentPane.removeAll()
-                        for (b in btns) {
-                            val comp = OverlayButtonComponent(b.text, b.style, b.action)
+                        // 池大小对齐，多余隐藏
+                        if (wins.size < visibleBtns.size) {
+                            val extra = (wins.size until visibleBtns.size).map {
+                                javax.swing.JWindow(root).apply {
+                                    background = java.awt.Color(0, 0, 0, 0)
+                                    contentPane.layout = java.awt.BorderLayout()
+                                    (contentPane as javax.swing.JComponent).isOpaque = false
+                                }
+                            }
+                            wins = wins + extra
+                            overlayWindowsRef.set(wins)
+                        }
+                        wins.forEachIndexed { i, win ->
+                            if (i >= visibleBtns.size) { win.isVisible = false; return@forEachIndexed }
+                            val b = visibleBtns[i]
+                            val comp = OverlayButtonComponent(b.text, b.style, b.alphaFrac, b.action)
                             val sz = comp.preferredSize
-                            val x = when {
+                            val x = loc.x + when {
                                 b.center -> (canvas.width - sz.width) / 2
                                 b.bottomEnd -> canvas.width - 24 - sz.width
                                 else -> 24
                             }
-                            val y = canvas.height - b.bottomOffset - sz.height
-                            comp.setBounds(x, y, sz.width, sz.height)
-                            win.contentPane.add(comp)
+                            val y = if (b.topOffset >= 0) loc.y + b.topOffset
+                                else loc.y + canvas.height - b.bottomOffset - sz.height
+                            win.contentPane.removeAll()
+                            win.contentPane.add(comp, java.awt.BorderLayout.CENTER)
+                            win.bounds = java.awt.Rectangle(x, y, sz.width, sz.height)
+                            if (!win.isVisible) win.isVisible = true
+                            // 毛玻璃实时模糊 + 圆角裁剪（半径16对齐安卓按钮）
+                            WinAcrylic.apply(win, 0x55FFFFFF, 16)
+                            WinAcrylic.roundCorners(win, 16)
+                            win.toFront()
                         }
-                        win.contentPane.revalidate()
-                        win.contentPane.repaint()
+                    } else {
+                        // 位置跟随（窗口移动/缩放）不重建内容
+                        wins.forEachIndexed { i, win ->
+                            if (i >= visibleBtns.size) return@forEachIndexed
+                            val b = visibleBtns[i]
+                            val sz = win.size
+                            val x = loc.x + when {
+                                b.center -> (canvas.width - sz.width) / 2
+                                b.bottomEnd -> canvas.width - 24 - sz.width
+                                else -> 24
+                            }
+                            val y = if (b.topOffset >= 0) loc.y + b.topOffset
+                                else loc.y + canvas.height - b.bottomOffset - sz.height
+                            if (win.x != x || win.y != y) win.setLocation(x, y)
+                            if (!win.isVisible) win.isVisible = true
+                        }
                     }
-                    if (!win.isVisible) win.isVisible = true
-                    win.toFront()
                 } catch (_: Throwable) { }
             }
         }
@@ -799,10 +838,9 @@ fun PlayerScreen(
     androidx.compose.runtime.DisposableEffect(Unit) {
         onDispose {
             try {
-                overlayWindowRef.get()?.isVisible = false
-                overlayWindowRef.get()?.dispose()
+                overlayWindowsRef.get().forEach { it.isVisible = false; it.dispose() }
             } catch (_: Throwable) { }
-            overlayWindowRef.set(null)
+            overlayWindowsRef.set(emptyList())
         }
     }
     // 是否走 GPU 路径尝试：只有 Windows 默认 gpu-next 才试（用户显式改 vo 时尊重其选择走 wid）
@@ -2040,48 +2078,58 @@ fun PlayerScreen(
         val showIntroMark = !isMovie && timePos < 180 && timePos >= 0
         val showOutroMark = !isMovie && duration > 0 && (duration - timePos) < 180 && (duration - timePos) >= 0
         val hintText = playerHint ?: autoNextHint
-        // 标记按钮进工具栏左右（安卓 btnIntroMark start|top“片头”/btnOutroMark end|top“片尾”
-        // 52x32 白字 bg_skip_mark，在进度条上方两端），不再悬浮左下白矩形。
-        ToolbarWindowManager.updateSkipMarks(
-            showIntro = showIntroMark,
-            introSet = prefs.getSkipIntroSec(seriesKey) > 0,
-            showOutro = showOutroMark,
-            outroSet = prefs.getSkipOutroSec(seriesKey) > 0,
-            onIntro = {
-                val cur = prefs.getSkipIntroSec(seriesKey)
-                if (cur > 0) {
-                    prefs.setSkipIntroSec(seriesKey, 0)
-                    playerHint = "已取消片头跳过"
-                } else {
-                    val sec = timePosRef.get().toInt().coerceAtLeast(0)
-                    if (sec <= 0) {
-                        playerHint = "当前时间太靠前，无法设为片头"
-                    } else {
-                        prefs.setSkipIntroSec(seriesKey, sec)
-                        introSkipped = false
-                        playerHint = "已设片头跳过：${formatTime(sec.toDouble())}"
-                    }
-                }
-                skipMarkVersion++
-            },
-            onOutro = {
-                val cur = prefs.getSkipOutroSec(seriesKey)
-                if (cur > 0) {
-                    prefs.setSkipOutroSec(seriesKey, 0)
-                    playerHint = "已取消片尾跳过"
-                } else {
-                    val remain = (duration - timePosRef.get()).toInt().coerceAtLeast(0)
-                    if (remain <= 0 || duration <= 0) {
-                        playerHint = "无法获取剩余时间"
-                    } else {
-                        prefs.setSkipOutroSec(seriesKey, remain)
-                        playerHint = "已设片尾跳过：剩余${formatTime(remain.toDouble())}"
-                    }
-                }
-                skipMarkVersion++
-            },
-        )
         overlayBtnsRef.set(buildList {
+            // 返回钮（安卓 btnBack 顶栏左 marginStart16+padding8=24，52x32“返回”）
+            add(OverlayBtn("返回", bottomEnd = false, bottomOffset = 0, style = OverlayStyle.MARK,
+                topOffset = 8, followControls = true) {
+                try {
+                    val ticks = (timePosRef.get() * 10_000_000).toLong()
+                    if (ticks > 0) Repo.updateEpisodeProgress(itemId, episodeId, ticks)
+                } catch (_: Exception) { }
+                try { danmakuWindowRef?.isVisible = false } catch (_: Throwable) { }
+                onBack()
+            })
+            // 标记按钮进度条上方左右端（安卓 btnIntroMark start|top“片头”/
+            // btnOutroMark end|top“片尾”52x32），背板毛玻璃
+            if (showIntroMark) {
+                val curIntroSet = prefs.getSkipIntroSec(seriesKey) > 0
+                add(OverlayBtn("片头", bottomEnd = false, bottomOffset = 12, style = OverlayStyle.MARK,
+                    followControls = true, alphaFrac = if (curIntroSet) 1f else 0.7f) {
+                    val cur = prefs.getSkipIntroSec(seriesKey)
+                    if (cur > 0) {
+                        prefs.setSkipIntroSec(seriesKey, 0)
+                        playerHint = "已取消片头跳过"
+                    } else {
+                        val sec = timePosRef.get().toInt().coerceAtLeast(0)
+                        if (sec <= 0) playerHint = "当前时间太靠前，无法设为片头"
+                        else {
+                            prefs.setSkipIntroSec(seriesKey, sec)
+                            introSkipped = false
+                            playerHint = "已设片头跳过：${formatTime(sec.toDouble())}"
+                        }
+                    }
+                    skipMarkVersion++
+                })
+            }
+            if (showOutroMark) {
+                val curOutroSet = prefs.getSkipOutroSec(seriesKey) > 0
+                add(OverlayBtn("片尾", bottomEnd = true, bottomOffset = 12, style = OverlayStyle.MARK,
+                    followControls = true, alphaFrac = if (curOutroSet) 1f else 0.7f) {
+                    val cur = prefs.getSkipOutroSec(seriesKey)
+                    if (cur > 0) {
+                        prefs.setSkipOutroSec(seriesKey, 0)
+                        playerHint = "已取消片尾跳过"
+                    } else {
+                        val remain = (duration - timePosRef.get()).toInt().coerceAtLeast(0)
+                        if (remain <= 0 || duration <= 0) playerHint = "无法获取剩余时间"
+                        else {
+                            prefs.setSkipOutroSec(seriesKey, remain)
+                            playerHint = "已设片尾跳过：剩余${formatTime(remain.toDouble())}"
+                        }
+                    }
+                    skipMarkVersion++
+                })
+            }
             if (showSkipIntro) add(OverlayBtn("跳过片头", bottomEnd = true, bottomOffset = 120) {
                 val target = skipIntroTarget
                 if (target != null) {

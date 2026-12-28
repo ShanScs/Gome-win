@@ -171,24 +171,6 @@ object ToolbarWindowManager {
         }
     }
 
-    /** 片头/片尾标记状态转发到工具栏面板（PlayerScreen 每帧组合时调用，EDT 内去重） */
-    private var lastSkipMarkSig = ""
-    fun updateSkipMarks(
-        showIntro: Boolean, introSet: Boolean,
-        showOutro: Boolean, outroSet: Boolean,
-        onIntro: (() -> Unit)?, onOutro: (() -> Unit)?,
-    ) {
-        val sig = "$showIntro/$introSet/$showOutro/$outroSet"
-        javax.swing.SwingUtilities.invokeLater {
-            try {
-                val panel = window?.contentPane?.getComponent(0) as? AwtToolbarPanel ?: return@invokeLater
-                // 回调每次刷新（闭包捕获最新 timePos），显隐不变也更新回调
-                panel.updateSkipMarks(showIntro, introSet, showOutro, outroSet, onIntro, onOutro)
-                lastSkipMarkSig = sig
-            } catch (_: Throwable) { }
-        }
-    }
-
     @Synchronized
     fun hide() {
         try { syncTimer?.stop() } catch (_: Throwable) { }
