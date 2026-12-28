@@ -618,6 +618,13 @@ fun GomeApp(
                             // 捕获量约整屏 1/9，不整屏离屏（卡死红线）
                             val stripPx = TitleBackdrop.STRIP_DP.dp.toPx()
                             val scale = TitleBackdrop.SCALE
+                            // 限频重录（约 30fps）：轮播/滚动动画每帧重录
+                            // 整内容 + 双胶囊模糊是 GPU 提交停滞诱因
+                            // （1.0.563 首页卡死 3416ms，flushAndSubmit）。
+                            // 跳过帧胶囊用上一录制帧，模糊不关、跟随不丢。
+                            val nowMs = System.currentTimeMillis()
+                            if (nowMs - titleBackdrop.lastRecordMs >= 32) {
+                            titleBackdrop.lastRecordMs = nowMs
                             titleLayer.record(
                                 IntSize(
                                     (size.width * scale).toInt().coerceAtLeast(1),
@@ -631,6 +638,7 @@ fun GomeApp(
                                 this@drawWithContent.drawContent()
                             }
                             titleBackdrop.version++
+                            }
                             drawContent()
                         }
                     } else Modifier

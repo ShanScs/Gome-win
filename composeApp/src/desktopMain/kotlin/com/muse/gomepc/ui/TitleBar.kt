@@ -380,6 +380,11 @@ private fun WindowButton(
  */
 class TitleBackdrop(val layer: GraphicsLayer) {
     var version by mutableIntStateOf(0)
+    // 顶条重录限频时间戳：每帧重录整内容一遍 + 双胶囊 BlurEffect 是
+    // GPU 提交量大头，首页 idle 轮播时渲染线程卡 flushAndSubmit 3.4s
+    // （James 1.0.563 日志 17:15:29）。限约 30fps 重录，胶囊模糊照常
+    // 跟随（33ms 内），不关顶栏模糊。
+    var lastRecordMs: Long = 0L
     companion object {
         const val SCALE = 1f
         const val STRIP_DP = 80f
