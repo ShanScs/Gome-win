@@ -68,6 +68,7 @@ class AwtToolbarPanel(
     private lateinit var posLabel: ShadowLabel
     private lateinit var durLabel: ShadowLabel
     private lateinit var seekBar: SeekBar
+    private lateinit var progressRow: JPanel
     private lateinit var volumeBar: VolumeBar
     private var refreshTimer: javax.swing.Timer? = null
     private var tipTimer: javax.swing.Timer? = null
@@ -103,6 +104,16 @@ class AwtToolbarPanel(
         if (!::seekBar.isInitialized || !seekBar.isShowing) return null
         val p = seekBar.locationOnScreen
         return java.awt.Rectangle(p.x, p.y, seekBar.width, seekBar.height)
+    }
+
+    /** 进度行屏幕 bounds（信息图标+当前时间+SeekBar+时长整行）。
+     *  标记按钮左右端对齐整行左右端，不能锚 SeekBar 组件左缘——
+     *  它在信息图标与当前时间标签之后，锚它按钮整体偏右一个时间标签宽
+     *  （1.0.572 实机截图片头压在 00:42 上方偏右）。 */
+    fun progressRowBoundsOnScreen(): java.awt.Rectangle? {
+        if (!::progressRow.isInitialized || !progressRow.isShowing) return null
+        val p = progressRow.locationOnScreen
+        return java.awt.Rectangle(p.x, p.y, progressRow.width, progressRow.height)
     }
 
     /** 单例复用时更新剧名 */
@@ -568,7 +579,7 @@ class AwtToolbarPanel(
         // 进度行：18dp info图标 + 12sp当前时间 + SeekBar(6dp三色轨道) + 12sp时长
         posLabel = ShadowLabel("00:00", 12, bold = false)
         durLabel = ShadowLabel("-00:00", 12, bold = false)
-        val progressRow = JPanel().apply {
+        progressRow = JPanel().apply {
             isOpaque = false
             layout = BoxLayout(this, BoxLayout.X_AXIS)
             alignmentX = Component.LEFT_ALIGNMENT

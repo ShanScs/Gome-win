@@ -192,6 +192,14 @@ object ToolbarWindowManager {
         return try { panel.seekBoundsOnScreen() } catch (_: Throwable) { null }
     }
 
+    /** 进度行屏幕 bounds（标记按钮左右端对齐整行用），工具栏隐藏时 null */
+    fun progressRowBoundsOnScreen(): java.awt.Rectangle? {
+        val w = window ?: return null
+        if (!w.isVisible) return null
+        val panel = w.contentPane.getComponent(0) as? AwtToolbarPanel ?: return null
+        return try { panel.progressRowBoundsOnScreen() } catch (_: Throwable) { null }
+    }
+
     @Synchronized
     fun hide() {
         try { syncTimer?.stop() } catch (_: Throwable) { }

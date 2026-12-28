@@ -164,10 +164,17 @@ private class OverlayButtonComponent(
         if (action != null) {
             cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
             addMouseListener(object : java.awt.event.MouseAdapter() {
-                override fun mouseClicked(e: java.awt.event.MouseEvent) { action.invoke() }
+                // 按下即触发，不用 mouseClicked：悬浮窗 300ms 同步重建组件/
+                // 工具栏 toFront 时 press 与 release 可能不在同一组件实例，
+                // clicked 被吞（1.0.572 实机片头无法点击）。focusable=false
+                // 本身不挡鼠标，挡的是透明像素命中穿透（见 paint alpha=1 填充）。
+                override fun mousePressed(e: java.awt.event.MouseEvent) { action.invoke() }
             })
         }
     }
+
+    /** 整矩形命中：不按圆角/透明像素缩小命中区 */
+    override fun contains(x: Int, y: Int): Boolean = x in 0 until width && y in 0 until height
 
     override fun getPreferredSize(): java.awt.Dimension {
         val fm = getFontMetrics(font)
@@ -187,22 +194,25 @@ private class OverlayButtonComponent(
                 java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
                 java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON,
             )
-            // 背板统一毛玻璃（James 定）：窗口 acrylic 合成器实时模糊，
-            // 本地只画 M 玻璃白纱 #55FFFFFF + 顶部高光 #99->#00 + 白描边
-            // #AAFFFFFF，圆角16；文字深色（毛玻璃面同主页）。位置文字照安卓。
+            // 背板统一毛玻璃（James 定）：窗口 acrylic 合成器实时模糊。
+            // 只留一层：本地白纱/高光整矩形填充，外形只由 DWM 圆角裁剪
+            // 决定，不再本地画圆角16填充+描边——DWM 系统圆角约8与本地
+            // 圆角16两弧之间环带呈双层边框（1.0.572 实机片头两层背板），
+            // 同三面板 1.0.564 整矩形填充盖环带的做法。
+            // alpha=1 命中填充：透明窗口按像素 alpha 命中，acrylic 合成器
+            // 层不参与命中，白纱 alpha85/高光下半 alpha0 处点击穿透到
+            // 视频/工具栏，按钮像点不动（同 1.0.557 面板命中区根因）。
+            g2.color = java.awt.Color(255, 255, 255, 1)
+            g2.fillRect(0, 0, width, height)
             g2.composite = java.awt.AlphaComposite.getInstance(
                 java.awt.AlphaComposite.SRC_OVER, alphaFrac)
-            val arc = 32
             g2.color = java.awt.Color(255, 255, 255, 85)
-            g2.fillRoundRect(0, 0, width, height, arc, arc)
+            g2.fillRect(0, 0, width, height)
             val grad = java.awt.GradientPaint(
                 0f, 0f, java.awt.Color(255, 255, 255, 153),
                 0f, height.toFloat(), java.awt.Color(255, 255, 255, 0))
             g2.paint = grad
-            g2.fillRoundRect(0, 0, width, height, arc, arc)
-            g2.color = java.awt.Color(255, 255, 255, 170)
-            g2.stroke = java.awt.BasicStroke(1f)
-            g2.drawRoundRect(0, 0, width - 1, height - 1, arc, arc)
+            g2.fillRect(0, 0, width, height)
             g2.color = java.awt.Color(0x1A, 0x1A, 0x1A)
             g2.font = font
             val fm = g2.fontMetrics
@@ -785,6 +795,7 @@ fun PlayerScreen(
             // 标志仍 true，返回/标记悬着不隐藏（1.0.571 实机截图）。
             val controlsOn = ToolbarWindowManager.isToolbarShowing()
             val seekBounds = ToolbarWindowManager.seekBoundsOnScreen()
+            val rowBounds = ToolbarWindowManager.progressRowBoundsOnScreen()
             javax.swing.SwingUtilities.invokeLater {
                 try {
                     val visibleBtns = btns.filter { !it.followControls || controlsOn }
@@ -796,14 +807,21 @@ fun PlayerScreen(
                     val sig = visibleBtns.joinToString("|") {
                         it.text + "@" + it.bottomOffset + "/" + it.topOffset + it.bottomEnd + it.center + it.alphaFrac
                     } + "#" + canvas.width + "x" + canvas.height + "@" + loc.x + "," + loc.y +
-                        "#seek" + (seekBounds?.let { "${it.x},${it.y},${it.width}" } ?: "null")
-                    // 标记按钮（MARK 且非返回钮）定位进度条上方左右端（安卓
-                    // btnIntroMark start|top margin7 / btnOutroMark end|top margin7，
-                    // 52x32）；旧 bottomOffset=12 是贴画布底，实机左下角贴底。
+                        "#seek" + (seekBounds?.let { "${it.x},${it.y},${it.width}" } ?: "null") +
+                        "#row" + (rowBounds?.let { "${it.x},${it.width}" } ?: "null")
+                    // 标记按钮（MARK 且非返回钮）定位进度行上方左右端，52x32。
+                    // 横向锚进度行整行左右端（信息图标左缘/时长右缘），不能锚
+                    // SeekBar 组件左缘：它在信息图标+当前时间标签之后，1.0.572
+                    // 锚它致片头偏右压在时间上方；片尾同理锚行右端，不锚
+                    // SeekBar 右缘（其后还有时长标签，会偏左）。纵向仍贴
+                    // SeekBar 上方。旧 bottomOffset=12 是贴画布底。
                     fun btnPos(b: OverlayBtn, sz: java.awt.Dimension): java.awt.Point {
                         if (b.style == OverlayStyle.MARK && b.topOffset < 0 && seekBounds != null) {
-                            val x = if (b.bottomEnd) seekBounds.x + seekBounds.width - 7 - sz.width
-                                else seekBounds.x + 7
+                            val x = if (rowBounds != null) {
+                                if (b.bottomEnd) rowBounds.x + rowBounds.width - sz.width
+                                else rowBounds.x
+                            } else if (b.bottomEnd) seekBounds.x + seekBounds.width - sz.width
+                            else seekBounds.x
                             return java.awt.Point(x, seekBounds.y - sz.height - 4)
                         }
                         val x = loc.x + when {
@@ -857,6 +875,10 @@ fun PlayerScreen(
                             val pos = btnPos(b, win.size)
                             if (win.x != pos.x || win.y != pos.y) win.setLocation(pos.x, pos.y)
                             if (!win.isVisible) win.isVisible = true
+                            // 标记按钮压在工具栏窗口区域上方，工具栏同步
+                            // toFront 后会盖住按钮抢点击；每轮同步压回顶层
+                            // （focusable=false，toFront 不抢焦点）。
+                            win.toFront()
                         }
                     }
                 } catch (_: Throwable) { }
