@@ -200,6 +200,14 @@ object ToolbarWindowManager {
         return try { panel.progressRowBoundsOnScreen() } catch (_: Throwable) { null }
     }
 
+    /** 标记按钮锚点（信息图标左缘/时长右缘/SeekBar 纵向），工具栏隐藏时 null */
+    fun markAnchorBoundsOnScreen(): java.awt.Rectangle? {
+        val w = window ?: return null
+        if (!w.isVisible) return null
+        val panel = w.contentPane.getComponent(0) as? AwtToolbarPanel ?: return null
+        return try { panel.markAnchorBoundsOnScreen() } catch (_: Throwable) { null }
+    }
+
     @Synchronized
     fun hide() {
         try { syncTimer?.stop() } catch (_: Throwable) { }

@@ -69,6 +69,7 @@ class AwtToolbarPanel(
     private lateinit var durLabel: ShadowLabel
     private lateinit var seekBar: SeekBar
     private lateinit var progressRow: JPanel
+    private lateinit var infoIcon: JLabel
     private lateinit var volumeBar: VolumeBar
     private var refreshTimer: javax.swing.Timer? = null
     private var tipTimer: javax.swing.Timer? = null
@@ -114,6 +115,20 @@ class AwtToolbarPanel(
         if (!::progressRow.isInitialized || !progressRow.isShowing) return null
         val p = progressRow.locationOnScreen
         return java.awt.Rectangle(p.x, p.y, progressRow.width, progressRow.height)
+    }
+
+    /** 标记按钮锚点：左缘=信息图标左缘、右缘=时长标签右缘、纵向=SeekBar 行。
+     *  直接取组件 locationOnScreen，不经 progressRow 容器 bounds——1.0.573
+     *  实机片头仍偏右压时间标签，容器 bounds 与信息图标左缘对不上
+     *  （或返回 null 走 SeekBar 兜底，偏移量正好一个时间标签宽）。 */
+    fun markAnchorBoundsOnScreen(): java.awt.Rectangle? {
+        if (!::infoIcon.isInitialized || !::durLabel.isInitialized || !::seekBar.isInitialized) return null
+        if (!infoIcon.isShowing || !durLabel.isShowing || !seekBar.isShowing) return null
+        val left = infoIcon.locationOnScreen.x
+        val right = durLabel.locationOnScreen.x + durLabel.width
+        val seekP = seekBar.locationOnScreen
+        if (right <= left) return null
+        return java.awt.Rectangle(left, seekP.y, right - left, seekBar.height)
     }
 
     /** 单例复用时更新剧名 */
@@ -585,7 +600,7 @@ class AwtToolbarPanel(
             alignmentX = Component.LEFT_ALIGNMENT
             maximumSize = Dimension(Int.MAX_VALUE, 32)
         }
-        val infoIcon = JLabel(icon("ic_pl_info", 18))
+        infoIcon = JLabel(icon("ic_pl_info", 18))
         infoIcon.border = EmptyBorder(0, 0, 0, 6)
         infoIcon.alignmentY = Component.CENTER_ALIGNMENT
         progressRow.add(infoIcon)

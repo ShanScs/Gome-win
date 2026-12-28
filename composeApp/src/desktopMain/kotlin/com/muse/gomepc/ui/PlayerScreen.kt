@@ -796,9 +796,15 @@ fun PlayerScreen(
             val controlsOn = ToolbarWindowManager.isToolbarShowing()
             val seekBounds = ToolbarWindowManager.seekBoundsOnScreen()
             val rowBounds = ToolbarWindowManager.progressRowBoundsOnScreen()
+            val anchorBounds = ToolbarWindowManager.markAnchorBoundsOnScreen()
             javax.swing.SwingUtilities.invokeLater {
                 try {
-                    val visibleBtns = btns.filter { !it.followControls || controlsOn }
+                    // 标记按钮锚不到进度行就隐藏，绝不落回 bottomOffset 贴底
+                    // （锚点为空时落左下压音量条，James 实机截图）。
+                    val visibleBtns = btns.filter {
+                        (!it.followControls || controlsOn) &&
+                            !(it.style == OverlayStyle.MARK && it.topOffset < 0 && anchorBounds == null)
+                    }
                     if (visibleBtns.isEmpty() || canvas == null || root == null || !canvas.isShowing) {
                         overlayWindowsRef.get().forEach { it.isVisible = false }
                         return@invokeLater
@@ -808,21 +814,18 @@ fun PlayerScreen(
                         it.text + "@" + it.bottomOffset + "/" + it.topOffset + it.bottomEnd + it.center + it.alphaFrac
                     } + "#" + canvas.width + "x" + canvas.height + "@" + loc.x + "," + loc.y +
                         "#seek" + (seekBounds?.let { "${it.x},${it.y},${it.width}" } ?: "null") +
-                        "#row" + (rowBounds?.let { "${it.x},${it.width}" } ?: "null")
-                    // 标记按钮（MARK 且非返回钮）定位进度行上方左右端，52x32。
-                    // 横向锚进度行整行左右端（信息图标左缘/时长右缘），不能锚
-                    // SeekBar 组件左缘：它在信息图标+当前时间标签之后，1.0.572
-                    // 锚它致片头偏右压在时间上方；片尾同理锚行右端，不锚
-                    // SeekBar 右缘（其后还有时长标签，会偏左）。纵向仍贴
-                    // SeekBar 上方。旧 bottomOffset=12 是贴画布底。
+                        "#row" + (rowBounds?.let { "${it.x},${it.width}" } ?: "null") +
+                        "#anchor" + (anchorBounds?.let { "${it.x},${it.y},${it.width}" } ?: "null")
+                    // 标记按钮（MARK 且非返回钮）定位进度条上方左右端，52x32。
+                    // 横向左缘=信息图标左缘、右缘=时长右缘，纵向贴 SeekBar
+                    // 上方。锚点直取组件 locationOnScreen（markAnchorBounds），
+                    // 不经 progressRow 容器 bounds、不兜底 SeekBar 左缘——
+                    // 1.0.573 实机片头仍偏右压时间标签，偏移正好一个标签宽。
                     fun btnPos(b: OverlayBtn, sz: java.awt.Dimension): java.awt.Point {
-                        if (b.style == OverlayStyle.MARK && b.topOffset < 0 && seekBounds != null) {
-                            val x = if (rowBounds != null) {
-                                if (b.bottomEnd) rowBounds.x + rowBounds.width - sz.width
-                                else rowBounds.x
-                            } else if (b.bottomEnd) seekBounds.x + seekBounds.width - sz.width
-                            else seekBounds.x
-                            return java.awt.Point(x, seekBounds.y - sz.height - 4)
+                        if (b.style == OverlayStyle.MARK && b.topOffset < 0 && anchorBounds != null) {
+                            val x = if (b.bottomEnd) anchorBounds.x + anchorBounds.width - sz.width
+                            else anchorBounds.x
+                            return java.awt.Point(x, anchorBounds.y - sz.height - 4)
                         }
                         val x = loc.x + when {
                             b.center -> (canvas.width - sz.width) / 2
@@ -836,6 +839,8 @@ fun PlayerScreen(
                     var wins = overlayWindowsRef.get()
                     if (sig != overlaySigRef.get()) {
                         overlaySigRef.set(sig)
+                        com.muse.gomepc.player.DebugLog.d("UI",
+                            "悬浮按钮锚点 anchor=$anchorBounds seek=$seekBounds row=$rowBounds")
                         // 池大小对齐，多余隐藏
                         if (wins.size < visibleBtns.size) {
                             val extra = (wins.size until visibleBtns.size).map {
@@ -858,13 +863,21 @@ fun PlayerScreen(
                             val comp = OverlayButtonComponent(b.text, b.style, b.alphaFrac, b.action)
                             val sz = comp.preferredSize
                             val pos = btnPos(b, sz)
+                            // 首次显示即正确位置：先隐藏再换内容/定 bounds，
+                            // 池复用窗口带着旧位置（贴底）先露一帧再移上来
+                            // （James 实机片头先在底部然后才上来）。
+                            if (win.isVisible) win.isVisible = false
                             win.contentPane.removeAll()
                             win.contentPane.add(comp, java.awt.BorderLayout.CENTER)
                             win.bounds = java.awt.Rectangle(pos.x, pos.y, sz.width, sz.height)
-                            if (!win.isVisible) win.isVisible = true
-                            // 毛玻璃实时模糊 + 圆角裁剪（半径16对齐安卓按钮）
-                            WinAcrylic.apply(win, 0x55FFFFFF, 16)
-                            WinAcrylic.roundCorners(win, 16)
+                            win.isVisible = true
+                            // 毛玻璃实时模糊 + 圆角裁剪。半径统一 8 与 DWM
+                            // 系统圆角一层（同三面板 1.0.565 定版）：半径16
+                            // 时 DWM 只裁约8，两弧间环带+窗口投影呈右下
+                            // 双层影（1.0.573 实机）。关 DWM 阴影。
+                            WinAcrylic.apply(win, 0x55FFFFFF, 8)
+                            WinAcrylic.roundCorners(win, 8)
+                            WinAcrylic.disableShadow(win)
                             win.toFront()
                         }
                     } else {

@@ -149,6 +149,20 @@ object WinAcrylic {
         }
     }
 
+    /** 关 DWM 窗口阴影（小悬浮按钮用）：acrylic 窗口默认带 DWM 投影，
+     *  52x32 小按钮右下偏移暗影呈双层背板（1.0.573 实机片头右下双层影）。
+     *  DWMWA_NCRENDERING_POLICY=2 设 DWMNCRP_DISABLED=1。 */
+    fun disableShadow(window: java.awt.Window) {
+        try {
+            val hwnd = Native.getWindowPointer(window) ?: return
+            val ok = dwmapi?.DwmSetWindowAttribute(
+                hwnd, 2, com.sun.jna.ptr.IntByReference(1), 4) == 0
+            DebugLog.d("UI", "WinAcrylic disableShadow ok=$ok bounds=${window.width}x${window.height}")
+        } catch (t: Throwable) {
+            DebugLog.d("UI", "WinAcrylic disableShadow 失败: ${t.message}")
+        }
+    }
+
     /**
      * 系统级圆角裁剪。AWT Window.shape 裁不住合成器背景层（1.0.556 实机
      * 仍方角）。改 DWM 窗口圆角偏好（Win11 DWMWA_WINDOW_CORNER_PREFERENCE=33，
