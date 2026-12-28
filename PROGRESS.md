@@ -433,3 +433,9 @@
 - James 否决 250ms 步进取舍：实时与四角都要。恢复合成器实时模糊，路线改 DwmEnableBlurBehindWindow 圆角区域（hRgnBlur=内容半径）替代 acrylic 整矩形白纱层；内容 shape 贴边全覆盖、白纱本地绘制，三面板统一，失败回退 LiveGlass。
 - 顶栏右侧胶囊模糊错位：顶条 backdrop 1/2 降采样 + 胶囊 scale(2) 使 Skia 模糊滤镜边界随 x 漂移，右侧失效。离屏三胶囊复现验证后条带改 1:1 录制（约整屏 1/9），左右胶囊模糊都对齐。
 - 版本 1.0.561→1.0.562。实机复验：面板模糊实时跟随视频且四角无白残留（日志 WinAcrylic blurBehind ok=true）、顶栏左右胶囊模糊都与下方海报对齐、首页无 Freeze。
+
+## 2026-12-28 面板实时模糊换 accent 纯模糊路线（1.0.563）
+- 1.0.562 未及实机验证即发现路线注定不糊：DwmEnableBlurBehindWindow 微软官方文档明说 Win8+ 调用不产生模糊效果（"Beginning with Windows 8, calling this function doesn't result in the blur effect"），返回 S_OK 故日志 blurBehind ok=true 为假阳性，实机只有本地白纱压锐利视频。不让 James 白验，1.0.563 直接换路线。
+- WinAcrylic.apply 改 SetWindowCompositionAttribute + WCA_ACCENT_POLICY(19)，accentState=ACCENT_ENABLE_BLURBEHIND(3) 纯模糊：系统只模糊不叠色层，与旧 acrylic(4) 整矩形白纱层的区别是四角没有系统白纱与内容圆角之间的白色月牙环带。accentFlags=0（边框位 0x20/0x40/0x80/0x100 全关）、gradientColor=0（无系统色层）；白纱继续三面板 paint 本地全覆盖贴边绘制（已核对 PlayerGlassCard/EpisodePanel shape 0,0 全覆盖半径16、FrostedPopup 全覆盖半径8，白纱/高光/描边全覆盖）。
+- 删 DwmEnableBlurBehindWindow 绑定与 BlurBehind 结构，类注释写清两条弃用路线（acrylic=4 环带、DwmEnableBlurBehindWindow Win8+ 无效）防回头路。roundCorners 原样保留（SetWindowRgn+DWM ROUND+360ms 复apply，半径不变），失败回退 LiveGlass 不变，顶栏 1:1 条带/首页 Haze 策略未动。日志改 WinAcrylic accentBlurBehind ok= state=3 flags=0 color=0。
+- 版本 1.0.562→1.0.563（AppVersion 与 packageVersion 同步）。实机复验：面板模糊实时跟随视频、四角无白残留无方底、顶栏左右胶囊模糊对齐、首页无 Freeze；日志看 accentBlurBehind ok=true 与 roundCorners rgn/dwm。

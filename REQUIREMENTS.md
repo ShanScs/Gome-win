@@ -237,3 +237,9 @@
 ### 1.0.562 面板实时模糊恢复 + 右侧胶囊模糊错位修复（2026-12-28，James 否决取舍）
 - [x] James 否决 1.0.561 的 250ms 抓帧步进：面板模糊必须实时，四角同时干净。换路线：恢复合成器实时模糊但不用 acrylic accent policy 整矩形白纱层（SetWindowRgn 裁不住、DWM 系统圆角固定约 8px，与内容半径 16 之间永远有白色月牙环带）；改 DwmEnableBlurBehindWindow + 圆角区域（hRgnBlur 按内容半径裁剪），合成器实时模糊面板背后视频、模糊区域严格等于内容圆角；内容 shape 内缩 1 改贴窗口边全覆盖不留环带，白纱改本地 paint 全覆盖绘制（BlurBehind 只模糊无白纱）。三面板统一，失败回退 LiveGlass 抓帧。日志记 WinAcrylic blurBehind ok=
 - [x] 主页顶栏右侧窗口控制胶囊模糊错位、左侧正常（James 实机截图）。根因：1.0.561 顶条 backdrop 1/2 降采样录制、胶囊 scale(2) 放大绘制，Skia 模糊滤镜在 scale 变换下边界偏移随胶囊 x 增大漂移，右侧模糊失效呈锐利。离屏复现（彩色条纹+左中右三胶囊采样像素）验证：scale=0.5 时左对齐模糊、中过渡右移、右完全锐利；条带改 1:1 录制（约整屏 1/9 像素，仍不整屏捕获、卡死红线不变）后三胶囊过渡都居中对齐
+
+### 1.0.563 面板实时模糊换 accent 纯模糊路线（2026-12-28，James 要求不变：实时+四角干净）
+- [x] 1.0.562 的 DwmEnableBlurBehindWindow 路线作废：微软官方文档明说 "Beginning with Windows 8, calling this function doesn't result in the blur effect"，返回 S_OK 但 Win8+ 无模糊，日志 ok=true 是假阳性。删该路径，注释写清弃用原因防走回头路
+- [x] WinAcrylic.apply 改 SetWindowCompositionAttribute + ACCENT_ENABLE_BLURBEHIND（accentState=3 纯模糊、无系统白纱层），不用旧 ACRYLICBLURBEHIND=4（整矩形白纱与内容圆角之间白色月牙环带，1.0.558~560 三版治不好）；accentFlags=0（系统边框位全关）、gradientColor=0（系统不叠色层），白纱继续三面板 paint 本地全覆盖贴边绘制（PlayerGlassCard/EpisodePanel/FrostedPopup 已核对）
+- [x] 圆角裁剪保留现有 roundCorners（SetWindowRgn 圆角区域 + DWM 圆角偏好 ROUND + 360ms 后复apply），半径与内容 shape 一致不改；内容圆角半径、PC 布局不动，250ms 步进不回退；失败仍回退 LiveGlass 抓帧
+- [x] 日志区分新路线：WinAcrylic accentBlurBehind ok=（含 state/flags/color）；顶栏胶囊 1:1 条带、首页 Haze 弹窗才捕获等 1.0.562 其他改动一处不动
