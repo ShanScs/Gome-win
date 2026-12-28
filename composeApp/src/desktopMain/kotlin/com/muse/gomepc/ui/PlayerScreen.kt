@@ -233,9 +233,23 @@ private fun VideoCanvasArea(
     onCanvasReadyOnce: (java.awt.Canvas) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // 按集键控：切集时重置，否则同槽重组会沿用旧集的 hasNotified=true，
-    // 新 Canvas 的 resize/shown 事件被吞掉，onCanvasReadyOnce 永不触发（1.0.337 切集黑屏根因之一）。
-    var hasNotified by remember(episodeId) { mutableStateOf(false) }
+    // 切集重置通知标志。不能用 remember(episodeId) 状态：SwingPanel factory
+    // 只在首次创建时跑一次，闭包捕获的是首集的 hasNotified/onCanvasReadyOnce，
+    // 切集后新状态对象/新回调 factory 根本看不到，通知发给旧集回调、
+    // 新集 pendingCanvas 恒 null，10s 后报 Canvas 未就绪（1.0.574 切第16集复发，
+    // 1.0.569 只修了 0x0 漏通知没修捕获过期）。改 AtomicBoolean 不键控 +
+    // rememberUpdatedState 读最新回调，切集时重置并对已就绪 Canvas 立即补通知。
+    val notifiedRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val canvasRef = remember { java.util.concurrent.atomic.AtomicReference<java.awt.Canvas?>(null) }
+    val currentOnCanvasReady by androidx.compose.runtime.rememberUpdatedState(onCanvasReadyOnce)
+    LaunchedEffect(episodeId) {
+        notifiedRef.set(false)
+        val c = canvasRef.get()
+        if (c != null && c.isShowing && c.width > 0 && c.height > 0 &&
+            notifiedRef.compareAndSet(false, true)) {
+            currentOnCanvasReady(c)
+        }
+    }
 
     SwingPanel(
         background = Color.Black,
@@ -252,10 +266,11 @@ private fun VideoCanvasArea(
                 // isShowing 要求 peer 已创建（AWT：peer 为空时 isShowing 恒 false），
                 // 因此通知触发即保证 tryInitPlayer 的 isDisplayable 等待能立即成功，
                 // 不会再出现“已通知却 15 秒等不到 peer”的情况。
+                canvasRef.set(canvas)
                 fun tryNotify() {
-                    if (isShowing && width > 0 && height > 0 && !hasNotified) {
-                        hasNotified = true
-                        onCanvasReadyOnce(canvas)
+                    if (isShowing && width > 0 && height > 0 &&
+                        notifiedRef.compareAndSet(false, true)) {
+                        currentOnCanvasReady(canvas)
                     }
                 }
                 addComponentListener(object : ComponentAdapter() {
@@ -285,7 +300,7 @@ private fun VideoCanvasArea(
                 val notifyTimer = javax.swing.Timer(250) { e ->
                     try { canvas.parent?.validate() } catch (_: Throwable) { }
                     tryNotify()
-                    if (hasNotified) (e.source as javax.swing.Timer).stop()
+                    if (notifiedRef.get()) (e.source as javax.swing.Timer).stop()
                 }
                 notifyTimer.start()
                 javax.swing.Timer(15000) { notifyTimer.stop() }.apply { isRepeats = false; start() }
@@ -785,11 +800,20 @@ fun PlayerScreen(
         java.util.concurrent.atomic.AtomicReference<List<javax.swing.JWindow>>(emptyList())
     }
     val overlaySigRef = remember { java.util.concurrent.atomic.AtomicReference("") }
+    // pendingCanvas 按 episodeId 键控，切集换新状态对象；同步协程
+    // LaunchedEffect(Unit) 捕获的是旧集变量，切集后读到的永远是已移除的
+    // 旧 Canvas（isShowing=false），返回/片头全被隐藏且不再恢复
+    // （1.0.574 实机切集后控制栏在、返回/片头不见）。改 AtomicReference
+    // 每帧组合时写入最新 Canvas，协程读引用跟随新画布。
+    val pendingCanvasRef = remember {
+        java.util.concurrent.atomic.AtomicReference<java.awt.Canvas?>(null)
+    }
+    pendingCanvasRef.set(pendingCanvas)
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(300)
             val btns = overlayBtnsRef.get()
-            val canvas = pendingCanvas
+            val canvas = pendingCanvasRef.get()
             val root = canvasRootRef.get()
             // 跟随工具栏窗口实际可见：只看 controlsVisible 标志时失焦隐藏
             // 标志仍 true，返回/标记悬着不隐藏（1.0.571 实机截图）。
@@ -807,6 +831,9 @@ fun PlayerScreen(
                     }
                     if (visibleBtns.isEmpty() || canvas == null || root == null || !canvas.isShowing) {
                         overlayWindowsRef.get().forEach { it.isVisible = false }
+                        // 清签名：新 Canvas 就绪后整组重建显示，不走旧签名
+                        // 的位置跟随分支（切集后窗口层级/内容可能已失效）
+                        overlaySigRef.set("")
                         return@invokeLater
                     }
                     val loc = canvas.locationOnScreen
