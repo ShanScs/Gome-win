@@ -125,13 +125,86 @@ private fun defaultHwdec(): String =
  * Compose 轻量覆盖层会被 heavyweight 视频 Canvas 压住（1.0.568 实机剩余 1:11
  * 片尾标记按钮不出现），改 AWT JWindow 悬浮在 Canvas 上方，位置/文案同原 Compose 版。
  */
+private enum class OverlayStyle { SKIP, MARK, HINT }
+
 private data class OverlayBtn(
     val text: String,
     val bottomEnd: Boolean,
     val bottomOffset: Int,
     val center: Boolean = false,
+    val style: OverlayStyle = OverlayStyle.SKIP,
     val action: (() -> Unit)? = null,
 )
+
+/**
+ * 悬浮按钮自绘组件。不能用 JButton/JLabel：Windows LAF 的 JButton 不认
+ * setBackground（自绘白色按钮面），白字压白底变白矩形无字（1.0.569 实机
+ * 左下设片头）。自绘半透明黑底+白字，底色文字同层不依赖 LAF。
+ */
+private class OverlayButtonComponent(
+    private val label: String,
+    private val style: OverlayStyle,
+    private val action: (() -> Unit)?,
+) : javax.swing.JComponent() {
+    init {
+        isOpaque = false
+        isFocusable = false
+        // 安卓真值：跳过按钮 14sp 深色字，标记按钮 12sp bold 白字
+        font = java.awt.Font(
+            "SansSerif",
+            if (style == OverlayStyle.MARK) java.awt.Font.BOLD else java.awt.Font.PLAIN,
+            if (style == OverlayStyle.MARK) 12 else 14,
+        )
+        if (action != null) {
+            cursor = java.awt.Cursor.getPredefinedCursor(java.awt.Cursor.HAND_CURSOR)
+            addMouseListener(object : java.awt.event.MouseAdapter() {
+                override fun mouseClicked(e: java.awt.event.MouseEvent) { action.invoke() }
+            })
+        }
+    }
+
+    override fun getPreferredSize(): java.awt.Dimension {
+        val fm = getFontMetrics(font)
+        // 安卓：标记 52x32dp 固定，跳过 padding 20/10dp
+        return if (style == OverlayStyle.MARK) java.awt.Dimension(64, 32)
+        else java.awt.Dimension(fm.stringWidth(label) + 40, fm.height + 20)
+    }
+
+    override fun paintComponent(g: java.awt.Graphics) {
+        val g2 = g.create() as java.awt.Graphics2D
+        try {
+            g2.setRenderingHint(
+                java.awt.RenderingHints.KEY_ANTIALIASING,
+                java.awt.RenderingHints.VALUE_ANTIALIAS_ON,
+            )
+            g2.setRenderingHint(
+                java.awt.RenderingHints.KEY_TEXT_ANTIALIASING,
+                java.awt.RenderingHints.VALUE_TEXT_ANTIALIAS_ON,
+            )
+            // 安卓真值：跳过 bg_dialog_rounded 半透明白 #F2FFFFFF 圆角16 深色字 #1A1A1A；
+            // 标记 bg_skip_mark #80000000 白描边2 圆角16 白字
+            if (style == OverlayStyle.MARK) {
+                g2.color = java.awt.Color(0, 0, 0, 128)
+                g2.fillRoundRect(1, 1, width - 2, height - 2, 32, 32)
+                g2.color = java.awt.Color.WHITE
+                g2.stroke = java.awt.BasicStroke(2f)
+                g2.drawRoundRect(1, 1, width - 3, height - 3, 32, 32)
+                g2.color = java.awt.Color.WHITE
+            } else {
+                g2.color = java.awt.Color(255, 255, 255, 242)
+                g2.fillRoundRect(0, 0, width, height, 32, 32)
+                g2.color = java.awt.Color(0x1A, 0x1A, 0x1A)
+            }
+            g2.font = font
+            val fm = g2.fontMetrics
+            val x = (width - fm.stringWidth(label)) / 2
+            val y = (height - fm.height) / 2 + fm.ascent
+            g2.drawString(label, x, y)
+        } finally {
+            g2.dispose()
+        }
+    }
+}
 
 @Composable
 private fun VideoCanvasArea(
@@ -703,27 +776,12 @@ fun PlayerScreen(
                         overlaySigRef.set(sig)
                         win.contentPane.removeAll()
                         for (b in btns) {
-                            val comp: javax.swing.JComponent = if (b.action != null) {
-                                javax.swing.JButton(b.text).apply {
-                                    isFocusable = false
-                                    addActionListener { b.action.invoke() }
-                                }
-                            } else {
-                                javax.swing.JLabel(b.text, javax.swing.SwingConstants.CENTER)
-                            }
-                            comp.background = java.awt.Color.BLACK
-                            comp.foreground = java.awt.Color.WHITE
-                            comp.font = java.awt.Font("SansSerif", java.awt.Font.BOLD, 14)
-                            comp.isOpaque = true
-                            if (comp is javax.swing.JButton) comp.border =
-                                javax.swing.BorderFactory.createEmptyBorder(10, 16, 10, 16)
-                            if (comp is javax.swing.JLabel) comp.border =
-                                javax.swing.BorderFactory.createEmptyBorder(10, 16, 10, 16)
+                            val comp = OverlayButtonComponent(b.text, b.style, b.action)
                             val sz = comp.preferredSize
                             val x = when {
                                 b.center -> (canvas.width - sz.width) / 2
-                                b.bottomEnd -> canvas.width - 20 - sz.width
-                                else -> 20
+                                b.bottomEnd -> canvas.width - 24 - sz.width
+                                else -> 24
                             }
                             val y = canvas.height - b.bottomOffset - sz.height
                             comp.setBounds(x, y, sz.width, sz.height)
@@ -1982,8 +2040,49 @@ fun PlayerScreen(
         val showIntroMark = !isMovie && timePos < 180 && timePos >= 0
         val showOutroMark = !isMovie && duration > 0 && (duration - timePos) < 180 && (duration - timePos) >= 0
         val hintText = playerHint ?: autoNextHint
+        // 标记按钮进工具栏左右（安卓 btnIntroMark start|top“片头”/btnOutroMark end|top“片尾”
+        // 52x32 白字 bg_skip_mark，在进度条上方两端），不再悬浮左下白矩形。
+        ToolbarWindowManager.updateSkipMarks(
+            showIntro = showIntroMark,
+            introSet = prefs.getSkipIntroSec(seriesKey) > 0,
+            showOutro = showOutroMark,
+            outroSet = prefs.getSkipOutroSec(seriesKey) > 0,
+            onIntro = {
+                val cur = prefs.getSkipIntroSec(seriesKey)
+                if (cur > 0) {
+                    prefs.setSkipIntroSec(seriesKey, 0)
+                    playerHint = "已取消片头跳过"
+                } else {
+                    val sec = timePosRef.get().toInt().coerceAtLeast(0)
+                    if (sec <= 0) {
+                        playerHint = "当前时间太靠前，无法设为片头"
+                    } else {
+                        prefs.setSkipIntroSec(seriesKey, sec)
+                        introSkipped = false
+                        playerHint = "已设片头跳过：${formatTime(sec.toDouble())}"
+                    }
+                }
+                skipMarkVersion++
+            },
+            onOutro = {
+                val cur = prefs.getSkipOutroSec(seriesKey)
+                if (cur > 0) {
+                    prefs.setSkipOutroSec(seriesKey, 0)
+                    playerHint = "已取消片尾跳过"
+                } else {
+                    val remain = (duration - timePosRef.get()).toInt().coerceAtLeast(0)
+                    if (remain <= 0 || duration <= 0) {
+                        playerHint = "无法获取剩余时间"
+                    } else {
+                        prefs.setSkipOutroSec(seriesKey, remain)
+                        playerHint = "已设片尾跳过：剩余${formatTime(remain.toDouble())}"
+                    }
+                }
+                skipMarkVersion++
+            },
+        )
         overlayBtnsRef.set(buildList {
-            if (showSkipIntro) add(OverlayBtn("跳过片头", bottomEnd = true, bottomOffset = 90) {
+            if (showSkipIntro) add(OverlayBtn("跳过片头", bottomEnd = true, bottomOffset = 120) {
                 val target = skipIntroTarget
                 if (target != null) {
                     player.seek(target)
@@ -1992,45 +2091,6 @@ fun PlayerScreen(
                     showSkipIntro = false
                 }
             })
-            if (showIntroMark) {
-                val curIntroSet = prefs.getSkipIntroSec(seriesKey) > 0
-                add(OverlayBtn(if (curIntroSet) "片头✓" else "设片头", bottomEnd = false, bottomOffset = 140) {
-                    val cur = prefs.getSkipIntroSec(seriesKey)
-                    if (cur > 0) {
-                        prefs.setSkipIntroSec(seriesKey, 0)
-                        playerHint = "已取消片头跳过"
-                    } else {
-                        val sec = timePos.toInt().coerceAtLeast(0)
-                        if (sec <= 0) {
-                            playerHint = "当前时间太靠前，无法设为片头"
-                        } else {
-                            prefs.setSkipIntroSec(seriesKey, sec)
-                            introSkipped = false
-                            playerHint = "已设片头跳过：${formatTime(sec.toDouble())}"
-                        }
-                    }
-                    skipMarkVersion++
-                })
-            }
-            if (showOutroMark) {
-                val curOutroSet = prefs.getSkipOutroSec(seriesKey) > 0
-                add(OverlayBtn(if (curOutroSet) "片尾✓" else "设片尾", bottomEnd = true, bottomOffset = 190) {
-                    val cur = prefs.getSkipOutroSec(seriesKey)
-                    if (cur > 0) {
-                        prefs.setSkipOutroSec(seriesKey, 0)
-                        playerHint = "已取消片尾跳过"
-                    } else {
-                        val remain = (duration - timePos).toInt().coerceAtLeast(0)
-                        if (remain <= 0 || duration <= 0) {
-                            playerHint = "无法获取剩余时间"
-                        } else {
-                            prefs.setSkipOutroSec(seriesKey, remain)
-                            playerHint = "已设片尾跳过：剩余${formatTime(remain.toDouble())}"
-                        }
-                    }
-                    skipMarkVersion++
-                })
-            }
             if (showNextEp) {
                 val label = when {
                     outroIsExit && nextEpCountdown > 0 -> "退出播放器 ($nextEpCountdown)"
@@ -2038,7 +2098,7 @@ fun PlayerScreen(
                     nextEpCountdown > 0 -> "跳到下一集 ($nextEpCountdown)"
                     else -> "跳到下一集"
                 }
-                add(OverlayBtn(label, bottomEnd = true, bottomOffset = 150) {
+                add(OverlayBtn(label, bottomEnd = true, bottomOffset = 120) {
                     if (outroIsExit) {
                         exitPlayerAsLastEpisodeFinished()
                     } else {
@@ -2048,7 +2108,7 @@ fun PlayerScreen(
                     }
                 })
             }
-            if (hintText != null) add(OverlayBtn(hintText, bottomEnd = true, bottomOffset = 150, center = true))
+            if (hintText != null) add(OverlayBtn(hintText, bottomEnd = true, bottomOffset = 150, center = true, style = OverlayStyle.HINT))
         })
 
         // 旧 Compose 顶/底控制条已删（James 实机双层叠加）：控制栏只留 AwtToolbarPanel 一层

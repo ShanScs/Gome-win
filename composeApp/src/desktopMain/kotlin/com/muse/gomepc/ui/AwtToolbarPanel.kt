@@ -68,6 +68,26 @@ class AwtToolbarPanel(
     private lateinit var posLabel: ShadowLabel
     private lateinit var durLabel: ShadowLabel
     private lateinit var seekBar: SeekBar
+    private lateinit var introMarkBtn: SkipMarkButton
+    private lateinit var outroMarkBtn: SkipMarkButton
+    private var onIntroMarkCb: (() -> Unit)? = null
+    private var onOutroMarkCb: (() -> Unit)? = null
+
+    /** 片头/片尾标记（安卓 btnIntroMark/btnOutroMark：进度条上方左右端 52x32 白字 bg_skip_mark） */
+    fun updateSkipMarks(
+        showIntro: Boolean, introSet: Boolean,
+        showOutro: Boolean, outroSet: Boolean,
+        onIntro: (() -> Unit)?, onOutro: (() -> Unit)?,
+    ) {
+        onIntroMarkCb = onIntro
+        onOutroMarkCb = onOutro
+        if (!::introMarkBtn.isInitialized) return
+        introMarkBtn.isVisible = showIntro
+        introMarkBtn.alphaFrac = if (introSet) 1f else 0.7f
+        outroMarkBtn.isVisible = showOutro
+        outroMarkBtn.alphaFrac = if (outroSet) 1f else 0.7f
+        introMarkBtn.repaint(); outroMarkBtn.repaint()
+    }
     private lateinit var volumeBar: VolumeBar
     private var refreshTimer: javax.swing.Timer? = null
     private var tipTimer: javax.swing.Timer? = null
@@ -563,7 +583,7 @@ class AwtToolbarPanel(
             isOpaque = false
             layout = BoxLayout(this, BoxLayout.X_AXIS)
             alignmentX = Component.LEFT_ALIGNMENT
-            maximumSize = Dimension(Int.MAX_VALUE, 32)
+            maximumSize = Dimension(Int.MAX_VALUE, 48)
         }
         val infoIcon = JLabel(icon("ic_pl_info", 18))
         infoIcon.border = EmptyBorder(0, 0, 0, 6)
@@ -577,7 +597,28 @@ class AwtToolbarPanel(
             com.muse.gomepc.player.DebugLog.d("UI", "AWT进度条拖动 seek 到 $pos 秒")
             onSeek(pos)
         }
-        progressRow.add(seekBar)
+        // 安卓：标记按钮在进度条 FrameLayout 内上方左右端（start|top / end|top，
+        // margin 7dp，52x32），seekBar 在底部。PC 同构：seekWrap 高48，标记贴上左右。
+        introMarkBtn = SkipMarkButton("片头") { onIntroMarkCb?.invoke() }
+        outroMarkBtn = SkipMarkButton("片尾") { onOutroMarkCb?.invoke() }
+        introMarkBtn.isVisible = false
+        outroMarkBtn.isVisible = false
+        val seekWrap = JPanel(null).apply {
+            isOpaque = false
+            preferredSize = Dimension(200, 48)
+            minimumSize = Dimension(0, 48)
+            maximumSize = Dimension(Int.MAX_VALUE, 48)
+            alignmentY = Component.CENTER_ALIGNMENT
+            add(introMarkBtn); add(outroMarkBtn); add(seekBar)
+            addComponentListener(object : java.awt.event.ComponentAdapter() {
+                override fun componentResized(e: java.awt.event.ComponentEvent) {
+                    seekBar.setBounds(0, height - 32, width, 32)
+                    introMarkBtn.setBounds(7, 0, 52, 32)
+                    outroMarkBtn.setBounds(width - 7 - 52, 0, 52, 32)
+                }
+            })
+        }
+        progressRow.add(seekWrap)
         progressRow.add(durLabel)
 
         // 控制行：左5 / 中3 / 右5，全部 32×32dp 自定义绘制按钮
@@ -970,6 +1011,39 @@ class AwtToolbarPanel(
     }
 
     /** 6dp 三色进度条：未播 #80FFFFFF / 缓冲 #FFD600 / 已播 #FFFFFF + 14dp 白圆 thumb */
+    /** 安卓 bg_skip_mark：#80000000 + 白描边2 + 圆角16，白字 bold12，52x32 */
+    private inner class SkipMarkButton(
+        private val label: String,
+        private val onClick: () -> Unit,
+    ) : JComponent() {
+        var alphaFrac = 0.7f
+        init {
+            isOpaque = false
+            isFocusable = false
+            cursor = Cursor.getPredefinedCursor(Cursor.HAND_CURSOR)
+            addMouseListener(object : MouseAdapter() {
+                override fun mouseClicked(e: MouseEvent) { if (!isLocked) onClick() }
+            })
+        }
+        override fun getPreferredSize() = Dimension(52, 32)
+        override fun paintComponent(g: Graphics) {
+            val g2 = g.create() as Graphics2D
+            try {
+                g2.composite = AlphaComposite.getInstance(AlphaComposite.SRC_OVER, alphaFrac)
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                g2.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON)
+                g2.color = Color(0, 0, 0, 128)
+                g2.fillRoundRect(1, 1, width - 2, height - 2, 32, 32)
+                g2.color = Color.WHITE
+                g2.stroke = BasicStroke(2f)
+                g2.drawRoundRect(1, 1, width - 3, height - 3, 32, 32)
+                g2.font = Font("SansSerif", Font.BOLD, 12)
+                val fm = g2.fontMetrics
+                g2.drawString(label, (width - fm.stringWidth(label)) / 2, (height - fm.height) / 2 + fm.ascent)
+            } finally { g2.dispose() }
+        }
+    }
+
     private inner class SeekBar(
         private val onSeekFrac: (Float) -> Unit
     ) : JComponent() {
