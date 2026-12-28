@@ -99,10 +99,10 @@ fun YambyClient.Item.toUi(libName: String = ""): UiMediaItem {
         // 已知服务器没这张图（ImageTags 里没有）就不构造 URL，免得判定/展示逐个试 404；
         // 单集的图在剧身上、自己的 ImageTags 不作数，不拦
         backdropUrl = if (!isEp && hasBackdrop == false) null
-            else YambyClient.imageUrl(posterId, "Backdrop", 2560),
+            else YambyClient.imageUrl(posterId, "Backdrop", 1920),
         // 横板海报用剧的 Thumb（单集自己通常没有 Thumb）
         thumbUrl = if (!isEp && hasThumb == false) null
-            else YambyClient.imageUrl(posterId, "Thumb", 2560),
+            else YambyClient.imageUrl(posterId, "Thumb", 1920),
         progress = progress,
         badge = badge,
         subtitle = if (isEp) epLabel() else "",

@@ -623,7 +623,7 @@ fun GomeApp(
                             // （1.0.563 首页卡死 3416ms，flushAndSubmit）。
                             // 跳过帧胶囊用上一录制帧，模糊不关、跟随不丢。
                             val nowMs = System.currentTimeMillis()
-                            if (nowMs - titleBackdrop.lastRecordMs >= 32) {
+                            if (nowMs - titleBackdrop.lastRecordMs >= 66) {
                             titleBackdrop.lastRecordMs = nowMs
                             titleLayer.record(
                                 IntSize(

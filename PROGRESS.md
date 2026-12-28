@@ -447,3 +447,4 @@
 - 1.0.565：James 纠正面板模糊在，只四角深色残留，白纱不动。DWM 圆角偏好 ROUND→DONOTROUND（小圆角裁模糊层出环带），边框色关。版本 1.0.564→1.0.565。实机复验：四角无深色残留、模糊实时跟随不变；日志 accentBlurBehind ok=true。
 - 1.0.565 追加：James 拍板面板圆角统一 8 对齐系统模糊层弧度，DWM 恢复 ROUND。实机复验四角无深色残留、模糊实时跟随。
 - 1.0.565 追加：James 定换回系统 acrylic 实时模糊，圆角统一 8，白纱 alpha 85 量级。日志 acrylicBlurBehind ok=true。
+- 1.0.565 追加首页卡死：日志 17:39:17 Freeze 3297ms flushFrame，轮播 2560 大图上传+顶条重录。限频 66ms、大图 1920。

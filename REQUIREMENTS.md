@@ -254,3 +254,4 @@
 - [x] 改：DWM 圆角偏好改 DONOTROUND 关系统小圆角裁剪，外形只由 SetWindowRgn 内容半径决定；DWMWA_BORDER_COLOR 设 COLOR_NONE 关系统边框深边。白纱量、内容圆角半径、面板位置、实时 accent 纯模糊不变，三面板统一
 - [x] James 拍板：面板圆角统一半径 8 与系统模糊层弧度对齐（PlayerGlassCard/EpisodePanel 16→8，FrostedPopup 本为 8），DWM 圆角偏好恢复 ROUND，两弧重合无环带。白纱量与实时模糊不动
 - [x] James 定：换回系统 acrylic 实时模糊（state=4）继续调圆角，面板圆角统一 8；白纱量对齐主页观感 alpha 85 量级（系统 tint 0x55，本地 paint 白纱 acrylic 时不叠）
+- [x] 首页又卡死（James 日志 17:39:17 超 3297ms，渲染线程 flushFrame，轮播每 5s 加载 2560 大图纹理上传叠顶条 30fps 重录整内容）：顶条重录限频 32→66ms，轮播大图 maxWidth 2560→1920 降纹理上传量。顶栏模糊不关
