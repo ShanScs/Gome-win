@@ -51,7 +51,6 @@ class EpisodePanel(
     companion object {
         /** 当前打开的选集面板（退出播放器时统一关闭） */
         @Volatile var current: EpisodePanel? = null
-        fun isOpen(): Boolean = current?.dialog?.isShowing == true
         fun dismissCurrent() { try { current?.dismiss() } catch (_: Throwable) { } }
         private val thumbExecutor = Executors.newFixedThreadPool(4)
         private val thumbCache = ConcurrentHashMap<String, ImageIcon>()

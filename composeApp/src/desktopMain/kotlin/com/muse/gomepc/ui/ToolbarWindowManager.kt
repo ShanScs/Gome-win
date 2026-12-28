@@ -22,13 +22,12 @@ object ToolbarWindowManager {
         syncTimer = javax.swing.Timer(200) {
             val w = window ?: return@Timer
             val v = try { currentIsVisible?.invoke() ?: false } catch (_: Throwable) { false }
-            // 失焦隐藏：主窗口与工具栏窗口都不在前台时隐藏（切到别的 App 时不悬在上面）
-            val anyFocused = try {
-                owner.isFocused || w.isFocused
-            } catch (_: Throwable) { true }
-            val show = v && anyFocused
+            // 控制栏常显（James 要求删自动隐藏）：不再失焦隐藏，
+            // 面板打开抢焦也不会把控制栏藏掉。owned 窗口 z 序随主窗口，
+            // 切其他应用自然降层，不悬在上面。
+            val show = v
             if (w.isVisible != show) {
-                DebugLog.d("UI", "工具栏可见性变化: $show (请求=$v 聚焦=$anyFocused)")
+                DebugLog.d("UI", "工具栏可见性变化: $show (请求=$v)")
                 w.isVisible = show
                 if (!show) {
                     // setVisible(false)可能无效，强制移出屏幕确保隐藏

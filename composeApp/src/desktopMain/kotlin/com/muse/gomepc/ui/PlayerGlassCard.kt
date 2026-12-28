@@ -29,8 +29,6 @@ object PlayerGlassCard {
     )
 
     private var dialog: JDialog? = null
-    /** 面板是否打开（控制栏自动隐藏暂停判断） */
-    fun isOpen(): Boolean = dialog?.isShowing == true
     private var outsideListener: AWTEventListener? = null
     private var slideTimer: Timer? = null
     private var liveSession: LiveGlass.Session? = null

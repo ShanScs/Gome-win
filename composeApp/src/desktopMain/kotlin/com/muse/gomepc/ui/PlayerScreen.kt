@@ -454,27 +454,8 @@ fun PlayerScreen(
     // 线程安全的可见性（供 Swing EDT 的工具栏 Timer 读取，避免 Compose State 跨线程读不到更新）
     // 用 remember 持有 AtomicBoolean，避免重组时重置
     val toolbarVisibleFlag = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
-    // 最后交互时间戳，每次鼠标动刷新，3秒无交互自动隐藏
+    // 最后交互时间戳（鼠标活动记录；控制栏自动隐藏已按 James 要求删除，常显）
     val lastInteraction = remember { java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis()) }
-    // 显示后3秒自动隐藏（时间戳方式，每次交互重置）
-    LaunchedEffect(Unit) {
-        while (true) {
-            kotlinx.coroutines.delay(100)
-            val visible = controlsVisibleState.value
-            toolbarVisibleFlag.set(visible)
-            // 面板打开期间控制栏保持显示：鼠标在面板上不经过视频区监听，
-            // 计时不刷新，3 秒后控制栏自动隐藏（James 1.0.565 问）
-            if (PlayerGlassCard.isOpen() || EpisodePanel.isOpen() || FrostedPopup.isOpen()) {
-                lastInteraction.set(System.currentTimeMillis())
-                if (!visible) controlsVisibleState.value = true
-            } else if (visible && !dragging) {
-                if (System.currentTimeMillis() - lastInteraction.get() > 3000) {
-                    com.muse.gomepc.player.DebugLog.d("UI", "controlsVisible 自动隐藏")
-                    controlsVisibleState.value = false
-                }
-            }
-        }
-    }
     // 兼容旧日志：controlsVisible变化时打日志
     LaunchedEffect(controlsVisible) {
         com.muse.gomepc.player.DebugLog.d("UI", "controlsVisible 变化: $controlsVisible")

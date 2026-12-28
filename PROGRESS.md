@@ -450,3 +450,4 @@
 - 1.0.565 追加首页卡死：日志 17:39:17 Freeze 3297ms flushFrame，轮播 2560 大图上传+顶条重录。限频 66ms、大图 1920。
 - 1.0.566：面板圆角披锋。AWT shape/SetWindowRgn 硬边二值裁剪叠 DWM 抗锯齿边出毛刺；DWM 成功只留单层裁剪清硬边，失败回退区域；三面板描边 VALUE_STROKE_PURE。半径 8/实时 acrylic 不变。实机复验四角边缘平滑无毛刺、模糊实时跟随；日志 roundCorners dwm=true rgn=false。
 - 1.0.566 追加：面板打开期间控制栏保持显示，自动隐藏计时暂停（PlayerGlassCard/EpisodePanel/FrostedPopup isOpen 判断）。
+- 1.0.567：James 定删控制栏自动隐藏、不要暂停逻辑。删 PlayerScreen 3 秒计时隐藏、ToolbarWindowManager 失焦隐藏、1.0.566 面板暂停与三面板 isOpen。控制栏常显。实机复验开任意面板控制栏不消失。
