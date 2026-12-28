@@ -413,6 +413,11 @@ fun PlayerScreen(
     var introRange by remember(episodeId) { mutableStateOf<Pair<Double, Double>?>(null) }
     // fileLoaded/resumeApplied 提前声明：片头片尾判定在文件靠前处就要读它们
     var fileLoaded by remember(episodeId) { mutableStateOf(false) }
+    // 加载窗定时器/回调在 EDT 读最新 fileLoaded：只靠 LaunchedEffect 边沿
+    // 关闭时，fileLoaded 先 true、加载窗后创建就永远不关，黑屏盖住画面
+    // （1.0.575 实机加载中黑屏，日志已起播续播 961 秒）。
+    val fileLoadedRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    fileLoadedRef.set(fileLoaded)
     var resumeApplied by remember(episodeId) { mutableStateOf(false) }
     /** 把 Prefs 里的弹幕样式应用到引擎（1:1 Android applyDanmakuStyle） */
     fun applyDanmakuStyleToEngine(e: DanmakuEngine) {
@@ -812,17 +817,21 @@ fun PlayerScreen(
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(300)
-            val btns = overlayBtnsRef.get()
-            val canvas = pendingCanvasRef.get()
-            val root = canvasRootRef.get()
-            // 跟随工具栏窗口实际可见：只看 controlsVisible 标志时失焦隐藏
-            // 标志仍 true，返回/标记悬着不隐藏（1.0.571 实机截图）。
-            val controlsOn = ToolbarWindowManager.isToolbarShowing()
-            val seekBounds = ToolbarWindowManager.seekBoundsOnScreen()
-            val rowBounds = ToolbarWindowManager.progressRowBoundsOnScreen()
-            val anchorBounds = ToolbarWindowManager.markAnchorBoundsOnScreen()
             javax.swing.SwingUtilities.invokeLater {
                 try {
+                    // 状态在 EDT 执行时现读，不在排队前捕获：加载阶段 EDT
+                    // 忙，invokeLater 排队期间控制栏已隐藏/锚点已 null，
+                    // 旧捕获仍把返回/片头按旧位置显示，黑屏上悬在左下
+                    // （1.0.575 实机加载中截图，日志锚点 null 与正常交替）。
+                    val btns = overlayBtnsRef.get()
+                    val canvas = pendingCanvasRef.get()
+                    val root = canvasRootRef.get()
+                    // 跟随工具栏窗口实际可见：只看 controlsVisible 标志时失焦隐藏
+                    // 标志仍 true，返回/标记悬着不隐藏（1.0.571 实机截图）。
+                    val controlsOn = ToolbarWindowManager.isToolbarShowing()
+                    val seekBounds = ToolbarWindowManager.seekBoundsOnScreen()
+                    val rowBounds = ToolbarWindowManager.progressRowBoundsOnScreen()
+                    val anchorBounds = ToolbarWindowManager.markAnchorBoundsOnScreen()
                     // 标记按钮锚不到进度行就隐藏，绝不落回 bottomOffset 贴底
                     // （锚点为空时落左下压音量条，James 实机截图）。
                     val visibleBtns = btns.filter {
@@ -910,7 +919,7 @@ fun PlayerScreen(
                     } else {
                         // 位置跟随（窗口移动/缩放）不重建内容
                         wins.forEachIndexed { i, win ->
-                            if (i >= visibleBtns.size) return@forEachIndexed
+                            if (i >= visibleBtns.size) { win.isVisible = false; return@forEachIndexed }
                             val b = visibleBtns[i]
                             val pos = btnPos(b, win.size)
                             if (win.x != pos.x || win.y != pos.y) win.setLocation(pos.x, pos.y)
@@ -921,7 +930,12 @@ fun PlayerScreen(
                             win.toFront()
                         }
                     }
-                } catch (_: Throwable) { }
+                } catch (t: Throwable) {
+                    // 不静默吞：同步异常会让旧按钮窗口残留悬着
+                    com.muse.gomepc.player.DebugLog.d("UI", "悬浮按钮同步失败: ${t.message}")
+                    try { overlayWindowsRef.get().forEach { it.isVisible = false } } catch (_: Throwable) { }
+                    overlaySigRef.set("")
+                }
             }
         }
     }
@@ -2093,6 +2107,12 @@ fun PlayerScreen(
                     // GPU 路径等 tryInitPlayer 结果：成功不建，失败回退时再建。
                     // 先黑屏转圈网速，之后再建弹幕工具栏
                     try {
+                        // 单例：重复回调先关旧加载窗再建，旧窗引用被覆盖后
+                        // 无人关闭会整屏黑盖住画面。已 fileLoaded 不再显示。
+                        try { loadingTimerRef?.stop() } catch (_: Throwable) { }
+                        try { loadingWindowRef?.isVisible = false; loadingWindowRef?.dispose() } catch (_: Throwable) { }
+                        loadingWindowRef = null
+                        if (!fileLoadedRef.get()) {
                         val lw = javax.swing.JWindow(root)
                         lw.focusableWindowState = false
                         lw.background = java.awt.Color.BLACK
@@ -2121,6 +2141,14 @@ fun PlayerScreen(
                         loadingLabelRef = label
                         var dots = 0
                         val t = javax.swing.Timer(16) {
+                            // 自查关闭：不只等 LaunchedEffect 边沿，fileLoaded
+                            // 已 true 时加载窗自己关，不黑屏盖画面。
+                            if (fileLoadedRef.get()) {
+                                try { loadingTimerRef?.stop() } catch (_: Throwable) { }
+                                try { lw.isVisible = false; lw.dispose() } catch (_: Throwable) { }
+                                if (loadingWindowRef === lw) loadingWindowRef = null
+                                return@Timer
+                            }
                             angle = (angle - 5.76 + 360) % 360
                             spinner.repaint()
                             dots = ((System.currentTimeMillis() / 500) % 4).toInt()
@@ -2133,6 +2161,7 @@ fun PlayerScreen(
                         }
                         t.start()
                         loadingTimerRef = t
+                        }
                     } catch (_: Throwable) { }
                     javax.swing.Timer(400) {
                         if (!canvas.isShowing) return@Timer
