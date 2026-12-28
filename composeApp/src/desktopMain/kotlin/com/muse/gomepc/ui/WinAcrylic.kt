@@ -71,7 +71,7 @@ object WinAcrylic {
     private const val WCA_ACCENT_POLICY = 19
     // 纯模糊、无系统色层。不要用 4(ACRYLICBLURBEHIND)：整矩形白纱环带
     // 四角白色月牙，见类注释。
-    private const val ACCENT_ENABLE_BLURBEHIND = 3
+    private const val ACCENT_ENABLE_ACRYLICBLURBEHIND = 4
 
     private val user32: User32? by lazy {
         try {
@@ -122,9 +122,15 @@ object WinAcrylic {
             // 全关）；gradientColor=0：不给系统任何色层，纯模糊。白纱只
             // 由面板 paint 本地绘制，避免系统层与内容圆角之间再出环带。
             val accent = AccentPolicy().apply {
-                accentState = ACCENT_ENABLE_BLURBEHIND
+                accentState = ACCENT_ENABLE_ACRYLICBLURBEHIND
                 accentFlags = 0
-                gradientColor = 0
+                gradientColor = run {
+                    val a = (tintArgb ushr 24) and 0xFF
+                    val r = (tintArgb ushr 16) and 0xFF
+                    val g = (tintArgb ushr 8) and 0xFF
+                    val b = tintArgb and 0xFF
+                    (a shl 24) or (b shl 16) or (g shl 8) or r
+                }
                 animationId = 0
                 write()
             }
@@ -135,10 +141,10 @@ object WinAcrylic {
                 write()
             }
             val ok = u.SetWindowCompositionAttribute(hwnd, data)
-            DebugLog.d("UI", "WinAcrylic accentBlurBehind ok=$ok state=$ACCENT_ENABLE_BLURBEHIND flags=0 color=0 r=$radiusPx bounds=${window.width}x${window.height}")
+            DebugLog.d("UI", "WinAcrylic acrylicBlurBehind ok=$ok state=$ACCENT_ENABLE_ACRYLICBLURBEHIND flags=0 tint=${Integer.toHexString(tintArgb)} r=$radiusPx bounds=${window.width}x${window.height}")
             ok
         } catch (t: Throwable) {
-            DebugLog.d("UI", "WinAcrylic accentBlurBehind 失败: ${t.message}")
+            DebugLog.d("UI", "WinAcrylic acrylicBlurBehind 失败: ${t.message}")
             false
         }
     }

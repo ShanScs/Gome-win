@@ -105,7 +105,7 @@ class EpisodePanel(
                     }
                 }
                 // BlurBehind 只模糊无白纱，白纱本地全覆盖绘制
-                g2.color = if (PlayerGlassCard.dark) Color(24, 30, 38, 195) else Color(255, 255, 255, 175)
+                g2.color = if (acrylic) Color(255, 255, 255, 0) else if (PlayerGlassCard.dark) Color(24, 30, 38, 195) else Color(255, 255, 255, 175)
                 g2.fillRect(0, 0, width, height)
                 g2.paint = GradientPaint(0f, 0f,
                     if (PlayerGlassCard.dark) Color(255, 255, 255, 36) else Color(255, 255, 255, 153),
@@ -250,7 +250,7 @@ class EpisodePanel(
         dlg.isVisible = true
         dlg.toFront()
         // 实时模糊优先 DWM acrylic，失败回退抓帧活模糊
-        acrylic = WinAcrylic.apply(dlg, if (PlayerGlassCard.dark) 0xC3181E26.toInt() else 0xAFFFFFFF.toInt(), 8)
+        acrylic = WinAcrylic.apply(dlg, if (PlayerGlassCard.dark) 0x55181E26.toInt() else 0x55FFFFFF.toInt(), 8)
         WinAcrylic.roundCorners(dlg, 8)
         if (acrylic) content.repaint()
         liveSession = if (acrylic) null else LiveGlass.start({ dlg.bounds }) { img ->

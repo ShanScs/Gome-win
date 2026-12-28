@@ -265,7 +265,7 @@ object PlayerGlassCard {
                 // 白纱 165：与主页 Haze 设置卡观感对齐（James 两图对比：播放器面板更透、人影可辨；
                 // 主页海报糊到不可辨）。参数等效说法不算数，以观感为准更糊+更实。
                 // BlurBehind 只模糊无白纱，白纱本地全覆盖绘制
-                g2.color = if (dark) Color(24, 30, 38, 185) else Color(255, 255, 255, 165)
+                g2.color = if (acrylic) Color(255, 255, 255, 0) else if (dark) Color(24, 30, 38, 185) else Color(255, 255, 255, 165)
                 g2.fillRect(0, 0, width, height)
                 // 顶部高光
                 val grad = GradientPaint(
@@ -357,7 +357,7 @@ object PlayerGlassCard {
         dlg.toFront()
         // 实时模糊优先：DWM acrylic 模糊面板背后的视频（系统合成、零抓帧）；
         // 失败回退 LiveGlass 抓帧活模糊
-        acrylic = WinAcrylic.apply(dlg, if (dark) 0xB9181E26.toInt() else 0xA5FFFFFF.toInt(), 8)
+        acrylic = WinAcrylic.apply(dlg, if (dark) 0x55181E26.toInt() else 0x55FFFFFF.toInt(), 8)
         WinAcrylic.roundCorners(dlg, 8)
         if (acrylic) root.repaint()
         liveSession = if (acrylic) null else LiveGlass.start({ dlg.bounds }) { img ->

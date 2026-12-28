@@ -92,7 +92,7 @@ class FrostedPopup(
                     }
                 }
                 // BlurBehind 只模糊无白纱，白纱本地全覆盖绘制
-                g2.color = if (acrylic || backdrop != null) Color(255, 255, 255, 165) else Color(255, 255, 255, 0xD9)
+                g2.color = if (acrylic) Color(255, 255, 255, 0) else if (backdrop != null) Color(255, 255, 255, 165) else Color(255, 255, 255, 0xD9)
                 g2.fillRect(0, 0, width, height)
                 g2.paint = GradientPaint(
                     0f, 0f, Color(255, 255, 255, 153),
@@ -282,7 +282,7 @@ class FrostedPopup(
         dlg.isVisible = true
         dlg.toFront()
         // 实时模糊优先 DWM acrylic，失败回退抓帧活模糊
-        acrylic = WinAcrylic.apply(dlg, 0xA5FFFFFF.toInt(), CORNER_RADIUS / 2)
+        acrylic = WinAcrylic.apply(dlg, 0x55FFFFFF.toInt(), CORNER_RADIUS / 2)
         WinAcrylic.roundCorners(dlg, CORNER_RADIUS / 2)
         if (acrylic) content.repaint()
         liveSession = if (acrylic) null else LiveGlass.start({ dlg.bounds }) { img ->
