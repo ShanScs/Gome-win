@@ -263,3 +263,12 @@
 ### 1.0.567 点开卡片控制栏仍被隐藏（2026-12-28，James 1.0.566 实机确认）
 - [x] James 定：删控制栏自动隐藏代码，不要暂停逻辑。出处：3 秒计时隐藏与 ToolbarWindowManager 失焦隐藏均在 1.0.543 原源码已有，1.0.566 加的面板暂停判断（PlayerScreen + 三面板 isOpen）一并删。控制栏常显
 - [x] 控制栏双层叠加：旧 Compose 顶/底控制条（进度条/弹幕开/全屏/日志）透出在 AwtToolbarPanel 下，删旧层，只留 AWT 一层
+
+### 1.0.568 播放连续性整批（2026-12-28 James 批准整批，复查安卓 2.0.81 后实现）
+核查结论（逐项核安卓源码）与默认取舍：外挂字幕只详情入口；片尾不做服务器 credits 章节（安卓没有）；标记按钮保留 PC 悬浮形态，只改语义+电影门控。
+- [x] 共用前置：PlayerScreen mediaSourceId 改 var currentMediaSourceId by remember(episodeId)，取址/reportPlaying 改读它，reportProgress/reportStopped 补传源；applyTrackSelection 扩统一 applyTracksOnFileLoaded（详情指定>每剧记忆>默认中文）；工具栏单例新回调切集更新（updateContinuityCallbacks，仿 updateEpisodeCallbacks）；MpvPlayer.TrackInfo 扩 codec/channels/default/forced/external/ffIndex，工具栏删自有 getTracks 改 player.listTracks()，保留原始 title 不替换
+- [x] 1 切版本：复制 ic_detail_version.xml 到 PC drawable，工具栏右组首位版本钮；showVersionDialog 现取 PlaybackInfo 列 MediaSource（Name+WxH，当前勾），点新源双写 Prefs picked_source_<episodeId>/picked_source_name_<seriesKey>，内存变量同步（安卓切集不跟随是 bug 不照抄），同 mpv 实例 play 新址 seek 回原位置恢复暂停、重应用音轨字幕记忆、reportPlaying 新源；取址严格模式源不命中报错不 Static 冒充；详情弹窗 tid 改选中集、双写、读回画勾失效清；起播顺序 详情id>按剧名找源>默认；切集清旧 id 按名找源
+- [x] 2 每剧记忆：Prefs audio_lang_/audio_track_/manual_sub_<seriesKey>。音频手动选双存语言+codec|声道|序号，详情选存语言命中补身份，应用顺序 详情>记忆(语言归一匹配优先default，不中 codec+声道唯一/序号兜底)>默认，语言归一表照抄安卓 PlayerActivity normalizeAudioLang。字幕只存播放器手动签名 lang||title，关闭清记忆，双空不写，顺序 详情>记忆>默认简中。详情选择改传 Emby 流 Index 按 ff-index 匹配
+- [x] 3 外挂字幕：详情字幕弹窗读 IsExternal/Codec 标外挂，三字段 subtitleExternal/Index/Codec 贯通 PlaybackSelection/Screen.Player/PlayerScreen；YambyClient.downloadSubtitleBytes 1MB 上限抛错；fileLoaded 后下载 BOM 转 UTF-8 写临时文件 sub-add select 置手动标志，失败提示回落默认简中，代际校验，切集/切版本不带
+- [x] 4 跳过片头片尾：YambyClient.getIntroRange 拉 Chapters 首个 intro 章节，区间内出跳过片头按钮 seek 章末不自动；手动片头 fileLoaded 后自动 seek 一次；手动片尾 remain<manualOutro+5 起 5 秒倒计时提前；最后一集退出播放器倒计时标已看退出；标记按钮前后 3 分钟出现，电影不出现，0 秒拒绝提示；门控 fileLoaded、seek 重置倒计时、切版本期间暂停判定、集列表未到不立倒计时
+- [x] 追加：音量条拖动无效修复（刻度不一致：拖动回写 0-1、同步再除 100 刷回近 0；且只松手写音量。改全程 0-100、按下/拖动/松手实时写 mpv volume、拖动中同步不回写）

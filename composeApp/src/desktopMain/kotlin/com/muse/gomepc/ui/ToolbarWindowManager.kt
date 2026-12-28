@@ -73,6 +73,9 @@ object ToolbarWindowManager {
         onDanmakuImport: ((String) -> Int)? = null,
         onDanmakuStyleChanged: (() -> Unit)? = null,
         getTopTitle: (() -> String)? = null,
+        onVersion: ((java.awt.Component) -> Unit)? = null,
+        onAudioTrackPicked: ((MpvPlayer.TrackInfo) -> Unit)? = null,
+        onSubtitleTrackPicked: ((MpvPlayer.TrackInfo?) -> Unit)? = null,
         getVolume: (() -> Float)? = null,
         onVolumeChange: ((Float) -> Unit)? = null
     ) {
@@ -110,6 +113,9 @@ object ToolbarWindowManager {
                         onDanmakuSearch = onDanmakuSearch,
                         onDanmakuImport = onDanmakuImport,
                         onDanmakuStyleChanged = onDanmakuStyleChanged,
+                        onVersion = onVersion,
+                        onAudioTrackPicked = onAudioTrackPicked,
+                        onSubtitleTrackPicked = onSubtitleTrackPicked,
                         getTopTitle = getTopTitle
                     )
                     win.contentPane.add(panel)
@@ -132,6 +138,7 @@ object ToolbarWindowManager {
                     panel?.updateNetSpeedCallback(getNetSpeed)
                     panel?.updateDanmakuCallbacks(onToggleDanmaku, isDanmakuEnabled)
                     panel?.updateDanmakuActionCallbacks(onDanmakuSearch, onDanmakuImport, onDanmakuStyleChanged)
+                    panel?.updateContinuityCallbacks(onVersion, onAudioTrackPicked, onSubtitleTrackPicked)
                     panel?.updateVolumeCallback(onVolumeChange)
                     panel?.startRefreshTimer()
                 } catch (_: Throwable) { }

@@ -226,18 +226,64 @@ fun PlayerScreen(
     hwdec: String = defaultHwdec(),
     /** 断点续播位置（秒），0=从头播 */
     startPositionSec: Double = 0.0,
-    /** 详情页选的版本（MediaSourceId），空=默认版本 */
+    /** 详情页选的版本（MediaSourceId），空=未指定（按剧存版本名找源，再默认） */
     mediaSourceId: String = "",
-    /** 详情页选的音轨序号（同类音轨中的第 N 条），-1=未选择 */
+    /** 详情页选的音轨 Emby 流 Index（按 ff-index 匹配），-1=未选择 */
     audioIndex: Int = -1,
-    /** 详情页选的字幕序号（同类字幕中的第 N 条），-1=关闭字幕，-2=未选择（走 mpv 默认） */
+    /** 详情页选的字幕 Emby 流 Index，-1=关闭字幕，-2=未选择（走每剧记忆/默认简中） */
     subtitleIndex: Int = -2,
+    /** 详情页选中的是外挂字幕（只详情入口；切集/切版本不带） */
+    subtitleExternal: Boolean = false,
+    subtitleExternalIndex: Int = -1,
+    subtitleExternalCodec: String = "",
     onBack: () -> Unit,
     onFullscreen: () -> Unit,
     onSwitchEpisode: ((episodeId: String, episodeIndex: Int, resumeSec: Double) -> Unit)? = null
 ) {
     val player = remember(episodeId) { MpvPlayer() }
     val prefs = remember { com.muse.gomepc.emby.Prefs }
+    // ---------- 播放连续性状态（1.0.568） ----------
+    /** 每剧记忆键：剧用 seriesId（即 itemId），电影用 itemId 本身，与安卓 audioPrefKey/subPrefKey 同规则 */
+    val seriesKey = itemId
+    /** 电影门控：电影的 episodeId == itemId（标记按钮/手动片头片尾不出现） */
+    val isMovie = episodeId == itemId
+    /** 当前在播源 id：详情指定起步，切集清旧 id（参数变空）后按剧存版本名找源；切版本时同步更新 */
+    var currentMediaSourceId by remember(episodeId) { mutableStateOf(mediaSourceId) }
+    val currentSourceRef = remember { java.util.concurrent.atomic.AtomicReference(mediaSourceId) }
+    fun setCurrentSource(id: String) {
+        currentMediaSourceId = id
+        currentSourceRef.set(id)
+    }
+    /** 按剧存的版本名（内存副本）：切版本时同步更新，切集跟随（安卓切集不跟随是 bug，不照抄） */
+    var seriesPickedVersionName by remember(episodeId) {
+        mutableStateOf(prefs.pickedSourceName(seriesKey))
+    }
+    // 详情页指定的一次性选择（可变副本：应用一次即消费，切版本时清掉重走每剧记忆）
+    var detailAudioIndex by remember(episodeId) { mutableStateOf(audioIndex) }
+    var detailSubtitleIndex by remember(episodeId) { mutableStateOf(subtitleIndex) }
+    var detailSubExternal by remember(episodeId) { mutableStateOf(subtitleExternal) }
+    var detailSubExternalIndex by remember(episodeId) { mutableStateOf(subtitleExternalIndex) }
+    var detailSubExternalCodec by remember(episodeId) { mutableStateOf(subtitleExternalCodec) }
+    /** 切版本进行中：期间暂停片尾判定，fileLoaded 后清 */
+    var switchingVersion by remember(episodeId) { mutableStateOf(false) }
+    /** 切版本后要恢复的位置/暂停态（新文件 fileLoaded + duration 就绪后应用） */
+    var pendingVersionSeek by remember(episodeId) { mutableStateOf<Double?>(null) }
+    var pendingVersionPaused by remember(episodeId) { mutableStateOf(false) }
+    /** 播放代际：每次 play/切地址/切版本递增，外挂字幕下载与轨道应用用它丢弃过期结果 */
+    val playGenRef = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    /** 用户在本文件手动选过轨的代际：轨道应用重试不许覆盖手动选择 */
+    val manualPickedGenRef = remember { java.util.concurrent.atomic.AtomicInteger(-1) }
+    /** 播放器轻提示（外挂失败/标记拒绝/切版本结果），4 秒自动消失 */
+    var playerHint by remember(episodeId) { mutableStateOf<String?>(null) }
+    /** 标记按钮状态版本号：Prefs 不是 Compose 状态，标记后递增触发重组 */
+    var skipMarkVersion by remember(episodeId) { mutableStateOf(0) }
+    /** 片尾倒计时重置键：用户 seek 时递增，倒计时从 5 重数 */
+    var countdownResetKey by remember(episodeId) { mutableStateOf(0) }
+    /** 服务器章节片头区间（秒），null=无数据 */
+    var introRange by remember(episodeId) { mutableStateOf<Pair<Double, Double>?>(null) }
+    // fileLoaded/resumeApplied 提前声明：片头片尾判定在文件靠前处就要读它们
+    var fileLoaded by remember(episodeId) { mutableStateOf(false) }
+    var resumeApplied by remember(episodeId) { mutableStateOf(false) }
     /** 把 Prefs 里的弹幕样式应用到引擎（1:1 Android applyDanmakuStyle） */
     fun applyDanmakuStyleToEngine(e: DanmakuEngine) {
         e.setAreaRatio(prefs.danmakuArea)
@@ -296,7 +342,11 @@ fun PlayerScreen(
     androidx.compose.runtime.LaunchedEffect(duration) { durationRef.set(duration) }
     // 跳过片头/片尾状态
     var showSkipIntro by remember(episodeId) { mutableStateOf(false) }
+    /** 章节片头跳过目标（章末秒数） */
+    var skipIntroTarget by remember(episodeId) { mutableStateOf<Double?>(null) }
     var showNextEp by remember(episodeId) { mutableStateOf(false) }
+    /** 片尾倒计时是"退出播放器"（最后一集）而非"跳到下一集" */
+    var outroIsExit by remember(episodeId) { mutableStateOf(false) }
     var nextEpCountdown by remember(episodeId) { mutableStateOf(5) }
     // —— 自动跳集状态（1.0.356 修复方案，在 1.0.354 备份代码上重新落地）——
     // outroDismissed 按集键控：倒计时被取消/解析失败后，本集内不再被进度重算弹回
@@ -312,18 +362,6 @@ fun PlayerScreen(
     LaunchedEffect(episodeId) { currentEpRef.set(episodeId) }
     val navScope = androidx.compose.runtime.rememberCoroutineScope()
     var introSkipped by remember(episodeId) { mutableStateOf(false) }
-    // 监听播放进度，更新跳过按钮显示
-    androidx.compose.runtime.LaunchedEffect(timePos, duration) {
-        val seriesId = itemId // 用 itemId 作为 seriesId
-        val manualIntro = prefs.getSkipIntroSec(seriesId)
-        val manualOutro = prefs.getSkipOutroSec(seriesId)
-        // 片头：未跳过且在片头范围内
-        showSkipIntro = !introSkipped && manualIntro > 0 && timePos < manualIntro && timePos >= 0
-        // 片尾：剩余时间小于设定值且有下一集
-        val remain = duration - timePos
-        showNextEp = outroDismissed[episodeId] != true && manualOutro > 0 && duration > 0 && remain < manualOutro && remain > 0 && onSwitchEpisode != null
-        // 时间兜底在 requestAutoAdvance 定义之后单独一个 LaunchedEffect 里（本地函数声明点之前不可见）
-    }
     // 取剧集列表（带缓存）：放倒计时前面，自动跳集要从这里查下一集的真实 id
     var episodeList by remember { mutableStateOf<List<UiEpisode>>(emptyList()) }
     // 季列表与缓存季 id：自动跳集逐季扫描当前集所在季时用（Repo.episodes 只带回默认季的集）
@@ -337,6 +375,58 @@ fun PlayerScreen(
             episodeSeasons = data.seasons
             cachedSeasonId = data.currentSeasonId
         } catch (_: Exception) { }
+    }
+    // 服务器章节片头（每集现取；演示模式不发请求）
+    LaunchedEffect(episodeId) {
+        introRange = if (Repo.demoMode) null else try {
+            com.muse.gomepc.emby.YambyClient.getIntroRange(episodeId)
+        } catch (_: Exception) { null }
+    }
+    // 片头/片尾判定（对齐安卓 updateSkipButton）：
+    // 章节片头区间内出"跳过片头"按钮 seek 章末、不自动；手动片头 fileLoaded 后自动 seek 一次；
+    // 手动片尾 remain<manualOutro+5 起 5 秒倒计时（提前量=倒计时长度）；
+    // 门控：fileLoaded、切版本期间暂停判定、集列表未到不立倒计时、电影无手动片头片尾。
+    androidx.compose.runtime.LaunchedEffect(
+        timePos, duration, fileLoaded, introRange, switchingVersion, episodeList, skipMarkVersion
+    ) {
+        val manualIntro = if (isMovie) 0 else prefs.getSkipIntroSec(seriesKey)
+        val manualOutro = if (isMovie) 0 else prefs.getSkipOutroSec(seriesKey)
+        val range = introRange
+        val inChapterIntro = range != null && fileLoaded && !switchingVersion &&
+            timePos >= range.first && timePos < range.second
+        showSkipIntro = inChapterIntro
+        skipIntroTarget = if (inChapterIntro && range != null) range.second else null
+        // 手动片头自动跳一次：等续播 seek 落地（否则与续播抢位置）、不在章节片头区间内
+        if (!inChapterIntro && manualIntro > 0 && !introSkipped && fileLoaded && !switchingVersion &&
+            pendingVersionSeek == null && (startPositionSec <= 0 || resumeApplied) &&
+            timePos >= 0 && timePos < manualIntro
+        ) {
+            introSkipped = true
+            player.seek(manualIntro.toDouble())
+            engineOnSeek()
+            com.muse.gomepc.player.DebugLog.d("UI", "手动片头自动跳过 -> ${manualIntro}s")
+        }
+        // 手动片尾倒计时
+        val remain = duration - timePos
+        val inOutroWindow = manualOutro > 0 && duration > 0 && fileLoaded && !switchingVersion &&
+            outroDismissed[episodeId] != true && onSwitchEpisode != null &&
+            remain < manualOutro + 5 && remain > 0
+        if (!inOutroWindow) {
+            showNextEp = false
+            outroIsExit = false
+        } else if (episodeList.isEmpty()) {
+            // 集列表未到：不知道有没有下一集，不立倒计时（列表到了本 effect 重算）
+            showNextEp = false
+            outroIsExit = false
+        } else {
+            val idx = episodeList.indexOfFirst { it.id == episodeId }
+            val seasonIdx = episodeSeasons.indexOfFirst { it.id == cachedSeasonId }
+            val hasLaterSeason = seasonIdx >= 0 && seasonIdx < episodeSeasons.lastIndex
+            // 确定是最后一集（在本季列表末位且无后续季）才走退出；定位不到按有下一集处理，
+            // 到点由 requestAutoAdvance 三级解析兜底
+            outroIsExit = idx >= 0 && idx == episodeList.lastIndex && !hasLaterSeason
+            showNextEp = true
+        }
     }
     /** 从第 fromIdx 季之后找第一个非空季的第一集（跨季续播用）；没有返回 null */
     suspend fun firstEpOfLaterSeason(fromIdx: Int): UiEpisode? {
@@ -413,8 +503,20 @@ fun PlayerScreen(
             }
         }
     }
-    // 下一集倒计时
-    androidx.compose.runtime.LaunchedEffect(showNextEp) {
+    /** 最后一集片尾跳过：标已看、退出播放器（对齐安卓 exitPlayerAsLastEpisodeFinished） */
+    fun exitPlayerAsLastEpisodeFinished() {
+        if (switchInitiated) return
+        switchInitiated = true
+        outroDismissed[episodeId] = true
+        showNextEp = false
+        com.muse.gomepc.player.DebugLog.d("UI", "最后一集片尾跳过→标已看退出: $episodeId")
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            try { com.muse.gomepc.emby.YambyClient.setPlayed(episodeId, true) } catch (_: Throwable) { }
+        }
+        onBack()
+    }
+    // 片尾倒计时（下一集/退出播放器共用）；用户 seek 时 countdownResetKey 递增，倒计时重置
+    androidx.compose.runtime.LaunchedEffect(showNextEp, countdownResetKey) {
         if (showNextEp) {
             nextEpCountdown = 5
             while (nextEpCountdown > 0 && showNextEp) {
@@ -422,8 +524,12 @@ fun PlayerScreen(
                 nextEpCountdown--
             }
             if (showNextEp && nextEpCountdown <= 0) {
-                // 倒计时结束：走统一解析（三级回退 + 失败提示），不再静默不切
-                requestAutoAdvance("片尾倒计时")
+                if (outroIsExit) {
+                    exitPlayerAsLastEpisodeFinished()
+                } else {
+                    // 倒计时结束：走统一解析（三级回退 + 失败提示），不再静默不切
+                    requestAutoAdvance("片尾倒计时")
+                }
             }
         }
     }
@@ -431,6 +537,7 @@ fun PlayerScreen(
     // 与 END_FILE 入口都走 requestAutoAdvance，switchInitiated 防重复切集
     androidx.compose.runtime.LaunchedEffect(timePos, duration) {
         if (!timeFallbackFired && !switchInitiated && outroDismissed[episodeId] != true
+            && fileLoaded && !switchingVersion
             && duration > 0 && timePos >= 0 && timePos >= duration - 1.0 && onSwitchEpisode != null) {
             timeFallbackFired = true
             com.muse.gomepc.player.DebugLog.d("UI", "自动跳集：时间兜底触发 timePos=$timePos duration=$duration")
@@ -444,6 +551,15 @@ fun PlayerScreen(
             autoNextHint = null
         }
     }
+    // 播放器轻提示 4 秒后自动消失（只清自己那条，不误清后来的）
+    LaunchedEffect(playerHint) {
+        val hint = playerHint
+        if (hint != null) {
+            kotlinx.coroutines.delay(4000)
+            if (playerHint == hint) playerHint = null
+        }
+    }
+    // 音量唯一状态源，刻度 0-100（工具栏拖动回写同刻度，init 时 setVolume 直写）
     var volume by remember { mutableStateOf(80f) }
     var dragging by remember(episodeId) { mutableStateOf(false) }
     var dragPos by remember(episodeId) { mutableStateOf(0f) }
@@ -463,11 +579,8 @@ fun PlayerScreen(
     val mpvLogs = remember { mutableStateListOf<String>() }
     var showLogs by remember { mutableStateOf(false) }
     var urlTestResult by remember { mutableStateOf<String?>(null) }
-    // 💡 用 remember(episodeId) 确保切集时状态彻底重置，时序不乱
-    var fileLoaded by remember(episodeId) { mutableStateOf(false) }
-    // 断点续播：文件加载完成后只应用一次（1:1 Android pendingSeek 逻辑）；
-    // 接近片尾（剩余不足60秒）则从头开始
-    var resumeApplied by remember(episodeId) { mutableStateOf(false) }
+    // fileLoaded/resumeApplied 已在文件靠前处声明（片头片尾判定要用）；
+    // 断点续播：文件加载完成后只应用一次，接近片尾（剩余不足60秒）则从头开始
     LaunchedEffect(fileLoaded, duration) {
         // 💡 只有当这一集真正的文件加载完成、并且有了真实的 duration 之后，才允许执行续播 seek
         // 监听 duration：fileLoaded 先变 true 时 duration 可能还是 0，等 duration 有了再触发一次
@@ -680,31 +793,46 @@ fun PlayerScreen(
 
 
     // 取播放地址（urlRetryKey：错误层点"重试"时重拉）
+    // 起播顺序：详情指定 id > 按剧存版本名找源 > 默认；切集时参数 id 已清、走按名找源。
+    // 重试时 currentMediaSourceId 已有值（详情/按名/切版本命中过）就严格按它重取。
     var urlRetryKey by remember { mutableStateOf(0) }
     LaunchedEffect(episodeId, urlRetryKey) {
         try {
-            // 详情页选了版本时按版本取流，否则默认取流
-            val urls = if (mediaSourceId.isNotEmpty()) {
-                Repo.playbackUrlsForSource(episodeId, mediaSourceId)
-            } else {
-                Repo.playbackUrls(episodeId)
+            val pickedId = currentMediaSourceId
+            val urls: List<String> = when {
+                pickedId.isNotEmpty() -> Repo.playbackUrlsForSource(episodeId, pickedId)
+                seriesPickedVersionName.isNotEmpty() -> {
+                    val byName = Repo.playbackUrlsForVersion(episodeId, seriesPickedVersionName)
+                    if (byName != null && byName.urls.isNotEmpty()) {
+                        setCurrentSource(byName.mediaSourceId)
+                        byName.urls
+                    } else {
+                        Repo.playbackUrls(episodeId)
+                    }
+                }
+                else -> Repo.playbackUrls(episodeId)
             }
             if (urls.isEmpty()) {
                 urlError = "没有可用播放地址"
             } else {
+                // 默认取址挑中的源也登记为当前源（版本弹窗画勾/上报用）
+                if (currentMediaSourceId.isEmpty()) {
+                    val resolved = com.muse.gomepc.emby.YambyClient.getResolvedSourceId(episodeId)
+                    if (resolved.isNotEmpty()) setCurrentSource(resolved)
+                }
                 // 存完整候选列表：首个地址失败时自动切下一个（Static 兜底），不再只用 first() 后卡死
                 videoUrls = urls
                 videoUrlIndex = 0
                 videoUrl = urls.first()
             }
             // 上报正在播放：放取地址之后异步发，不阻塞取地址/初始化。
-            // 取地址已缓存 PlaySessionId，reportPlaying 不会重复拉一份 PlaybackInfo；
-            // 旧写法先 reportPlaying 再取地址，新集无缓存时要串行发两份 PlaybackInfo + 一份 Playing，多 1~3 秒。
             // play() 成功后 tryInitPlayer 还会再上报一次，本处只补首播的会话记录。
+            val reportSource = currentMediaSourceId
             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
-                try { Repo.reportPlaying(episodeId, mediaSourceId) } catch (_: Exception) { }
+                try { Repo.reportPlaying(episodeId, reportSource) } catch (_: Exception) { }
             }
         } catch (e: Exception) {
+            if (e is CancellationException) throw e
             urlError = "获取播放地址失败：${e.message?.take(120)}"
         }
     }
@@ -778,6 +906,7 @@ fun PlayerScreen(
             return "全部 ${list.size} 个播放地址均失败，最后错误：$reason"
         }
         videoUrlIndex = next
+        playGenRef.incrementAndGet()
         fileLoaded = false
         initError = null
         urlError = null
@@ -873,7 +1002,7 @@ fun PlayerScreen(
                 if (ticks > 0) {
                     kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                         try {
-                            com.muse.gomepc.emby.YambyClient.reportStopped(episodeId, ticks)
+                            com.muse.gomepc.emby.YambyClient.reportStopped(episodeId, ticks, currentSourceRef.get())
                             val dur = durationRef.get()
                             if (dur > 0 && (dur - timePosRef.get() <= 180 || timePosRef.get() / dur > if (dur < 1200) 0.7 else 0.9)) {
                                 com.muse.gomepc.emby.YambyClient.setPlayed(episodeId, true)
@@ -1050,7 +1179,7 @@ fun PlayerScreen(
                             kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
                                 try {
                                     com.muse.gomepc.player.DebugLog.d("UI", "上报开始播放: episodeId=$episodeId")
-                                    val err = com.muse.gomepc.emby.YambyClient.reportPlaying(episodeId, mediaSourceId)
+                                    val err = com.muse.gomepc.emby.YambyClient.reportPlaying(episodeId, currentSourceRef.get())
                                     if (err != null) {
                                         com.muse.gomepc.player.DebugLog.d("UI", "上报开始播放失败: $err")
                                     } else {
@@ -1091,31 +1220,304 @@ fun PlayerScreen(
         tryInitPlayer()
     }
 
-    /** 详情页选的音轨/字幕：按序号取 mpv track-list 里同类第 N 条的 id 再设 aid/sid */
-    fun applyTrackSelection() {
+    // ---------- 统一轨道应用：详情指定 > 每剧记忆 > 默认（1.0.568） ----------
+
+    /** 语言码归一（照抄安卓 PlayerActivity.normalizeAudioLang）：去地区后缀、统一 3 字母后精确比较 */
+    fun normalizeAudioLang(code: String): String {
+        val base = code.trim().lowercase().substringBefore('-').substringBefore('_')
+        return when (base) {
+            "en" -> "eng"
+            "zh", "zho", "cmn" -> "chi"
+            "ja", "jp" -> "jpn"
+            "ko" -> "kor"
+            else -> base
+        }
+    }
+
+    /** 音轨身份序号：ff-index 跨集稳定优先，旧 libmpv 无 ff-index 时回落 mpv id */
+    fun MpvPlayer.TrackInfo.identityIndex(): Int = if (ffIndex >= 0) ffIndex else id
+
+    /** 保存一次音轨选择：语言 + codec|声道|序号 双存（语言为空也存身份，否则切集回默认） */
+    fun saveAudioPref(t: MpvPlayer.TrackInfo) {
         try {
-            val count = player.getPropertyDouble("track-list/count")?.toInt() ?: return
-            fun trackIdsOf(type: String): List<Int> {
-                val ids = mutableListOf<Int>()
-                for (i in 0 until count) {
-                    if (player.getPropertyString("track-list/$i/type") != type) continue
-                    player.getPropertyDouble("track-list/$i/id")?.toInt()?.let { ids.add(it) }
-                }
-                return ids
-            }
-            if (audioIndex >= 0) {
-                trackIdsOf("audio").getOrNull(audioIndex)?.let {
-                    player.setProperty("aid", it.toString())
-                }
-            }
-            when {
-                subtitleIndex == -1 -> player.setSubtitleTrack(-1)
-                subtitleIndex >= 0 -> trackIdsOf("sub").getOrNull(subtitleIndex)?.let {
-                    player.setSubtitleTrack(it)
-                }
-                // subtitleIndex == -2：未选择，走自动选字幕，不动 sid
-            }
+            if (t.lang.isNotEmpty()) prefs.setAudioLangForSeries(seriesKey, t.lang)
+            prefs.setAudioTrackForSeries(seriesKey, "${t.codec}|${t.channels}|${t.identityIndex()}")
         } catch (_: Exception) { }
+    }
+
+    /** 每剧音轨记忆：语言归一匹配优先 default 轨，不中再按 codec+声道唯一/序号兜底 */
+    fun applyAudioMemory(audios: List<MpvPlayer.TrackInfo>): Boolean {
+        val langPref = prefs.getAudioLangForSeries(seriesKey)
+        if (langPref.isNotEmpty()) {
+            val want = normalizeAudioLang(langPref)
+            val sameLang = audios.filter { normalizeAudioLang(it.lang) == want }
+            if (sameLang.isNotEmpty()) {
+                val match = sameLang.firstOrNull { it.isDefault } ?: sameLang.first()
+                if (player.setAudioTrack(match.id)) return true
+            }
+        }
+        val identity = prefs.getAudioTrackForSeries(seriesKey)
+        val parts = identity.split("|")
+        if (parts.size == 3) {
+            val channels = parts[1].toIntOrNull()
+            val idx = parts[2].toIntOrNull()
+            if (channels != null && idx != null) {
+                val same = audios.filter { it.codec == parts[0] && it.channels == channels }
+                if (same.isNotEmpty()) {
+                    val match = if (same.size == 1) same.first()
+                        else same.firstOrNull { it.identityIndex() == idx } ?: same.first()
+                    if (player.setAudioTrack(match.id)) return true
+                }
+            }
+        }
+        return false
+    }
+
+    /** 字幕每剧记忆（lang||title 全串精确匹配）> 默认简中 */
+    fun applySubMemoryOrDefault(subs: List<MpvPlayer.TrackInfo>) {
+        val sig = prefs.getManualSubTrack(seriesKey)
+        if (sig.isNotEmpty()) {
+            val match = subs.firstOrNull { "${it.lang}||${it.title}" == sig && !it.external }
+            if (match != null && player.setSubtitleTrack(match.id)) return
+        }
+        player.selectDefaultChineseSubtitle()
+    }
+
+    /**
+     * 外挂字幕管线（只详情入口）：下载（1MB 上限在 YambyClient）→ BOM 转 UTF-8 →
+     * 写临时文件 sub-add select 置手动标志；失败提示并回落默认简中。
+     * 代际校验：切集/切版本/手动选轨后过期结果一律作废。
+     */
+    fun launchExternalSubtitle(index: Int, codec: String, gen: Int) {
+        val epAtStart = episodeId
+        navScope.launch {
+            try {
+                val file = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    val bytes = com.muse.gomepc.emby.YambyClient.downloadSubtitleBytes(epAtStart, index)
+                    val text = when {
+                        bytes.size >= 2 && bytes[0] == 0xFF.toByte() && bytes[1] == 0xFE.toByte() ->
+                            String(bytes, 2, bytes.size - 2, Charsets.UTF_16LE)
+                        bytes.size >= 2 && bytes[0] == 0xFE.toByte() && bytes[1] == 0xFF.toByte() ->
+                            String(bytes, 2, bytes.size - 2, Charsets.UTF_16BE)
+                        bytes.size >= 3 && bytes[0] == 0xEF.toByte() && bytes[1] == 0xBB.toByte() && bytes[2] == 0xBF.toByte() ->
+                            String(bytes, 3, bytes.size - 3, Charsets.UTF_8)
+                        else -> String(bytes, Charsets.UTF_8)
+                    }
+                    if (text.isBlank()) throw Exception("外挂字幕解析为空")
+                    val ext = when (codec.lowercase()) {
+                        "ass" -> "ass"; "ssa" -> "ssa"; "vtt" -> "vtt"; else -> "srt"
+                    }
+                    val f = java.io.File.createTempFile("gome-extsub-", ".$ext")
+                    f.writeText(text, Charsets.UTF_8)
+                    f.deleteOnExit()
+                    f
+                }
+                if (gen != playGenRef.get() || currentEpRef.get() != epAtStart) return@launch
+                if (manualPickedGenRef.get() == gen) return@launch
+                if (!player.addExternalSubtitle(file.absolutePath)) throw Exception("sub-add 失败")
+                com.muse.gomepc.player.DebugLog.d("UI", "外挂字幕已加载 index=$index codec=$codec")
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                if (gen == playGenRef.get() && currentEpRef.get() == epAtStart) {
+                    playerHint = "外挂字幕加载失败（${e.message?.take(60)}），已使用默认中文字幕"
+                    player.selectDefaultChineseSubtitle()
+                }
+            }
+        }
+    }
+
+    /** fileLoaded 后统一应用音轨/字幕（详情指定 > 每剧记忆 > 默认）；轨道未就绪时重试 */
+    suspend fun applyTracksOnFileLoaded(gen: Int) {
+        repeat(8) { attempt ->
+            if (gen != playGenRef.get()) return
+            if (manualPickedGenRef.get() == gen) return
+            val tracks = player.listTracks()
+            if (tracks.isNotEmpty()) {
+                val audios = tracks.filter { it.type == "audio" }
+                val subs = tracks.filter { it.type == "sub" }
+                // 音轨：详情 Index 按 ff-index 匹配，命中补身份；未命中走记忆，再不行留默认轨
+                if (detailAudioIndex >= 0) {
+                    val match = audios.firstOrNull { it.ffIndex == detailAudioIndex }
+                    detailAudioIndex = -1
+                    if (match != null) {
+                        if (player.setAudioTrack(match.id)) saveAudioPref(match)
+                    } else if (!applyAudioMemory(audios)) {
+                        playerHint = "音轨不存在，未切换，已保留默认音轨"
+                    }
+                } else {
+                    applyAudioMemory(audios)
+                }
+                // 字幕：外挂走下载管线；详情 Index 按 ff-index 匹配；关闭直关；其余记忆 > 默认简中
+                when {
+                    detailSubExternal -> {
+                        val idx = detailSubExternalIndex
+                        val codec = detailSubExternalCodec
+                        detailSubExternal = false
+                        detailSubExternalIndex = -1
+                        detailSubExternalCodec = ""
+                        detailSubtitleIndex = -2
+                        if (idx >= 0) launchExternalSubtitle(idx, codec, gen)
+                        else {
+                            playerHint = "外挂字幕信息不完整，已使用默认中文字幕"
+                            applySubMemoryOrDefault(subs)
+                        }
+                    }
+                    detailSubtitleIndex == -1 -> {
+                        detailSubtitleIndex = -2
+                        player.setSubtitleTrack(-1)
+                    }
+                    detailSubtitleIndex >= 0 -> {
+                        val want = detailSubtitleIndex
+                        detailSubtitleIndex = -2
+                        val match = subs.firstOrNull { it.ffIndex == want }
+                        if (match != null) {
+                            player.setSubtitleTrack(match.id)
+                        } else {
+                            playerHint = "所选字幕不存在，已使用默认中文字幕"
+                            applySubMemoryOrDefault(subs)
+                        }
+                    }
+                    else -> applySubMemoryOrDefault(subs)
+                }
+                return
+            }
+            if (attempt < 7) kotlinx.coroutines.delay(400)
+        }
+        // 轨道一直没出来：至少走默认简中（内部自动选字幕也会兜底）
+        if (gen == playGenRef.get() && manualPickedGenRef.get() != gen) {
+            player.selectDefaultChineseSubtitle()
+        }
+    }
+
+    /** 工具栏手动选音轨：切轨 + 双存每剧记忆 */
+    fun onManualAudioPicked(t: MpvPlayer.TrackInfo) {
+        manualPickedGenRef.set(playGenRef.get())
+        if (player.setAudioTrack(t.id)) saveAudioPref(t)
+    }
+
+    /** 工具栏手动选字幕：切轨 + 存签名；关闭清记忆；lang/title 双空不写 */
+    fun onManualSubtitlePicked(t: MpvPlayer.TrackInfo?) {
+        manualPickedGenRef.set(playGenRef.get())
+        if (t == null) {
+            player.setSubtitleTrack(-1)
+            prefs.setManualSubTrack(seriesKey, "")
+        } else if (player.setSubtitleTrack(t.id)) {
+            if (t.lang.isNotEmpty() || t.title.isNotEmpty()) {
+                prefs.setManualSubTrack(seriesKey, "${t.lang}||${t.title}")
+            }
+        }
+    }
+
+    /**
+     * 切版本：严格取新源地址（不命中报错、不 Static 冒充），双写 picked id/名并同步内存，
+     * 同一 mpv 实例 play 新址，fileLoaded 后 seek 回原位置、恢复暂停态，
+     * 音轨字幕按每剧记忆重应用（详情指定/外挂不带），reportPlaying 新源。
+     */
+    fun switchVersion(srcId: String, srcName: String, desc: String) {
+        if (switchingVersion || srcId.isEmpty() || srcId == currentMediaSourceId) return
+        switchingVersion = true
+        val resumePos = timePosRef.get()
+        val wasPaused = player.isPaused
+        navScope.launch {
+            try {
+                val urls = Repo.playbackUrlsForSource(episodeId, srcId)
+                if (urls.isEmpty()) throw Exception("没有可用播放地址")
+                prefs.setPickedSourceId(episodeId, srcId)
+                prefs.setPickedSourceName(seriesKey, srcName)
+                seriesPickedVersionName = srcName
+                setCurrentSource(srcId)
+                detailAudioIndex = -1
+                detailSubtitleIndex = -2
+                detailSubExternal = false
+                detailSubExternalIndex = -1
+                detailSubExternalCodec = ""
+                videoUrls = urls
+                videoUrlIndex = 0
+                pendingVersionSeek = resumePos
+                pendingVersionPaused = wasPaused
+                resumeApplied = true
+                playGenRef.incrementAndGet()
+                fileLoaded = false
+                duration = 0.0
+                initError = null
+                urlError = null
+                // 不改 videoUrl 状态（避免 LaunchedEffect(videoUrl) 重复 play），同实例直接 play
+                val playErr = try {
+                    player.play(urls.first())
+                } catch (e: Throwable) {
+                    "play异常: ${e.message}"
+                }
+                if (playErr != null) {
+                    val advErr = tryAdvanceUrl("play: $playErr")
+                    if (advErr != null) {
+                        initError = advErr
+                        switchingVersion = false
+                        pendingVersionSeek = null
+                    }
+                } else {
+                    playAttempt++
+                }
+                kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+                    try { Repo.reportPlaying(episodeId, srcId) } catch (_: Exception) { }
+                }
+                playerHint = "已切换：$desc"
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                switchingVersion = false
+                playerHint = "切换版本失败：${e.message?.take(80)}"
+            }
+        }
+    }
+
+    /** 版本弹窗：现取 PlaybackInfo 列 MediaSource（Name+WxH，当前勾），点新源切版本 */
+    fun showVersionDialog(anchor: java.awt.Component) {
+        if (Repo.demoMode) {
+            playerHint = "演示模式无版本信息"
+            return
+        }
+        navScope.launch {
+            try {
+                val json = com.muse.gomepc.emby.YambyClient.getPlaybackInfoJson(episodeId)
+                val sources = json.optJSONArray("MediaSources")
+                if (sources == null || sources.length() == 0) {
+                    playerHint = "无版本信息"
+                    return@launch
+                }
+                val curId = currentMediaSourceId.ifEmpty {
+                    com.muse.gomepc.emby.YambyClient.getResolvedSourceId(episodeId)
+                }
+                val rows = (0 until sources.length()).map { idx ->
+                    val src = sources.getJSONObject(idx)
+                    val name = src.optString("Name", "")
+                    var desc = name
+                    val streams = src.optJSONArray("MediaStreams")
+                    if (streams != null) {
+                        for (j in 0 until streams.length()) {
+                            val st = streams.getJSONObject(j)
+                            if (st.optString("Type") == "Video") {
+                                val w = st.optInt("Width", 0)
+                                val h = st.optInt("Height", 0)
+                                if (w > 0 && h > 0) desc = "$name ${w}x$h"
+                                break
+                            }
+                        }
+                    }
+                    if (desc.isEmpty()) desc = "版本 ${idx + 1}"
+                    val srcId = src.optString("Id", "")
+                    PlayerGlassCard.Row(
+                        label = desc,
+                        checked = srcId.isNotEmpty() && srcId == curId,
+                        action = { switchVersion(srcId, name, desc) }
+                    )
+                }
+                SwingUtilities.invokeLater {
+                    PlayerGlassCard.showRows(owner, "版本", rows, width = 300, anchor = anchor)
+                }
+            } catch (e: Exception) {
+                if (e is CancellationException) throw e
+                playerHint = "取版本失败"
+            }
+        }
     }
 
     /**
@@ -1135,19 +1537,34 @@ fun PlayerScreen(
         // 新地址到达后 LaunchedEffect(videoUrl) 会触发 tryPlay（已初始化则直接 play，未初始化则 init）。
     }
 
-    // 文件加载完成后应用详情页选的音轨/字幕（track-list 刚出来可能为空，延迟再试一次）
+    // 文件加载完成后统一应用轨道（详情 > 每剧记忆 > 默认）
     LaunchedEffect(fileLoaded) {
         if (!fileLoaded) return@LaunchedEffect
         try {
-            kotlinx.coroutines.delay(300)
-            applyTrackSelection()
-            if (player.getPropertyDouble("track-list/count") == null) {
-                kotlinx.coroutines.delay(1500)
-                applyTrackSelection()
-            }
+            applyTracksOnFileLoaded(playGenRef.get())
         } catch (e: CancellationException) {
             throw e
         } catch (_: Exception) { }
+    }
+
+    // 切版本恢复：新文件加载后 seek 回原位置、恢复暂停态（等 duration 就绪，最多 3 秒）
+    LaunchedEffect(fileLoaded) {
+        if (!fileLoaded) return@LaunchedEffect
+        val target = pendingVersionSeek ?: return@LaunchedEffect
+        var waited = 0
+        while (duration <= 0 && waited < 3000) {
+            kotlinx.coroutines.delay(100)
+            waited += 100
+        }
+        if (pendingVersionSeek != target) return@LaunchedEffect
+        pendingVersionSeek = null
+        switchingVersion = false
+        if (target > 0) {
+            player.seek(if (duration > 0) target.coerceAtMost(duration) else target)
+            engineOnSeek()
+        }
+        player.setPaused(pendingVersionPaused)
+        paused = pendingVersionPaused
     }
 
     // videoUrl 就绪后尝试播放（canvas 可能先就绪）：已初始化则直接 play，未初始化则 init 后播放
@@ -1196,7 +1613,7 @@ fun PlayerScreen(
                         val isPaused = paused
                         try {
                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
-                                val err = com.muse.gomepc.emby.YambyClient.reportProgress(episodeId, ticks, isPaused)
+                                val err = com.muse.gomepc.emby.YambyClient.reportProgress(episodeId, ticks, isPaused, currentSourceRef.get())
                                 if (err != null) {
                                     com.muse.gomepc.player.DebugLog.d("UI", "定期上报进度失败: $err")
                                 } else {
@@ -1269,7 +1686,7 @@ fun PlayerScreen(
         getPaused = { paused },
         getTimePos = { if (dragging) dragPos.toDouble() else timePos },
         getDuration = { duration },
-        onSeek = { player.seek(it); engineOnSeek() },
+        onSeek = { player.seek(it); engineOnSeek(); countdownResetKey++ },
         getNetSpeed = { netSpeedText },
         onToggleDanmaku = { toggleDanmaku() },
         isDanmakuEnabled = { danmakuUiOn },
@@ -1330,6 +1747,9 @@ fun PlayerScreen(
                 }
             }
         } else null,
+        onVersion = { anchor -> showVersionDialog(anchor) },
+        onAudioTrackPicked = { t -> onManualAudioPicked(t) },
+        onSubtitleTrackPicked = { t -> onManualSubtitlePicked(t) },
         getVolume = { volume },
         onVolumeChange = { volume = it }
         )
@@ -1431,7 +1851,7 @@ fun PlayerScreen(
             )
         }
 
-        // 跳过片头按钮（右下角，控制条上方）
+        // 跳过片头按钮（服务器章节区间内，右下角控制条上方；点击 seek 章末，不自动）
         if (showSkipIntro) {
             Box(
                 Modifier.align(Alignment.BottomEnd)
@@ -1439,12 +1859,11 @@ fun PlayerScreen(
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xCC000000))
                     .clickable {
-                        val seriesId = itemId
-                        val sec = prefs.getSkipIntroSec(seriesId)
-                        if (sec > 0) {
-                            player.seek(sec.toDouble())
+                        val target = skipIntroTarget
+                        if (target != null) {
+                            player.seek(target)
                             engineOnSeek()
-                            introSkipped = true
+                            countdownResetKey++
                             showSkipIntro = false
                         }
                     }
@@ -1454,23 +1873,33 @@ fun PlayerScreen(
                 Text("跳过片头", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
         }
-        // 设片头按钮（前3分钟内显示，左下角）
-        val showIntroMark = timePos < 180 && timePos >= 0
+        // 标记按钮保留 PC 悬浮形态，只改语义+电影门控；skipMarkVersion 读一次保证标记后重组
+        @Suppress("UNUSED_EXPRESSION") skipMarkVersion
+        // 设片头按钮（前3分钟内显示，左下角；电影不出现）
+        val showIntroMark = !isMovie && timePos < 180 && timePos >= 0
         if (showIntroMark) {
-            val curIntroSet = prefs.getSkipIntroSec(itemId) > 0
+            val curIntroSet = prefs.getSkipIntroSec(seriesKey) > 0
             Box(
                 Modifier.align(Alignment.BottomStart)
                     .padding(start = 20.dp, bottom = 140.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xCC000000).copy(alpha = if (curIntroSet) 1f else 0.7f))
                     .clickable {
-                        val cur = prefs.getSkipIntroSec(itemId)
+                        val cur = prefs.getSkipIntroSec(seriesKey)
                         if (cur > 0) {
-                            prefs.setSkipIntroSec(itemId, 0)
+                            prefs.setSkipIntroSec(seriesKey, 0)
+                            playerHint = "已取消片头跳过"
                         } else {
                             val sec = timePos.toInt().coerceAtLeast(0)
-                            if (sec > 0) prefs.setSkipIntroSec(itemId, sec)
+                            if (sec <= 0) {
+                                playerHint = "当前时间太靠前，无法设为片头"
+                            } else {
+                                prefs.setSkipIntroSec(seriesKey, sec)
+                                introSkipped = false
+                                playerHint = "已设片头跳过：${formatTime(sec.toDouble())}"
+                            }
                         }
+                        skipMarkVersion++
                     }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center
@@ -1478,23 +1907,30 @@ fun PlayerScreen(
                 Text(if (curIntroSet) "片头✓" else "设片头", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
         }
-        // 设片尾按钮（剩余3分钟内显示，右下角）
-        val showOutroMark = duration > 0 && (duration - timePos) < 180 && (duration - timePos) >= 0
+        // 设片尾按钮（剩余3分钟内显示，右下角；电影不出现）
+        val showOutroMark = !isMovie && duration > 0 && (duration - timePos) < 180 && (duration - timePos) >= 0
         if (showOutroMark) {
-            val curOutroSet = prefs.getSkipOutroSec(itemId) > 0
+            val curOutroSet = prefs.getSkipOutroSec(seriesKey) > 0
             Box(
                 Modifier.align(Alignment.BottomEnd)
                     .padding(end = 20.dp, bottom = 190.dp)
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xCC000000).copy(alpha = if (curOutroSet) 1f else 0.7f))
                     .clickable {
-                        val cur = prefs.getSkipOutroSec(itemId)
+                        val cur = prefs.getSkipOutroSec(seriesKey)
                         if (cur > 0) {
-                            prefs.setSkipOutroSec(itemId, 0)
+                            prefs.setSkipOutroSec(seriesKey, 0)
+                            playerHint = "已取消片尾跳过"
                         } else {
                             val remain = (duration - timePos).toInt().coerceAtLeast(0)
-                            if (remain > 0) prefs.setSkipOutroSec(itemId, remain)
+                            if (remain <= 0 || duration <= 0) {
+                                playerHint = "无法获取剩余时间"
+                            } else {
+                                prefs.setSkipOutroSec(seriesKey, remain)
+                                playerHint = "已设片尾跳过：剩余${formatTime(remain.toDouble())}"
+                            }
                         }
+                        skipMarkVersion++
                     }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center
@@ -1502,7 +1938,7 @@ fun PlayerScreen(
                 Text(if (curOutroSet) "片尾✓" else "设片尾", color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
         }
-        // 下一集按钮（右下角，带倒计时；与"跳过片头"按钮错开，避免重叠点不到）
+        // 片尾倒计时按钮（右下角；下一集/退出播放器，与"跳过片头"错开）
         if (showNextEp) {
             Box(
                 Modifier.align(Alignment.BottomEnd)
@@ -1510,16 +1946,25 @@ fun PlayerScreen(
                     .clip(RoundedCornerShape(8.dp))
                     .background(Color(0xCC000000))
                     .clickable {
-                        // 立即跳：先按集标记已取消并隐藏按钮（解析失败也不弹回），再走统一解析切换
-                        outroDismissed[episodeId] = true
-                        showNextEp = false
-                        requestAutoAdvance("点击")
+                        if (outroIsExit) {
+                            exitPlayerAsLastEpisodeFinished()
+                        } else {
+                            // 立即跳：先按集标记已取消并隐藏按钮（解析失败也不弹回），再走统一解析切换
+                            outroDismissed[episodeId] = true
+                            showNextEp = false
+                            requestAutoAdvance("点击")
+                        }
                     }
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
                 Text(
-                    if (nextEpCountdown > 0) "跳到下一集 ($nextEpCountdown)" else "跳到下一集",
+                    when {
+                        outroIsExit && nextEpCountdown > 0 -> "退出播放器 ($nextEpCountdown)"
+                        outroIsExit -> "退出播放器"
+                        nextEpCountdown > 0 -> "跳到下一集 ($nextEpCountdown)"
+                        else -> "跳到下一集"
+                    },
                     color = Color.White,
                     fontSize = 14.sp,
                     fontWeight = FontWeight.Bold
@@ -1527,8 +1972,9 @@ fun PlayerScreen(
             }
         }
 
-        // 自动跳集提示（已是最后一集/无法获取下一集），居中靠下，4 秒自动消失
-        if (autoNextHint != null) {
+        // 提示（自动跳集/外挂/标记/切版本），居中靠下，4 秒自动消失
+        val hintText = playerHint ?: autoNextHint
+        if (hintText != null) {
             Box(
                 Modifier.align(Alignment.BottomCenter)
                     .padding(bottom = 150.dp)
@@ -1537,7 +1983,7 @@ fun PlayerScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Text(autoNextHint!!, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                Text(hintText, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold)
             }
         }
 

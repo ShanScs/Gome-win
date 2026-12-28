@@ -495,14 +495,19 @@ object Repo {
         return YambyClient.getPlaybackUrls(episodeId)
     }
 
-    /** 按详情页选的版本（MediaSourceId）取流；取不到则回退默认取流，不直接抛给 UI */
+    /**
+     * 按选的版本（MediaSourceId）严格取流：源不命中/无直链直接抛给 UI 报错，
+     * 不回退默认取流冒充所选版本（1.0.568 播放连续性）。
+     */
     suspend fun playbackUrlsForSource(episodeId: String, mediaSourceId: String): List<String> {
         if (demoMode) return playbackUrls(episodeId)
-        return try {
-            YambyClient.getPlaybackUrlsForSource(episodeId, mediaSourceId)
-        } catch (_: Exception) {
-            YambyClient.getPlaybackUrls(episodeId)
-        }
+        return YambyClient.getPlaybackUrlsForSource(episodeId, mediaSourceId)
+    }
+
+    /** 按按剧存的版本名取流（切集跟随版本）；找不到返回 null，调用方回落默认 */
+    suspend fun playbackUrlsForVersion(episodeId: String, versionName: String): YambyClient.SourceUrls? {
+        if (demoMode) return null
+        return YambyClient.getPlaybackUrlsForVersion(episodeId, versionName)
     }
 
     /** 播放前上报（可失败忽略）；带 MediaSourceId 时服务器按所选版本建会话 */

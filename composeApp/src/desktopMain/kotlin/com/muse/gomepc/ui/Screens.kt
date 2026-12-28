@@ -96,12 +96,37 @@ import androidx.compose.material3.Switch
 
 /** 详情页选的播放选项：版本/音轨/字幕，随 onPlay 一起传给播放器 */
 data class PlaybackSelection(
-    /** 选的版本 MediaSourceId，空=默认版本 */
+    /** 选的版本 MediaSourceId，空=未指定（播放器按剧存版本名找源，再默认） */
     val mediaSourceId: String = "",
-    /** 选的音轨序号（同类音轨中的第 N 条），-1=未选择 */
+    /** 选的音轨 Emby 流 Index（播放器按 mpv ff-index 匹配），-1=未选择 */
     val audioIndex: Int = -1,
-    /** 选的字幕序号（同类字幕中的第 N 条），-1=关闭字幕，-2=未选择 */
-    val subtitleIndex: Int = -2
+    /** 选的字幕 Emby 流 Index，-1=关闭字幕，-2=未选择 */
+    val subtitleIndex: Int = -2,
+    /** 选中的是外挂字幕（Emby IsExternal）：容器流里没有它，走下载管线 */
+    val subtitleExternal: Boolean = false,
+    /** 外挂字幕的 Emby 流 Index（下载路由用），-1=无 */
+    val subtitleExternalIndex: Int = -1,
+    /** 外挂字幕编码（srt/ass/vtt…），决定临时文件后缀 */
+    val subtitleExternalCodec: String = ""
+)
+
+/** 详情版本弹窗数据：tid=选中集（电影为电影 id），names 含分辨率、sourceNames 为原始版本名 */
+private data class DetailVersionDialog(
+    val tid: String,
+    val names: List<String>,
+    val ids: List<String>,
+    val sourceNames: List<String>
+)
+
+/** 详情音轨选项：index 为 Emby 流 Index，lang 为 Language 码（选时存语言偏好） */
+private data class DetailAudioOption(val index: Int, val label: String, val lang: String)
+
+/** 详情字幕选项：index 为 Emby 流 Index（-1=关闭），external 为 IsExternal */
+private data class DetailSubOption(
+    val index: Int,
+    val label: String,
+    val external: Boolean,
+    val codec: String = ""
 )
 
 /** 首页媒体库排序版本号：Prefs.libOrder 不是 Compose 状态，排序保存后递增它触发重组 */
@@ -125,12 +150,16 @@ sealed interface Screen {
         val episodeIndex: Int,
         /** 断点续播位置（秒），0=从头播 */
         val startPositionSec: Double = 0.0,
-        /** 详情页选的版本 MediaSourceId，空=默认版本 */
+        /** 详情页选的版本 MediaSourceId，空=未指定（按剧存版本名找源，再默认） */
         val mediaSourceId: String = "",
-        /** 详情页选的音轨序号，-1=未选择 */
+        /** 详情页选的音轨 Emby 流 Index，-1=未选择 */
         val audioIndex: Int = -1,
-        /** 详情页选的字幕序号，-1=关闭字幕，-2=未选择 */
-        val subtitleIndex: Int = -2
+        /** 详情页选的字幕 Emby 流 Index，-1=关闭字幕，-2=未选择 */
+        val subtitleIndex: Int = -2,
+        /** 详情页选中的是外挂字幕（切集不带，Main 切集时用默认值） */
+        val subtitleExternal: Boolean = false,
+        val subtitleExternalIndex: Int = -1,
+        val subtitleExternalCodec: String = ""
     ) : Screen
     data object ResumeList : Screen
     data class Library(val libId: String, val libName: String) : Screen
@@ -4886,12 +4915,17 @@ fun DetailScreen(
     var isWatched by remember(itemId) { mutableStateOf(false) }
     var isFav by remember(itemId) { mutableStateOf(false) }
     var selectedMediaSourceId by remember(itemId) { mutableStateOf("") }
+    // 音轨/字幕存 Emby 流 Index（播放器按 ff-index 匹配），不再存同类序号
     var selectedAudioIndex by remember(itemId) { mutableStateOf(-1) }
-    // 字幕 -2=未选择（走 mpv 默认），-1=用户选了"关闭字幕"，>=0=同类字幕中的序号
+    // 字幕 -2=未选择（走每剧记忆/默认简中），-1=用户选了"关闭字幕"，>=0=Emby 流 Index
     var selectedSubtitleIndex by remember(itemId) { mutableStateOf(-2) }
-    var versionDialog by remember { mutableStateOf<Pair<List<String>, List<String>>?>(null) }
-    var audioDialog by remember { mutableStateOf<Pair<List<String>, List<Int>>?>(null) }
-    var subtitleDialog by remember { mutableStateOf<Pair<List<String>, List<Int>>?>(null) }
+    var selectedSubtitleExternal by remember(itemId) { mutableStateOf(false) }
+    var selectedSubtitleCodec by remember(itemId) { mutableStateOf("") }
+    // 这组版本/音轨/字幕选择是在哪一集上选的：播的集与它不一致时整组忽略
+    var streamPickTid by remember(itemId) { mutableStateOf("") }
+    var versionDialog by remember { mutableStateOf<DetailVersionDialog?>(null) }
+    var audioDialog by remember { mutableStateOf<Pair<String, List<DetailAudioOption>>?>(null) }
+    var subtitleDialog by remember { mutableStateOf<Pair<String, List<DetailSubOption>>?>(null) }
     var toastMsg by remember { mutableStateOf<String?>(null) }
     val detailScope = rememberCoroutineScope()
     // 渐变主题：详情页背景跟海报主色走
@@ -4965,6 +4999,7 @@ fun DetailScreen(
                     val sIdx = updated.seasons.indexOfFirst { it.id == updated.currentSeasonId }
                     if (sIdx >= 0) { seasonIdx = sIdx; seasonEps = null }
                     selectedMediaSourceId = ""; selectedAudioIndex = -1; selectedSubtitleIndex = -2
+                    selectedSubtitleExternal = false; selectedSubtitleCodec = ""; streamPickTid = ""
                     return@LaunchedEffect
                 }
             }
@@ -4986,6 +5021,9 @@ fun DetailScreen(
             selectedMediaSourceId = ""
             selectedAudioIndex = -1
             selectedSubtitleIndex = -2
+            selectedSubtitleExternal = false
+            selectedSubtitleCodec = ""
+            streamPickTid = ""
         } catch (e: kotlinx.coroutines.CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -5202,11 +5240,11 @@ fun DetailScreen(
                                             }
                                         }
                                     }
-                                    // 合集→版本选择
+                                    // 合集→版本选择（tid=选中集，电影为电影 id）
                                     PosterCircleBtn(DETAIL_ICON_FILM, "版本", isStroke = true) {
                                         detailScope.launch {
                                             val tid = if (it.type == "Movie") it.id
-                                            else eps.firstOrNull { e -> !e.played }?.id ?: eps.firstOrNull()?.id ?: it.id
+                                            else eps.getOrNull(selectedEpIndex)?.id ?: eps.firstOrNull()?.id ?: it.id
                                             try {
                                                 val json = YambyClient.getPlaybackInfoJson(tid)
                                                 val sources = json.optJSONArray("MediaSources")
@@ -5215,11 +5253,12 @@ fun DetailScreen(
                                                 }
                                                 val names = mutableListOf<String>()
                                                 val ids = mutableListOf<String>()
+                                                val sourceNames = mutableListOf<String>()
                                                 for (idx in 0 until sources.length()) {
-                                                    val s = sources.getJSONObject(idx)
-                                                    val name = s.optString("Name", "")
+                                                    val src = sources.getJSONObject(idx)
+                                                    val name = src.optString("Name", "")
                                                     var desc = name
-                                                    val streams = s.optJSONArray("MediaStreams")
+                                                    val streams = src.optJSONArray("MediaStreams")
                                                     if (streams != null) {
                                                         for (j in 0 until streams.length()) {
                                                             val st = streams.getJSONObject(j)
@@ -5233,92 +5272,179 @@ fun DetailScreen(
                                                     }
                                                     if (desc.isEmpty()) desc = "版本 ${idx + 1}"
                                                     names.add(desc)
-                                                    ids.add(s.optString("Id", ""))
+                                                    ids.add(src.optString("Id", ""))
+                                                    sourceNames.add(name)
                                                 }
-                                                versionDialog = names to ids
+                                                // 选择归属别的集时整组作废，再读回本集存过的版本画勾
+                                                if (streamPickTid.isNotEmpty() && streamPickTid != tid) {
+                                                    selectedMediaSourceId = ""; selectedAudioIndex = -1
+                                                    selectedSubtitleIndex = -2; selectedSubtitleExternal = false
+                                                    selectedSubtitleCodec = ""; streamPickTid = ""
+                                                }
+                                                if (selectedMediaSourceId.isEmpty()) {
+                                                    selectedMediaSourceId = Prefs.pickedSourceId(tid)
+                                                    if (selectedMediaSourceId.isNotEmpty()) streamPickTid = tid
+                                                }
+                                                // 存的版本已失效：清掉，不画假勾，名下音轨/字幕一并清
+                                                if (selectedMediaSourceId.isNotEmpty() && selectedMediaSourceId !in ids) {
+                                                    selectedMediaSourceId = ""
+                                                    Prefs.setPickedSourceId(tid, "")
+                                                    selectedAudioIndex = -1; selectedSubtitleIndex = -2
+                                                    selectedSubtitleExternal = false; selectedSubtitleCodec = ""
+                                                    streamPickTid = ""
+                                                }
+                                                versionDialog = DetailVersionDialog(tid, names, ids, sourceNames)
                                             } catch (e: Exception) {
+                                                if (e is kotlinx.coroutines.CancellationException) throw e
                                                 toastMsg = "获取版本失败"
                                             }
                                         }
                                     }
-                                    // 音频
+                                    // 音频（tid=选中集；选项存 Emby 流 Index + 语言）
                                     PosterCircleBtn(DETAIL_ICON_HEADPHONES, "音频", isStroke = true) {
                                         detailScope.launch {
                                             val tid = if (it.type == "Movie") it.id
-                                            else eps.firstOrNull { e -> !e.played }?.id ?: eps.firstOrNull()?.id ?: it.id
+                                            else eps.getOrNull(selectedEpIndex)?.id ?: eps.firstOrNull()?.id ?: it.id
                                             try {
                                                 val json = YambyClient.getPlaybackInfoJson(tid)
                                                 val sources = json.optJSONArray("MediaSources")
-                                                if (sources == null || sources.length() == 0) return@launch
+                                                if (sources == null || sources.length() == 0) {
+                                                    toastMsg = "无音轨信息"; return@launch
+                                                }
+                                                if (streamPickTid.isNotEmpty() && streamPickTid != tid) {
+                                                    selectedMediaSourceId = ""; selectedAudioIndex = -1
+                                                    selectedSubtitleIndex = -2; selectedSubtitleExternal = false
+                                                    selectedSubtitleCodec = ""; streamPickTid = ""
+                                                }
+                                                if (selectedMediaSourceId.isEmpty()) {
+                                                    selectedMediaSourceId = Prefs.pickedSourceId(tid)
+                                                    if (selectedMediaSourceId.isNotEmpty()) streamPickTid = tid
+                                                }
                                                 var srcIdx = 0
                                                 if (selectedMediaSourceId.isNotEmpty()) {
+                                                    var found = false
                                                     for (i in 0 until sources.length()) {
                                                         if (sources.getJSONObject(i).optString("Id") == selectedMediaSourceId) {
-                                                            srcIdx = i; break
+                                                            srcIdx = i; found = true; break
                                                         }
+                                                    }
+                                                    if (!found) {
+                                                        selectedMediaSourceId = ""
+                                                        Prefs.setPickedSourceId(tid, "")
+                                                        selectedAudioIndex = -1; selectedSubtitleIndex = -2
+                                                        selectedSubtitleExternal = false; selectedSubtitleCodec = ""
+                                                        streamPickTid = ""
                                                     }
                                                 }
                                                 val streams = sources.getJSONObject(srcIdx).optJSONArray("MediaStreams")
-                                                    ?: return@launch
-                                                val names = mutableListOf<String>()
-                                                val idxs = mutableListOf<Int>()
+                                                if (streams == null) { toastMsg = "无音轨信息"; return@launch }
+                                                val options = mutableListOf<DetailAudioOption>()
                                                 for (i in 0 until streams.length()) {
                                                     val st = streams.getJSONObject(i)
                                                     if (st.optString("Type") == "Audio") {
-                                                        val ai = st.optInt("Index", -1)
                                                         var label = st.optString("DisplayTitle", "")
                                                         if (label.isEmpty()) {
                                                             val lang = st.optString("Language", "")
                                                             val codec = st.optString("Codec", "")
-                                                            label = listOf(lang, codec).filter { s -> s.isNotEmpty() }.joinToString(" ")
+                                                            label = listOf(lang, codec).filter { x -> x.isNotEmpty() }.joinToString(" ")
                                                         }
-                                                        if (label.isEmpty()) label = "音轨 ${names.size + 1}"
-                                                        names.add(label); idxs.add(ai)
+                                                        if (label.isEmpty()) label = "音轨 ${options.size + 1}"
+                                                        options.add(
+                                                            DetailAudioOption(
+                                                                index = st.optInt("Index", -1),
+                                                                label = label,
+                                                                lang = st.optString("Language", "")
+                                                            )
+                                                        )
                                                     }
                                                 }
-                                                if (names.isEmpty()) { toastMsg = "无音轨信息"; return@launch }
-                                                audioDialog = names to idxs
+                                                if (options.isEmpty()) { toastMsg = "无音轨信息"; return@launch }
+                                                // 存的音轨 Index 已不在列表：清掉，不画假勾
+                                                if (selectedAudioIndex >= 0 && options.none { o -> o.index == selectedAudioIndex }) {
+                                                    selectedAudioIndex = -1
+                                                }
+                                                audioDialog = tid to options
                                             } catch (e: Exception) {
+                                                if (e is kotlinx.coroutines.CancellationException) throw e
                                                 toastMsg = "获取音轨失败"
                                             }
                                         }
                                     }
-                                    // 评论→字幕选择
+                                    // 评论→字幕选择（tid=选中集；读 IsExternal/Codec 标外挂）
                                     PosterCircleBtn(DETAIL_ICON_SUBTITLE_CC, "字幕", isStroke = true) {
                                         detailScope.launch {
                                             val tid = if (it.type == "Movie") it.id
-                                            else eps.firstOrNull { e -> !e.played }?.id ?: eps.firstOrNull()?.id ?: it.id
+                                            else eps.getOrNull(selectedEpIndex)?.id ?: eps.firstOrNull()?.id ?: it.id
                                             try {
                                                 val json = YambyClient.getPlaybackInfoJson(tid)
                                                 val sources = json.optJSONArray("MediaSources")
-                                                if (sources == null || sources.length() == 0) return@launch
+                                                if (sources == null || sources.length() == 0) {
+                                                    toastMsg = "无字幕信息"; return@launch
+                                                }
+                                                if (streamPickTid.isNotEmpty() && streamPickTid != tid) {
+                                                    selectedMediaSourceId = ""; selectedAudioIndex = -1
+                                                    selectedSubtitleIndex = -2; selectedSubtitleExternal = false
+                                                    selectedSubtitleCodec = ""; streamPickTid = ""
+                                                }
+                                                if (selectedMediaSourceId.isEmpty()) {
+                                                    selectedMediaSourceId = Prefs.pickedSourceId(tid)
+                                                    if (selectedMediaSourceId.isNotEmpty()) streamPickTid = tid
+                                                }
                                                 var srcIdx = 0
                                                 if (selectedMediaSourceId.isNotEmpty()) {
+                                                    var found = false
                                                     for (i in 0 until sources.length()) {
                                                         if (sources.getJSONObject(i).optString("Id") == selectedMediaSourceId) {
-                                                            srcIdx = i; break
+                                                            srcIdx = i; found = true; break
                                                         }
+                                                    }
+                                                    if (!found) {
+                                                        selectedMediaSourceId = ""
+                                                        Prefs.setPickedSourceId(tid, "")
+                                                        selectedAudioIndex = -1; selectedSubtitleIndex = -2
+                                                        selectedSubtitleExternal = false; selectedSubtitleCodec = ""
+                                                        streamPickTid = ""
                                                     }
                                                 }
                                                 val streams = sources.getJSONObject(srcIdx).optJSONArray("MediaStreams")
-                                                    ?: return@launch
-                                                val names = mutableListOf("关闭字幕")
-                                                val idxs = mutableListOf(-1)
+                                                if (streams == null) { toastMsg = "无字幕信息"; return@launch }
+                                                val options = mutableListOf(DetailSubOption(-1, "关闭字幕", false))
                                                 for (i in 0 until streams.length()) {
                                                     val st = streams.getJSONObject(i)
                                                     if (st.optString("Type") == "Subtitle") {
-                                                        val si = st.optInt("Index", -1)
                                                         var label = st.optString("DisplayTitle", "")
                                                         if (label.isEmpty()) {
                                                             val lang = st.optString("Language", "")
-                                                            label = lang.ifEmpty { "字幕 ${names.size}" }
+                                                            label = lang.ifEmpty { "字幕 ${options.size}" }
                                                         }
-                                                        names.add(label); idxs.add(si)
+                                                        val isExternal = st.optBoolean("IsExternal", false)
+                                                        val codec = st.optString("Codec", "").lowercase()
+                                                        val marks = mutableListOf<String>()
+                                                        if (isExternal) marks.add("外挂")
+                                                        else if (codec in setOf("pgs", "dvdsub", "dvbsub")) marks.add("图片字幕")
+                                                        if (st.optBoolean("IsForced", false)) marks.add("强制")
+                                                        if (st.optBoolean("IsDefault", false)) marks.add("默认")
+                                                        if (marks.isNotEmpty()) label += "（" + marks.joinToString("·") + "）"
+                                                        options.add(
+                                                            DetailSubOption(
+                                                                index = st.optInt("Index", -1),
+                                                                label = label,
+                                                                external = isExternal,
+                                                                codec = codec
+                                                            )
+                                                        )
                                                     }
                                                 }
-                                                if (names.size <= 1) { toastMsg = "无字幕信息"; return@launch }
-                                                subtitleDialog = names to idxs
+                                                if (options.size <= 1) { toastMsg = "无字幕信息"; return@launch }
+                                                // 存的字幕 Index 已不在列表：清掉，不画假勾
+                                                if (selectedSubtitleIndex >= 0 && options.none { o -> o.index == selectedSubtitleIndex }) {
+                                                    selectedSubtitleIndex = -2
+                                                    selectedSubtitleExternal = false
+                                                    selectedSubtitleCodec = ""
+                                                }
+                                                subtitleDialog = tid to options
                                             } catch (e: Exception) {
+                                                if (e is kotlinx.coroutines.CancellationException) throw e
                                                 toastMsg = "获取字幕失败"
                                             }
                                         }
@@ -5338,14 +5464,19 @@ fun DetailScreen(
                                                     val target = eps.getOrNull(selectedEpIndex)
                                                         ?: eps.firstOrNull() ?: return@clickable
                                                     val curItem = item ?: return@clickable
+                                                    // 选择归属别的集时整组忽略（版本 id/流 Index 套到别的集必指错）
+                                                    val pickValid = streamPickTid.isEmpty() || streamPickTid == target.id
                                                     onPlay(
                                                         curItem,
                                                         target,
-                                                        PlaybackSelection(
+                                                        if (pickValid) PlaybackSelection(
                                                             mediaSourceId = selectedMediaSourceId,
                                                             audioIndex = selectedAudioIndex,
-                                                            subtitleIndex = selectedSubtitleIndex
-                                                        )
+                                                            subtitleIndex = selectedSubtitleIndex,
+                                                            subtitleExternal = selectedSubtitleExternal,
+                                                            subtitleExternalIndex = if (selectedSubtitleExternal) selectedSubtitleIndex else -1,
+                                                            subtitleExternalCodec = if (selectedSubtitleExternal) selectedSubtitleCodec else ""
+                                                        ) else PlaybackSelection()
                                                     )
                                                 },
                                             contentAlignment = Alignment.Center
@@ -5580,50 +5711,57 @@ fun DetailScreen(
                             )
                     }
                 }
-                // 版本选择弹窗（1:1 安卓 showVersionDialog）
-                versionDialog?.let { (names, ids) ->
-                    // 未选择时 checked=-1（不预勾第一项）；旧代码 coerceAtLeast(0) 会把未选择显示成选中第一项
-                    val checked = ids.indexOf(selectedMediaSourceId)
+                // 版本选择弹窗（1:1 安卓 showVersionDialog：双写 picked id/名，换版本清音轨字幕）
+                versionDialog?.let { dlg ->
+                    val checked = dlg.ids.indexOf(selectedMediaSourceId)
                     DetailSingleChoiceDialog(
-                        title = "选择版本", names = names, checkedIndex = checked,
+                        title = "选择版本", names = dlg.names, checkedIndex = checked,
                         onSelect = { which ->
-                            selectedMediaSourceId = ids[which]
+                            selectedMediaSourceId = dlg.ids[which]
+                            Prefs.setPickedSourceId(dlg.tid, dlg.ids[which])
+                            Prefs.setPickedSourceName(itemId, dlg.sourceNames[which])
+                            streamPickTid = dlg.tid
                             selectedAudioIndex = -1
                             selectedSubtitleIndex = -2
-                            toastMsg = "已选: ${names[which]}"
+                            selectedSubtitleExternal = false
+                            selectedSubtitleCodec = ""
+                            toastMsg = "已选: ${dlg.names[which]}"
                             versionDialog = null
                         },
                         onDismiss = { versionDialog = null }
                     )
                 }
-                // 音轨选择弹窗（1:1 安卓 showAudioDialog）
-                audioDialog?.let { (names, _) ->
-                    // 播放器按"同类音轨中的序号"选轨，这里传序号（which），不传 Emby 流 Index
-                    // （流 Index 是全文件流编号，与 mpv track-list 里的同类序号对不上）
-                    val checked = selectedAudioIndex
+                // 音轨选择弹窗（传 Emby 流 Index；选时存语言偏好，播放器命中后补身份）
+                audioDialog?.let { (tid, options) ->
+                    val checked = options.indexOfFirst { it.index == selectedAudioIndex }
                     DetailSingleChoiceDialog(
-                        title = "选择音轨", names = names, checkedIndex = checked,
+                        title = "选择音轨", names = options.map { it.label }, checkedIndex = checked,
                         onSelect = { which ->
-                            selectedAudioIndex = which
-                            toastMsg = "已选: ${names[which]}"
+                            selectedAudioIndex = options[which].index
+                            streamPickTid = tid
+                            if (options[which].lang.isNotEmpty()) {
+                                Prefs.setAudioLangForSeries(itemId, options[which].lang)
+                            }
+                            toastMsg = "已选: ${options[which].label}"
                             audioDialog = null
                         },
                         onDismiss = { audioDialog = null }
                     )
                 }
-                // 字幕选择弹窗（1:1 安卓 showSubtitleDialog）
-                subtitleDialog?.let { (names, _) ->
-                    // names[0]="关闭字幕"；其余按同类字幕序号映射：which-1（-1=关闭，-2=未选）
+                // 字幕选择弹窗（传 Emby 流 Index；外挂带 external/codec 三字段）
+                subtitleDialog?.let { (tid, options) ->
                     val checked = when (selectedSubtitleIndex) {
                         -2 -> -1
-                        -1 -> 0
-                        else -> selectedSubtitleIndex + 1
+                        else -> options.indexOfFirst { it.index == selectedSubtitleIndex }
                     }
                     DetailSingleChoiceDialog(
-                        title = "选择字幕", names = names, checkedIndex = checked,
+                        title = "选择字幕", names = options.map { it.label }, checkedIndex = checked,
                         onSelect = { which ->
-                            selectedSubtitleIndex = if (which == 0) -1 else which - 1
-                            toastMsg = "已选: ${names[which]}"
+                            selectedSubtitleIndex = options[which].index
+                            selectedSubtitleExternal = options[which].external
+                            selectedSubtitleCodec = options[which].codec
+                            streamPickTid = tid
+                            toastMsg = "已选: ${options[which].label}"
                             subtitleDialog = null
                         },
                         onDismiss = { subtitleDialog = null }

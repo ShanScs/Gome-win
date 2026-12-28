@@ -36,6 +36,8 @@ object YambyClient {
     sealed class PlaybackError(msg: String) : Exception(msg) {
         class InfoFailed(cause: String) : PlaybackError("播放信息获取失败($cause)")
         class NoDirectUrl : PlaybackError("服务器未返回直链")
+        /** 严格取址：指定的 MediaSourceId 在 PlaybackInfo 里不存在，不拿 Static 冒充该版本 */
+        class SourceNotFound : PlaybackError("所选版本不存在（服务器已无此版本）")
     }
 
     /**
@@ -48,6 +50,8 @@ object YambyClient {
 
     // ---- 会话 / DV 按 itemId (+mediaSourceId) 的缓存（P0-E6，替代全局可变变量） ----
     private val playSessionIds = ConcurrentHashMap<String, String>()
+    /** 每个条目实际在播的 MediaSourceId（默认取址挑中的源也登记，版本弹窗画勾用） */
+    private val resolvedSourceIds = ConcurrentHashMap<String, String>()
     private val dvProfiles = ConcurrentHashMap<String, Int>()
     private val lastProgressAt = ConcurrentHashMap<String, Long>()
     private val lastProgressPaused = ConcurrentHashMap<String, Boolean>()
@@ -70,9 +74,13 @@ object YambyClient {
         dvProfiles[sessionKey(itemId, mediaSourceId)]
             ?: dvProfiles[sessionKey(itemId, "")]
 
+    /** 取已登记的实际在播源 id（无则 ""） */
+    fun getResolvedSourceId(itemId: String): String = resolvedSourceIds[itemId] ?: ""
+
     /** 清空会话/DV/上报节流/媒体库缓存（登出、切换服务器时调用，见 Prefs.clearLogin） */
     fun clearSessionCache() {
         playSessionIds.clear()
+        resolvedSourceIds.clear()
         dvProfiles.clear()
         lastProgressAt.clear()
         lastProgressPaused.clear()
@@ -835,46 +843,154 @@ object YambyClient {
         json
     }
 
-    /** 按指定的 MediaSourceId 取播放地址（详情页版本选择用） */
+    /** 按版本名取址的结果：命中的源 id + 候选地址 */
+    data class SourceUrls(val mediaSourceId: String, val urls: List<String>)
+
+    /**
+     * 从一份 PlaybackInfo 里按源 id 严格取址：
+     * 源不命中抛 SourceNotFound、命中但无直链抛 NoDirectUrl，
+     * 都不拿 Static=true 冒充所选版本（Static 只在命中且有直链时作末位兜底候选）。
+     */
+    private fun urlsForSourceFromInfo(itemId: String, json: JSONObject, mediaSourceId: String): List<String> {
+        val sources = json.optJSONArray("MediaSources") ?: throw PlaybackError.SourceNotFound()
+        for (i in 0 until sources.length()) {
+            val src = sources.optJSONObject(i) ?: continue
+            if (src.optString("Id") != mediaSourceId) continue
+            // 该源的 DV Profile 按 mediaSourceId 缓存（P0-E6）
+            try {
+                val dv = DolbyVision.profileFromPlaybackInfo(json, mediaSourceId)
+                if (dv != null) dvProfiles[sessionKey(itemId, mediaSourceId)] = dv
+            } catch (_: Exception) {}
+            val out = mutableListOf<String>()
+            val direct = src.optString("DirectStreamUrl", "")
+            if (direct.isNotEmpty()) {
+                val u = resolveUrl(direct)
+                if (u.isNotEmpty()) out.add(u)
+            }
+            val protocol = src.optString("Protocol", "")
+            val path = src.optString("Path", "")
+            if (protocol.equals("Http", true) && path.startsWith("http", true)) {
+                val u = strmSourceUrl(path)
+                if (u.isNotEmpty() && !out.contains(u)) out.add(u)
+            }
+            if (out.isEmpty()) throw PlaybackError.NoDirectUrl()
+            resolvedSourceIds[itemId] = mediaSourceId
+            val sessionId = json.optString("PlaySessionId", "")
+            if (sessionId.isNotEmpty()) rememberPlaySessionId(itemId, mediaSourceId, sessionId)
+            // 末位兜底（与安卓一致）：直链失败时才轮到它
+            val fallback = url("/Videos/$itemId/stream", "Static=true")
+            if (!out.contains(fallback)) out.add(fallback)
+            return out.distinct()
+        }
+        throw PlaybackError.SourceNotFound()
+    }
+
+    /** 按指定的 MediaSourceId 取播放地址（详情页/播放器版本选择用，严格模式见 urlsForSourceFromInfo） */
     suspend fun getPlaybackUrlsForSource(itemId: String, mediaSourceId: String): List<String> = withContext(Dispatchers.IO) {
-        val out = mutableListOf<String>()
         try {
             val json = getPlaybackInfoJson(itemId)
-            val sources = json.optJSONArray("MediaSources")
-            // MediaSources 为空也不直接抛，落到后面的 Static=true 兜底（P0-E10）
-            if (sources != null) {
-                for (i in 0 until sources.length()) {
-                    val src = sources.optJSONObject(i) ?: continue
-                    if (src.optString("Id") != mediaSourceId) continue
-                    // 该源的 DV Profile 也按 mediaSourceId 缓存（P0-E6）
-                    try {
-                        val dv = DolbyVision.profileFromPlaybackInfo(json, mediaSourceId)
-                        if (dv != null) dvProfiles[sessionKey(itemId, mediaSourceId)] = dv
-                    } catch (_: Exception) {}
-                    val direct = src.optString("DirectStreamUrl", "")
-                    if (direct.isNotEmpty()) {
-                        val s = resolveUrl(direct)
-                        if (s.isNotEmpty()) out.add(s)
-                    }
-                    val protocol = src.optString("Protocol", "")
-                    val path = src.optString("Path", "")
-                    if (protocol.equals("Http", true) && path.startsWith("http", true)) {
-                        val s = strmSourceUrl(path)
-                        if (s.isNotEmpty()) out.add(s)
+            urlsForSourceFromInfo(itemId, json, mediaSourceId)
+        } catch (e: PlaybackError) {
+            throw e
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            throw PlaybackError.InfoFailed(e.message ?: "unknown")
+        }
+    }
+
+    /**
+     * 按版本名取地址：切集后按按剧存的版本名在新集里找同一个版本。
+     * 找不到名字或取址失败返回 null，调用方回落默认取址。
+     */
+    suspend fun getPlaybackUrlsForVersion(itemId: String, versionName: String): SourceUrls? {
+        if (versionName.isEmpty()) return null
+        return try {
+            val json = getPlaybackInfoJson(itemId)
+            val sources = json.optJSONArray("MediaSources") ?: return null
+            var foundId = ""
+            for (i in 0 until sources.length()) {
+                val src = sources.optJSONObject(i) ?: continue
+                if (src.optString("Name", "") == versionName) {
+                    foundId = src.optString("Id", "")
+                    break
+                }
+            }
+            if (foundId.isEmpty()) null
+            else SourceUrls(foundId, urlsForSourceFromInfo(itemId, json, foundId))
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
+        }
+    }
+
+    /** 外挂字幕上限 1MB（与安卓同口径；正常字幕为 KB 级） */
+    private const val MAX_SUBTITLE_BYTES = 1L * 1024 * 1024
+
+    /**
+     * 下载外挂字幕文件原文（Emby 路由 /Videos/{id}/Subtitles/{index}）。
+     * 非 2xx / 超过 1MB 抛错，调用方回落默认字幕并提示，不静默。
+     */
+    suspend fun downloadSubtitleBytes(itemId: String, index: Int): ByteArray = withContext(Dispatchers.IO) {
+        val u = url("/Videos/$itemId/Subtitles/$index")
+        val c = (java.net.URL(u).openConnection(Proxy.NO_PROXY) as java.net.HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = Prefs.connectTimeoutSec * 1000
+            readTimeout = 30000
+            setRequestProperty("Authorization", authHeader())
+            setRequestProperty("Cache-Control", "no-cache")
+        }
+        try {
+            val code = c.responseCode
+            if (code !in 200..299) throw Exception("外挂字幕下载失败 HTTP $code")
+            val stream = c.inputStream ?: throw Exception("外挂字幕下载为空")
+            val out = java.io.ByteArrayOutputStream()
+            val tmp = ByteArray(8192)
+            var total = 0L
+            try {
+                while (true) {
+                    val n = stream.read(tmp)
+                    if (n < 0) break
+                    total += n
+                    if (total > MAX_SUBTITLE_BYTES) throw Exception("外挂字幕过大（超过 1MB），拒绝下载")
+                    out.write(tmp, 0, n)
+                }
+            } finally {
+                try { stream.close() } catch (_: Exception) {}
+            }
+            out.toByteArray()
+        } finally {
+            try { c.disconnect() } catch (_: Exception) {}
+        }
+    }
+
+    /**
+     * 取片头时间范围（服务器章节信息）：首个名字含 intro 的章节，
+     * 返回 Pair(开始秒, 下一章节开始秒)，无数据/失败返回 null。
+     * 片尾不做服务器 credits 章节（安卓没有）。
+     */
+    suspend fun getIntroRange(itemId: String): Pair<Double, Double>? = withContext(Dispatchers.IO) {
+        try {
+            val json = getJson(url("/Items/$itemId", "UserId=${Prefs.userId}"), "取章节信息")
+            val chapters = json.optJSONArray("Chapters") ?: return@withContext null
+            var introStart = -1.0
+            var introEnd = -1.0
+            for (i in 0 until chapters.length()) {
+                val ch = chapters.optJSONObject(i) ?: continue
+                val name = ch.optString("Name", "")
+                if (name.contains("intro", ignoreCase = true)) {
+                    introStart = ch.optLong("StartPositionTicks", -1) / 10_000_000.0
+                    if (i + 1 < chapters.length()) {
+                        introEnd = chapters.optJSONObject(i + 1)
+                            ?.optLong("StartPositionTicks", -1)?.div(10_000_000.0) ?: -1.0
                     }
                     break
                 }
             }
-        } catch (e: PlaybackError) {
-            throw e
+            if (introStart >= 0 && introEnd > introStart) Pair(introStart, introEnd) else null
         } catch (e: Exception) {
-            throw PlaybackError.InfoFailed(e.message ?: "unknown")
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            null
         }
-        // P0-E10：为空时也追加 Static=true 兜底，不直接抛 NoDirectUrl
-        val fallback = url("/Videos/$itemId/stream", "Static=true")
-        out.add(fallback)
-        // P2-E9：不再追加 http→https 双份候选，只保留与 base 同协议的兜底地址
-        return@withContext out.distinct()
     }
 
     /**
@@ -905,8 +1021,10 @@ object YambyClient {
             val sources = json.optJSONArray("MediaSources")
             if (sources != null) {
                 // 遍历所有 MediaSource（不只取第一个，有的集第一个源没有直链）
+                var firstSrcId = ""
                 for (si in 0 until sources.length()) {
                     val src = sources.optJSONObject(si) ?: continue
+                    val before = out.size
                     // DirectStreamUrl 优先（服务器给的直链最快最稳）
                     val direct = src.optString("DirectStreamUrl", "")
                     if (direct.isNotEmpty()) {
@@ -920,7 +1038,12 @@ object YambyClient {
                         val s = strmSourceUrl(path)
                         if (s.isNotEmpty() && !out.contains(s)) out.add(s)
                     }
+                    // 登记实际在播源（首个贡献地址的源），版本弹窗画勾/上报用
+                    if (firstSrcId.isEmpty() && out.size > before) {
+                        firstSrcId = src.optString("Id", "")
+                    }
                 }
+                if (firstSrcId.isNotEmpty()) resolvedSourceIds[itemId] = firstSrcId
             }
         } catch (e: Exception) {
             Log.w("YambyPlay", "PlaybackInfo 失败: ${e.message}")

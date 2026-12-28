@@ -76,6 +76,49 @@ object Prefs {
         put("skip_outro_$seriesId", sec.toString())
     }
 
+    // ---------- 播放连续性（1.0.568，对齐安卓 Prefs 同名键） ----------
+
+    /** 手动选的版本（按条目/集 id 记 picked_source_<episodeId>，退出重进还在；失效时清掉） */
+    fun pickedSourceId(itemId: String): String = get("picked_source_$itemId", "")
+
+    fun setPickedSourceId(itemId: String, sourceId: String) {
+        put("picked_source_$itemId", sourceId)
+    }
+
+    /** 手动选的版本名（按剧记 picked_source_name_<seriesKey>：切集后按名在新集里找同一个版本） */
+    fun pickedSourceName(seriesKey: String): String = get("picked_source_name_$seriesKey", "")
+
+    fun setPickedSourceName(seriesKey: String, name: String) {
+        put("picked_source_name_$seriesKey", name)
+    }
+
+    /** 音轨语言偏好（按剧/系列存 audio_lang_<seriesKey>，电影用 itemId 作键） */
+    fun getAudioLangForSeries(seriesKey: String): String =
+        if (seriesKey.isEmpty()) "" else get("audio_lang_$seriesKey", "")
+
+    fun setAudioLangForSeries(seriesKey: String, lang: String) {
+        if (seriesKey.isEmpty() || lang.isEmpty()) return
+        put("audio_lang_$seriesKey", lang)
+    }
+
+    /** 无语言音轨偏好（audio_track_<seriesKey>）：存 "codec|声道|序号" 三元组，
+     * 重应用先按 codec+声道过滤，唯一则取之，多条时按序号兜底。 */
+    fun getAudioTrackForSeries(seriesKey: String): String =
+        if (seriesKey.isEmpty()) "" else get("audio_track_$seriesKey", "")
+
+    fun setAudioTrackForSeries(seriesKey: String, identity: String) {
+        if (seriesKey.isEmpty() || identity.isEmpty()) return
+        put("audio_track_$seriesKey", identity)
+    }
+
+    /** 手动字幕选择（manual_sub_<seriesKey>）：存 "lang||title" 全串签名，空=无偏好。
+     * 只由播放器内手动选轨写入；关闭字幕清偏好，双空签名不写。 */
+    fun getManualSubTrack(key: String): String = get("manual_sub_$key", "")
+
+    fun setManualSubTrack(key: String, signature: String) {
+        put("manual_sub_$key", signature)
+    }
+
     var host: String
         get() = get("host", "")
         set(v) = put("host", v)

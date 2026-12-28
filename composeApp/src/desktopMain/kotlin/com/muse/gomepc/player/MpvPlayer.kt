@@ -126,8 +126,25 @@ class MpvPlayer : Closeable {
         fun onEndFileReason(reason: Int) {}
     }
 
-    /** 轨道信息（listTracks 返回）。 */
-    data class TrackInfo(val id: Int, val type: String, val lang: String, val title: String)
+    /**
+     * 轨道信息（listTracks 返回）。
+     * codec/channels/isDefault/isForced/external/ffIndex 供每剧音轨/字幕记忆匹配：
+     * 音轨身份 = codec|channels|ffIndex（ffIndex 为容器流序号，跨集稳定；
+     * 旧 libmpv 无 ff-index 时为 -1，调用方回落 mpv id）。
+     * title 保留 mpv 原始值，不做替换。
+     */
+    data class TrackInfo(
+        val id: Int,
+        val type: String,
+        val lang: String,
+        val title: String,
+        val codec: String = "",
+        val channels: Int = 0,
+        val isDefault: Boolean = false,
+        val isForced: Boolean = false,
+        val external: Boolean = false,
+        val ffIndex: Int = -1
+    )
 
     /**
      * libmpv render API 宿主（GPU 弹幕层实现）：mpv 以 vo=libmpv 渲染视频帧，
@@ -617,7 +634,22 @@ class MpvPlayer : Closeable {
             val id = getPropertyLong("track-list/$i/id") ?: continue
             val lang = getPropertyString("track-list/$i/lang") ?: ""
             val title = getPropertyString("track-list/$i/title") ?: ""
-            out.add(TrackInfo(id.toInt(), type, lang, title))
+            // codec：新版 mpv 有 track-list/N/codec，旧版只有 decoder-desc，取到哪个用哪个
+            val codec = getPropertyString("track-list/$i/codec")?.takeIf { it.isNotEmpty() }
+                ?: getPropertyString("track-list/$i/decoder-desc") ?: ""
+            val channels = getPropertyLong("track-list/$i/demux-channel-count")?.toInt() ?: 0
+            val isDefault = getPropertyBoolean("track-list/$i/default") ?: false
+            val isForced = getPropertyBoolean("track-list/$i/forced") ?: false
+            val external = getPropertyBoolean("track-list/$i/external") ?: false
+            val ffIndex = getPropertyLong("track-list/$i/ff-index")?.toInt() ?: -1
+            out.add(
+                TrackInfo(
+                    id.toInt(), type, lang, title,
+                    codec = codec, channels = channels,
+                    isDefault = isDefault, isForced = isForced,
+                    external = external, ffIndex = ffIndex
+                )
+            )
         }
         return out
     }
@@ -632,6 +664,16 @@ class MpvPlayer : Closeable {
      */
     fun setSubtitleTrack(id: Int): Boolean = synchronized(subtitleSelectionLock) {
         val ok = setPropertyInternal("sid", if (id < 0) "no" else id.toString())
+        if (ok) autoSubSelectedForFile = true
+        ok
+    }
+
+    /**
+     * 加载外挂字幕文件并选中（sub-add <path> select）。
+     * 成功后置手动标志，自动选默认中文字幕不再覆盖它。
+     */
+    fun addExternalSubtitle(path: String): Boolean = synchronized(subtitleSelectionLock) {
+        val ok = runCommandArray("sub-add", path, "select")
         if (ok) autoSubSelectedForFile = true
         ok
     }

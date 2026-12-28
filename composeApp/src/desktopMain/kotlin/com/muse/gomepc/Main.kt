@@ -425,6 +425,9 @@ fun GomeApp(
                 mediaSourceId = p.mediaSourceId,
                 audioIndex = p.audioIndex,
                 subtitleIndex = p.subtitleIndex,
+                subtitleExternal = p.subtitleExternal,
+                subtitleExternalIndex = p.subtitleExternalIndex,
+                subtitleExternalCodec = p.subtitleExternalCodec,
                 startPositionSec = p.startPositionSec,
                 onBack = {
                     // 不用外层抓的 p（可能是旧组合的），实时读 screen 拿最新 Player
@@ -439,7 +442,7 @@ fun GomeApp(
                 onSwitchEpisode = { eid, idx, resumeSec ->
                     // 实时读 screen，不用外层抓的 p（快速切集时 p 可能是旧组合的）
                     val cur = screen as? Screen.Player
-                    // 切集后版本/音轨/字幕选择失效（MediaSourceId 是按集的），用默认值
+                    // 切集清旧版本 id/音轨/字幕/外挂选择：版本按剧存名找源、音轨字幕走每剧记忆（播放器内）
                     screen = Screen.Player(
                         cur?.itemId ?: p.itemId,
                         cur?.itemName ?: p.itemName,
@@ -545,7 +548,10 @@ fun GomeApp(
                                 startPositionSec = posSec,
                                 mediaSourceId = selection.mediaSourceId,
                                 audioIndex = selection.audioIndex,
-                                subtitleIndex = selection.subtitleIndex
+                                subtitleIndex = selection.subtitleIndex,
+                                subtitleExternal = selection.subtitleExternal,
+                                subtitleExternalIndex = selection.subtitleExternalIndex,
+                                subtitleExternalCodec = selection.subtitleExternalCodec
                             )
                         }
                     }

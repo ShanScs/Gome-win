@@ -40,6 +40,12 @@ class AwtToolbarPanel(
     private val onDanmakuSearch: ((String) -> Unit)? = null,
     private val onDanmakuImport: ((String) -> Int)? = null,
     private val onDanmakuStyleChanged: (() -> Unit)? = null,
+    /** 版本按钮：参数为按钮锚点，弹窗逻辑在 PlayerScreen（现取 PlaybackInfo） */
+    private val onVersion: ((Component) -> Unit)? = null,
+    /** 音频轨手动选择回调（PlayerScreen 切轨 + 存每剧记忆）；null 时面板直切 */
+    private val onAudioTrackPicked: ((MpvPlayer.TrackInfo) -> Unit)? = null,
+    /** 字幕手动选择回调（null 参数=关闭字幕）；null 时面板直切 */
+    private val onSubtitleTrackPicked: ((MpvPlayer.TrackInfo?) -> Unit)? = null,
     /** 顶部标题（第X集+集名）；null 则用 itemName */
     private val getTopTitle: (() -> String)? = null
 ) : JPanel() {
@@ -102,9 +108,13 @@ class AwtToolbarPanel(
         onVolumeChangeCb = cb
     }
 
-    /** 单例复用时同步音量（PlayerScreen 的 volume 是唯一状态源；变化小于 0.5 不重绘） */
+    /**
+     * 单例复用时同步音量（PlayerScreen 的 volume 是唯一状态源，刻度全程 0-100）。
+     * 拖动中不回写：同步定时器 200ms 一刷，拖动中刷回会把滑块拽走。
+     */
     fun updateVolume(vol: Float) {
         if (!::volumeBar.isInitialized) return
+        if (volumeBar.dragging) return
         val frac = (vol / 100f).coerceIn(0f, 1f)
         if (kotlin.math.abs(volumeBar.volFrac - frac) > 0.005f) {
             volumeBar.volFrac = frac
@@ -155,6 +165,27 @@ class AwtToolbarPanel(
 
     fun updateNetSpeedCallback(getNetSpeed: (() -> String)?) {
         getNetSpeedCb = getNetSpeed
+    }
+
+    // 播放连续性回调（版本/音轨/字幕手动选择，单例复用时切集更新，仿 updateEpisodeCallbacks）
+    private var onVersionCb: ((Component) -> Unit)? = onVersion
+    private var onAudioTrackPickedCb: ((MpvPlayer.TrackInfo) -> Unit)? = onAudioTrackPicked
+    private var onSubtitleTrackPickedCb: ((MpvPlayer.TrackInfo?) -> Unit)? = onSubtitleTrackPicked
+    private lateinit var versionBtn: PlButton
+
+    /** 单例复用时更新播放连续性回调（切集后必须调用，否则用旧集的版本/记忆回调） */
+    fun updateContinuityCallbacks(
+        onVersion: ((Component) -> Unit)?,
+        onAudioTrackPicked: ((MpvPlayer.TrackInfo) -> Unit)?,
+        onSubtitleTrackPicked: ((MpvPlayer.TrackInfo?) -> Unit)?
+    ) {
+        onVersionCb = onVersion
+        onAudioTrackPickedCb = onAudioTrackPicked
+        onSubtitleTrackPickedCb = onSubtitleTrackPicked
+        if (::versionBtn.isInitialized) {
+            versionBtn.putClientProperty("baseEnabled", onVersion != null)
+            applyEnabledStates()
+        }
     }
 
     private var onToggleDanmakuCb: (() -> Unit)? = onToggleDanmaku
@@ -449,26 +480,6 @@ class AwtToolbarPanel(
     }
 
 
-    data class TrackInfo(val id: Int, val title: String, val lang: String)
-
-    private fun getTracks(type: String): List<TrackInfo> {
-        val result = mutableListOf<TrackInfo>()
-        return try {
-            val count = player.getPropertyDouble("track-list/count")?.toInt() ?: 0
-            for (i in 0 until count) {
-                val t = player.getPropertyString("track-list/$i/type") ?: continue
-                if (t != type) continue
-                val id = player.getPropertyDouble("track-list/$i/id")?.toInt() ?: continue
-                val title = player.getPropertyString("track-list/$i/title") ?: ""
-                val lang = player.getPropertyString("track-list/$i/lang") ?: ""
-                result.add(TrackInfo(id, title.ifEmpty { "$type $id" }, lang))
-            }
-            result
-        } catch (_: Exception) {
-            result
-        }
-    }
-
     init {
         isOpaque = false
         layout = BorderLayout()
@@ -580,8 +591,11 @@ class AwtToolbarPanel(
         leftGroup.add(toolButton("ic_pl_fullscreen", "全屏") { onFullscreen() })
         // 音量条（样式同进度条；拖动后回写 PlayerScreen 的 volume 单一状态源）
         volumeBar = VolumeBar { vol ->
-            player.setProperty("volume", vol.toString())
-            onVolumeChangeCb?.invoke(vol / 100f)
+            // 真写 mpv volume（0-100）；回写 PlayerScreen 同刻度 0-100。
+            // 旧代码回写 vol/100（0-1），同步定时器再除 100，滑块松手就被刷回近 0，
+            // 切集 init 还把 0-1 当音量写进新 player——拖动像假的根因。
+            player.setVolume(vol.toDouble())
+            onVolumeChangeCb?.invoke(vol.toFloat())
         }
         leftGroup.add(volumeBar)
 
@@ -594,8 +608,11 @@ class AwtToolbarPanel(
         nextBtn = toolButton("ic_pl_next", "下一集") { onNextCb?.invoke() }
         centerGroup.add(nextBtn)
 
-        // 右组：音频 / 字幕 / 弹幕(D) / 更多 / 剧集列表
+        // 右组：版本 / 音频 / 字幕 / 弹幕(D) / 更多 / 剧集列表（版本钮首位，对齐安卓）
         val rightGroup = JPanel(FlowLayout(FlowLayout.RIGHT, 8, 0)).apply { isOpaque = false }
+        versionBtn = toolButton("ic_detail_version", "版本") { onVersionCb?.invoke(versionBtn) }
+        versionBtn.putClientProperty("baseEnabled", onVersionCb != null)
+        rightGroup.add(versionBtn)
         rightGroup.add(toolButton("ic_pl_audio", "音频") { showAudioDialog() })
         rightGroup.add(toolButton("ic_pl_subtitle", "字幕") { showSubtitleDialog() })
         danmakuBtn = toolButton("ic_pl_definition", "弹幕") { showDanmakuMenu() }
@@ -677,24 +694,25 @@ class AwtToolbarPanel(
         }
     }
 
-    /** 音频轨选择弹窗（磨砂风格，1:1 安卓） */
+    /** 音频轨选择弹窗（磨砂风格，1:1 安卓）；轨道走 player.listTracks()，title 原样显示 */
     private fun showAudioDialog() {
-        val tracks = getTracks("audio")
+        val tracks = player.listTracks().filter { it.type == "audio" }
         if (tracks.isEmpty()) {
             showTip("没有可用音频轨")
             return
         }
         val owner = SwingUtilities.getWindowAncestor(this) ?: return
-        // 找到音频按钮作为锚点
         val anchor = findButtonByTooltip("音频") ?: this
         val currentAid = player.getPropertyString("aid")
         val rows = tracks.map { t ->
-            val label = "> ${t.title}${if (t.lang.isNotEmpty()) " (${t.lang})" else ""}"
+            val base = t.title.ifEmpty { t.lang.ifEmpty { "audio ${t.id}" } }
+            val label = "> $base${if (t.lang.isNotEmpty() && t.title.isNotEmpty()) " (${t.lang})" else ""}"
             PlayerGlassCard.Row(
                 label = label,
                 checked = currentAid == t.id.toString(),
                 action = {
-                    player.setProperty("aid", t.id.toString())
+                    val cb = onAudioTrackPickedCb
+                    if (cb != null) cb(t) else player.setAudioTrack(t.id)
                     DebugLog.d("UI", "音频轨切换: ${t.id}")
                 }
             )
@@ -704,7 +722,7 @@ class AwtToolbarPanel(
 
     /** 字幕弹窗（1:1 安卓：关闭字幕 + 字幕大小） */
     private fun showSubtitleDialog() {
-        val tracks = getTracks("sub")
+        val tracks = player.listTracks().filter { it.type == "sub" }
         val owner = SwingUtilities.getWindowAncestor(this) ?: return
         val anchor = findButtonByTooltip("字幕") ?: this
         val currentSid = player.getPropertyString("sid")
@@ -716,20 +734,24 @@ class AwtToolbarPanel(
                 label = "关闭字幕",
                 checked = currentSid == "no" || currentSid == null,
                 action = {
-                    player.setSubtitleTrack(-1)
+                    val cb = onSubtitleTrackPickedCb
+                    if (cb != null) cb(null) else player.setSubtitleTrack(-1)
                     DebugLog.d("UI", "字幕关闭")
                 }
             )
         )
         // 字幕轨
         tracks.forEach { t ->
-            val label = "${t.title}${if (t.lang.isNotEmpty()) " (${t.lang})" else ""}"
+            // title 原样保留不替换；为空才回落语言/序号
+            val base = t.title.ifEmpty { t.lang.ifEmpty { "sub ${t.id}" } }
+            val label = "$base${if (t.lang.isNotEmpty() && t.title.isNotEmpty()) " (${t.lang})" else ""}"
             rows.add(
                 PlayerGlassCard.Row(
                     label = label,
                     checked = currentSid == t.id.toString(),
                     action = {
-                        player.setSubtitleTrack(t.id)
+                        val cb = onSubtitleTrackPickedCb
+                        if (cb != null) cb(t) else player.setSubtitleTrack(t.id)
                         DebugLog.d("UI", "字幕轨切换: ${t.id}")
                     }
                 )
@@ -1031,8 +1053,9 @@ class AwtToolbarPanel(
     ) : JComponent() {
         private val pad = 8
         var volFrac: Float = 1f
-        private var dragging = false
+        var dragging = false
         private var dragFraction: Float = 1f
+        private var lastSentVol = -1
 
         init {
             preferredSize = Dimension(100, 28)
@@ -1043,25 +1066,30 @@ class AwtToolbarPanel(
             val adapter = object : MouseAdapter() {
                 private fun fracAt(x: Int): Float =
                     ((x - pad).toFloat() / (width - pad * 2).coerceAtLeast(1)).coerceIn(0f, 1f)
+                // 按下/拖动/松手都实时写音量（旧代码只在松手写，拖动全程无声变化）
+                private fun applyAt(x: Int) {
+                    dragFraction = fracAt(x)
+                    volFrac = dragFraction
+                    val vol = kotlin.math.round(volFrac * 100).toInt()
+                    if (vol != lastSentVol) {
+                        lastSentVol = vol
+                        onVolume(vol)
+                    }
+                    repaint()
+                }
                 override fun mousePressed(e: MouseEvent) {
                     if (!isEnabled) return
                     dragging = true
-                    dragFraction = fracAt(e.x)
-                    volFrac = dragFraction
-                    repaint()
+                    applyAt(e.x)
                 }
                 override fun mouseDragged(e: MouseEvent) {
                     if (!isEnabled || !dragging) return
-                    dragFraction = fracAt(e.x)
-                    volFrac = dragFraction
-                    repaint()
+                    applyAt(e.x)
                 }
                 override fun mouseReleased(e: MouseEvent) {
                     if (!isEnabled || !dragging) return
+                    applyAt(e.x)
                     dragging = false
-                    dragFraction = fracAt(e.x)
-                    volFrac = dragFraction
-                    onVolume((volFrac * 100).toInt())
                     repaint()
                 }
             }
