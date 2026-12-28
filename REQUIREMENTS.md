@@ -255,3 +255,7 @@
 - [x] James 拍板：面板圆角统一半径 8 与系统模糊层弧度对齐（PlayerGlassCard/EpisodePanel 16→8，FrostedPopup 本为 8），DWM 圆角偏好恢复 ROUND，两弧重合无环带。白纱量与实时模糊不动
 - [x] James 定：换回系统 acrylic 实时模糊（state=4）继续调圆角，面板圆角统一 8；白纱量对齐主页观感 alpha 85 量级（系统 tint 0x55，本地 paint 白纱 acrylic 时不叠）
 - [x] 首页又卡死（James 日志 17:39:17 超 3297ms，渲染线程 flushFrame，轮播每 5s 加载 2560 大图纹理上传叠顶条 30fps 重录整内容）：顶条重录限频 32→66ms，轮播大图 maxWidth 2560→1920 降纹理上传量。顶栏模糊不关
+
+### 1.0.566 面板圆角披锋修复（2026-12-28，James 1.0.565 实机截图）
+- [x] 圆角边缘披锋（毛刺/锯齿）。根因：AWT shape + SetWindowRgn 都是 GDI 硬边二值区域无抗锯齿，与 DWM 圆角抗锯齿边三层叠加，硬边切弧出毛刺。改：DWM 圆角成功时只留 DWM 单层裁剪，清 shape 与区域；DWM 不可用才回退硬边区域。三面板描边加 VALUE_STROKE_PURE。半径 8、实时 acrylic、面板位置不变
+- [x] 点开卡片时控制栏自动隐藏（James 问）：自动隐藏 3 秒计时未查面板，鼠标在面板上不刷新计时。改面板打开期间暂停隐藏、控制栏保持显示，关面板后恢复计时

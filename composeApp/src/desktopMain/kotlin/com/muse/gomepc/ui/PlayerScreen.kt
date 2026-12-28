@@ -462,7 +462,12 @@ fun PlayerScreen(
             kotlinx.coroutines.delay(100)
             val visible = controlsVisibleState.value
             toolbarVisibleFlag.set(visible)
-            if (visible && !dragging) {
+            // 面板打开期间控制栏保持显示：鼠标在面板上不经过视频区监听，
+            // 计时不刷新，3 秒后控制栏自动隐藏（James 1.0.565 问）
+            if (PlayerGlassCard.isOpen() || EpisodePanel.isOpen() || FrostedPopup.isOpen()) {
+                lastInteraction.set(System.currentTimeMillis())
+                if (!visible) controlsVisibleState.value = true
+            } else if (visible && !dragging) {
                 if (System.currentTimeMillis() - lastInteraction.get() > 3000) {
                     com.muse.gomepc.player.DebugLog.d("UI", "controlsVisible 自动隐藏")
                     controlsVisibleState.value = false

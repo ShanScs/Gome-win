@@ -51,6 +51,7 @@ class EpisodePanel(
     companion object {
         /** 当前打开的选集面板（退出播放器时统一关闭） */
         @Volatile var current: EpisodePanel? = null
+        fun isOpen(): Boolean = current?.dialog?.isShowing == true
         fun dismissCurrent() { try { current?.dismiss() } catch (_: Throwable) { } }
         private val thumbExecutor = Executors.newFixedThreadPool(4)
         private val thumbCache = ConcurrentHashMap<String, ImageIcon>()
@@ -90,6 +91,7 @@ class EpisodePanel(
             override fun paintComponent(g: Graphics) {
                 val g2 = g as Graphics2D
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
                 // 磨砂玻璃表面：平滑模糊底（同 PlayerGlassCard.captureBlur）+ 足够不透明的
                 // tint + 顶部高光 + 描边；底下弹幕/视频文字不能透出来干扰集数标题
                 // 白纱/高光整矩形填充，不按内容圆角 clip：系统模糊层 DWM

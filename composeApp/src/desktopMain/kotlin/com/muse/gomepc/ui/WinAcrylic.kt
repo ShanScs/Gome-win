@@ -168,57 +168,58 @@ object WinAcrylic {
     }
 
     private fun applyRoundCorners(window: java.awt.Window, radiusPx: Int) {
-        // 裁剪区域与面板内容 shape 严格对齐：三面板 paint 的内容 shape
-        // 贴窗口边全覆盖（0,0 起、弧直径 radiusPx*2），裁剪同范围同半径，
-        // 不留系统模糊层与内容之间的环带。AWT shape 先设（非 Windows/
-        // 回退路径靠它），同样贴边。
-        val clipRadiusPx = radiusPx
-        try {
-            window.shape = java.awt.geom.RoundRectangle2D.Float(
-                0f, 0f, window.width.toFloat(), window.height.toFloat(),
-                clipRadiusPx * 2f, clipRadiusPx * 2f)
-        } catch (_: Throwable) { }
-        val u = user32 ?: return
-        val hwnd = try { Native.getWindowPointer(window) } catch (_: Throwable) { null } ?: return
-        // SetWindowRgn 坐标是物理像素，AWT 尺寸是逻辑像素，DPI 缩放下
-        // 必须乘 defaultTransform，否则区域比窗口小、裁掉右/下边。
+        // 披锋根因（James 1.0.565）：三层裁剪叠加——AWT shape、SetWindowRgn
+        // 都是 GDI 硬边二值区域（无抗锯齿，弧边像素要么全有要么全无），
+        // 再叠 DWM 圆角的抗锯齿边，硬边把弧切出毛刺。半径统一 8 后
+        // DWM 系统圆角与内容弧重合，只留 DWM 一层裁剪（合成器抗锯齿），
+        // 清掉 shape 与区域；DWM 不可用（Win10 等）才回退硬边区域。
+        val u = user32
+        val hwnd = try { Native.getWindowPointer(window) } catch (_: Throwable) { null }
+        var dwmOk = false
+        if (hwnd != null) {
+            try {
+                dwmapi?.let { d ->
+                    val v = com.sun.jna.ptr.IntByReference(2)
+                    dwmOk = d.DwmSetWindowAttribute(hwnd, 33, v, 4) == 0
+                    d.DwmSetWindowAttribute(hwnd, 34, com.sun.jna.ptr.IntByReference(0xFFFFFFFE.toInt()), 4)
+                }
+            } catch (t: Throwable) {
+                DebugLog.d("UI", "WinAcrylic roundCorners dwm 失败: ${t.message}")
+            }
+        }
         val scale = try {
             window.graphicsConfiguration?.defaultTransform?.scaleX ?: 1.0
         } catch (_: Throwable) { 1.0 }
         val pw = kotlin.math.round(window.width * scale).toInt()
         val ph = kotlin.math.round(window.height * scale).toInt()
-        val pr = kotlin.math.round(clipRadiusPx * scale).toInt()
-        val inset = 0
-        // rgn 与 dwm 各自独立 try：一条抛错不能拖死另一条（1.0.557 教训）
         var rgnOk = false
-        try {
-            val g = gdi32
-            if (g != null) {
-                val hrgn = g.CreateRoundRectRgn(
-                    inset, inset, pw - inset + 1, ph - inset + 1, pr * 2, pr * 2)
-                if (hrgn != null) {
-                    rgnOk = u.SetWindowRgn(hwnd, hrgn, true) != 0
-                    // SetWindowRgn 成功后区域归系统所有，不能 DeleteObject；
-                    // 失败才自己删。
-                    if (!rgnOk) try { g.DeleteObject(hrgn) } catch (_: Throwable) { }
+        if (dwmOk) {
+            // DWM 单层裁剪：清硬边 shape/区域，弧边只剩合成器抗锯齿
+            try { window.shape = null } catch (_: Throwable) { }
+            if (u != null && hwnd != null) {
+                try { u.SetWindowRgn(hwnd, null, true) } catch (_: Throwable) { }
+            }
+        } else {
+            try {
+                window.shape = java.awt.geom.RoundRectangle2D.Float(
+                    0f, 0f, window.width.toFloat(), window.height.toFloat(),
+                    radiusPx * 2f, radiusPx * 2f)
+            } catch (_: Throwable) { }
+            if (u != null && hwnd != null) {
+                try {
+                    val g = gdi32
+                    if (g != null) {
+                        val pr = kotlin.math.round(radiusPx * scale).toInt()
+                        val hrgn = g.CreateRoundRectRgn(0, 0, pw + 1, ph + 1, pr * 2, pr * 2)
+                        if (hrgn != null) {
+                            rgnOk = u.SetWindowRgn(hwnd, hrgn, true) != 0
+                            if (!rgnOk) try { g.DeleteObject(hrgn) } catch (_: Throwable) { }
+                        }
+                    }
+                } catch (t: Throwable) {
+                    DebugLog.d("UI", "WinAcrylic roundCorners rgn 失败: ${t.message}")
                 }
             }
-        } catch (t: Throwable) {
-            DebugLog.d("UI", "WinAcrylic roundCorners rgn 失败: ${t.message}")
-        }
-        var dwmOk = false
-        try {
-            dwmapi?.let { d ->
-                // DWMWCP_ROUND=2：James 拍板面板圆角统一半径 8，与系统
-                // 模糊层弧度（约 8）对齐，两弧重合无环带，四角无残留。
-                val v = com.sun.jna.ptr.IntByReference(2)
-                dwmOk = d.DwmSetWindowAttribute(hwnd, 33, v, 4) == 0
-                // DWMWA_BORDER_COLOR=34 设 DWMWA_COLOR_NONE(0xFFFFFFFE)：
-                // 关系统边框色，面板四边深边（James 1.0.564）不再叠一圈
-                d.DwmSetWindowAttribute(hwnd, 34, com.sun.jna.ptr.IntByReference(0xFFFFFFFE.toInt()), 4)
-            }
-        } catch (t: Throwable) {
-            DebugLog.d("UI", "WinAcrylic roundCorners dwm 失败: ${t.message}")
         }
         DebugLog.d("UI", "WinAcrylic roundCorners rgn=$rgnOk dwm=$dwmOk r=$radiusPx scale=$scale " +
             "bounds=${window.x},${window.y} ${window.width}x${window.height} phys=${pw}x$ph")

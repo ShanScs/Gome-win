@@ -29,6 +29,8 @@ object PlayerGlassCard {
     )
 
     private var dialog: JDialog? = null
+    /** 面板是否打开（控制栏自动隐藏暂停判断） */
+    fun isOpen(): Boolean = dialog?.isShowing == true
     private var outsideListener: AWTEventListener? = null
     private var slideTimer: Timer? = null
     private var liveSession: LiveGlass.Session? = null
@@ -248,6 +250,7 @@ object PlayerGlassCard {
             override fun paintComponent(g: Graphics) {
                 val g2 = g as Graphics2D
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
                 // 白纱/高光整矩形填充，不按内容圆角 clip：系统模糊层由
                 // DWM 按其小圆角（约 8）裁、内容 shape 按半径 16 裁，两弧
                 // 之间环带无白纱，四角露深色月牙（底部压黑边最明显，James

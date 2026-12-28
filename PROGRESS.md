@@ -448,3 +448,5 @@
 - 1.0.565 追加：James 拍板面板圆角统一 8 对齐系统模糊层弧度，DWM 恢复 ROUND。实机复验四角无深色残留、模糊实时跟随。
 - 1.0.565 追加：James 定换回系统 acrylic 实时模糊，圆角统一 8，白纱 alpha 85 量级。日志 acrylicBlurBehind ok=true。
 - 1.0.565 追加首页卡死：日志 17:39:17 Freeze 3297ms flushFrame，轮播 2560 大图上传+顶条重录。限频 66ms、大图 1920。
+- 1.0.566：面板圆角披锋。AWT shape/SetWindowRgn 硬边二值裁剪叠 DWM 抗锯齿边出毛刺；DWM 成功只留单层裁剪清硬边，失败回退区域；三面板描边 VALUE_STROKE_PURE。半径 8/实时 acrylic 不变。实机复验四角边缘平滑无毛刺、模糊实时跟随；日志 roundCorners dwm=true rgn=false。
+- 1.0.566 追加：面板打开期间控制栏保持显示，自动隐藏计时暂停（PlayerGlassCard/EpisodePanel/FrostedPopup isOpen 判断）。

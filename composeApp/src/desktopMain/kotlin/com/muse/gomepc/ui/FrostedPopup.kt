@@ -37,6 +37,7 @@ class FrostedPopup(
     companion object {
         /** 当前打开的弹窗（退出播放器时统一关闭） */
         @Volatile var current: FrostedPopup? = null
+        fun isOpen(): Boolean = current?.dialog?.isShowing == true
         fun dismissCurrent() { try { current?.dismiss() } catch (_: Throwable) { } }
     }
 
@@ -79,6 +80,7 @@ class FrostedPopup(
             override fun paintComponent(g: Graphics) {
                 val g2 = g as Graphics2D
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
+                g2.setRenderingHint(RenderingHints.KEY_STROKE_CONTROL, RenderingHints.VALUE_STROKE_PURE)
                 // 白纱/高光整矩形填充，不按内容圆角 clip：系统模糊层 DWM
                 // 小圆角与内容半径 8 两弧之间环带无白纱，四角露深色月牙
                 // （James 1.0.563）。整矩形填满，圆角外形由窗口裁剪决定。
