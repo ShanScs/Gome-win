@@ -203,12 +203,9 @@ object WinAcrylic {
         var dwmOk = false
         try {
             dwmapi?.let { d ->
-                // DWMWCP_DONOTROUND=1：关 DWM 系统圆角。ROUND 时 DWM 按
-                // 其小圆角（约 8）裁 accent 模糊层，与窗口区域半径 16 两弧
-                // 之间环带只有白纱无模糊，压深色视频呈四角深色残留（James
-                // 1.0.563/564）。state=3 纯模糊无系统白纱层，方底问题是
-                // state=4 acrylic 的；外形只由 SetWindowRgn 内容半径裁。
-                val v = com.sun.jna.ptr.IntByReference(1)
+                // DWMWCP_ROUND=2：James 拍板面板圆角统一半径 8，与系统
+                // 模糊层弧度（约 8）对齐，两弧重合无环带，四角无残留。
+                val v = com.sun.jna.ptr.IntByReference(2)
                 dwmOk = d.DwmSetWindowAttribute(hwnd, 33, v, 4) == 0
                 // DWMWA_BORDER_COLOR=34 设 DWMWA_COLOR_NONE(0xFFFFFFFE)：
                 // 关系统边框色，面板四边深边（James 1.0.564）不再叠一圈

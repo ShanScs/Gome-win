@@ -114,7 +114,7 @@ class EpisodePanel(
                 // 描边内缩半线宽全落窗内，外半不再被窗口区域裁掉致白线不均；
                 // 外形半径仍 16，描边弧同心（James 1.0.563 四角/底边）
                 val strokeShape = java.awt.geom.RoundRectangle2D.Float(
-                    0.75f, 0.75f, width - 1.5f, height - 1.5f, 30.5f, 30.5f)
+                    0.75f, 0.75f, width - 1.5f, height - 1.5f, 14.5f, 14.5f)
                 g2.color = if (PlayerGlassCard.dark) Color(255, 255, 255, 60) else Color(255, 255, 255, 170)
                 g2.stroke = BasicStroke(1.5f)
                 g2.draw(strokeShape)
@@ -245,13 +245,13 @@ class EpisodePanel(
         // 窗口圆角裁剪：acrylic 整矩形模糊不裁形状底部呈方角
         try {
             dlg.shape = java.awt.geom.RoundRectangle2D.Float(
-                0f, 0f, dlg.width.toFloat(), dlg.height.toFloat(), 32f, 32f)
+                0f, 0f, dlg.width.toFloat(), dlg.height.toFloat(), 16f, 16f)
         } catch (_: Throwable) { }
         dlg.isVisible = true
         dlg.toFront()
         // 实时模糊优先 DWM acrylic，失败回退抓帧活模糊
-        acrylic = WinAcrylic.apply(dlg, if (PlayerGlassCard.dark) 0xC3181E26.toInt() else 0xAFFFFFFF.toInt(), 16)
-        WinAcrylic.roundCorners(dlg, 16)
+        acrylic = WinAcrylic.apply(dlg, if (PlayerGlassCard.dark) 0xC3181E26.toInt() else 0xAFFFFFFF.toInt(), 8)
+        WinAcrylic.roundCorners(dlg, 8)
         if (acrylic) content.repaint()
         liveSession = if (acrylic) null else LiveGlass.start({ dlg.bounds }) { img ->
             if (dialog === dlg && dlg.isVisible) {

@@ -252,3 +252,4 @@
 ### 1.0.565 面板四角深色残留修复（2026-12-28，James 1.0.564 实机截图）
 - [x] 面板模糊在（深色场景误判实心，已纠正），白纱量不动。问题只四角深色残留：DWMWCP_ROUND 时 DWM 按小圆角（约 8）裁 accent 模糊层，与窗口区域半径 16 两弧间环带只有白纱无模糊，压深色视频呈深色残留
 - [x] 改：DWM 圆角偏好改 DONOTROUND 关系统小圆角裁剪，外形只由 SetWindowRgn 内容半径决定；DWMWA_BORDER_COLOR 设 COLOR_NONE 关系统边框深边。白纱量、内容圆角半径、面板位置、实时 accent 纯模糊不变，三面板统一
+- [x] James 拍板：面板圆角统一半径 8 与系统模糊层弧度对齐（PlayerGlassCard/EpisodePanel 16→8，FrostedPopup 本为 8），DWM 圆角偏好恢复 ROUND，两弧重合无环带。白纱量与实时模糊不动
