@@ -248,3 +248,7 @@
 - [x] 弹幕菜单面板四角都有深色月牙残留（底部压黑边最明显、顶部高光下较淡）、底边白线描边不均。根因：系统 accent 纯模糊层由 DWM 按其小圆角（约 8）裁剪，三面板 paint 白纱/高光按内容圆角（PlayerGlassCard/EpisodePanel 半径 16、FrostedPopup 半径 8）clip 填充，两弧之间环带只有模糊无白纱，透出背后深色视频呈月牙；描边以内容边界为中心线绘制，外半被窗口区域裁掉，底边只剩内半且抗锯齿不均
 - [x] 改：三面板 paint 白纱/高光/alpha=1 命中填充改整矩形填充盖住环带，圆角外形只由窗口 shape/SetWindowRgn/DWM 裁剪决定，四角一致；描边内缩半线宽全落窗内、弧与外形同心。内容圆角半径、面板位置、实时 accent 纯模糊不变
 - [x] 追加首页卡死（James 1.0.563 日志 17:15:29 卡死超 3416ms，渲染帧停滞、主线程心跳正常，堆栈 skiko-dispatcher-to-block-on 卡 Skia Direct3D flushAndSubmit，页面 Home、图片零加载、缓存 104 张/127MB）：顶条 backdrop 每帧重录整内容一遍 + 双胶囊 BlurEffect 24 是 GPU 提交量大头。改顶条重录限频约 30fps（跳过帧胶囊用上一录制帧），顶栏模糊不关、跟随不丢
+
+### 1.0.565 面板四角深色残留修复（2026-12-28，James 1.0.564 实机截图）
+- [x] 面板模糊在（深色场景误判实心，已纠正），白纱量不动。问题只四角深色残留：DWMWCP_ROUND 时 DWM 按小圆角（约 8）裁 accent 模糊层，与窗口区域半径 16 两弧间环带只有白纱无模糊，压深色视频呈深色残留
+- [x] 改：DWM 圆角偏好改 DONOTROUND 关系统小圆角裁剪，外形只由 SetWindowRgn 内容半径决定；DWMWA_BORDER_COLOR 设 COLOR_NONE 关系统边框深边。白纱量、内容圆角半径、面板位置、实时 accent 纯模糊不变，三面板统一
