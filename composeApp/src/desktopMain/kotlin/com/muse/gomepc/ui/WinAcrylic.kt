@@ -102,19 +102,19 @@ object WinAcrylic {
      * 的窗口区域裁剪。成功返回 true。
      */
     fun apply(window: java.awt.Window, tintArgb: Int, radiusPx: Int = 16): Boolean {
-        val ok = applyAccentBlurBehind(window, radiusPx)
+        val ok = applyAccentBlurBehind(window, tintArgb, radiusPx)
         if (ok) {
             // 入场滑入动画后复apply，防 show/resize 重置 accent policy
             try {
                 javax.swing.Timer(360) {
-                    if (window.isShowing) applyAccentBlurBehind(window, radiusPx)
+                    if (window.isShowing) applyAccentBlurBehind(window, tintArgb, radiusPx)
                 }.apply { isRepeats = false; start() }
             } catch (_: Throwable) { }
         }
         return ok
     }
 
-    private fun applyAccentBlurBehind(window: java.awt.Window, radiusPx: Int): Boolean {
+    private fun applyAccentBlurBehind(window: java.awt.Window, tintArgb: Int, radiusPx: Int): Boolean {
         val u = user32 ?: return false
         return try {
             val hwnd = Native.getWindowPointer(window) ?: return false
