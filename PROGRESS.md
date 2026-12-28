@@ -439,3 +439,7 @@
 - WinAcrylic.apply 改 SetWindowCompositionAttribute + WCA_ACCENT_POLICY(19)，accentState=ACCENT_ENABLE_BLURBEHIND(3) 纯模糊：系统只模糊不叠色层，与旧 acrylic(4) 整矩形白纱层的区别是四角没有系统白纱与内容圆角之间的白色月牙环带。accentFlags=0（边框位 0x20/0x40/0x80/0x100 全关）、gradientColor=0（无系统色层）；白纱继续三面板 paint 本地全覆盖贴边绘制（已核对 PlayerGlassCard/EpisodePanel shape 0,0 全覆盖半径16、FrostedPopup 全覆盖半径8，白纱/高光/描边全覆盖）。
 - 删 DwmEnableBlurBehindWindow 绑定与 BlurBehind 结构，类注释写清两条弃用路线（acrylic=4 环带、DwmEnableBlurBehindWindow Win8+ 无效）防回头路。roundCorners 原样保留（SetWindowRgn+DWM ROUND+360ms 复apply，半径不变），失败回退 LiveGlass 不变，顶栏 1:1 条带/首页 Haze 策略未动。日志改 WinAcrylic accentBlurBehind ok= state=3 flags=0 color=0。
 - 版本 1.0.562→1.0.563（AppVersion 与 packageVersion 同步）。实机复验：面板模糊实时跟随视频、四角无白残留无方底、顶栏左右胶囊模糊对齐、首页无 Freeze；日志看 accentBlurBehind ok=true 与 roundCorners rgn/dwm。
+
+## 2026-12-28 面板四角深色月牙与底边描边不均（1.0.564）
+- James 1.0.563 放大截图：弹幕菜单四角深色月牙（底部最明显）、底边白线不均。根因：DWM 小圆角裁系统模糊层、paint 白纱按内容圆角 clip，两弧间环带无白纱透深色视频；描边中心线在内容边界、外半被窗口区域裁掉。
+- 改三面板（PlayerGlassCard/EpisodePanel/FrostedPopup）paint：白纱/高光/alpha=1 改整矩形填充盖环带，圆角外形由窗口裁剪决定；描边内缩半线宽同心。内容半径/位置/实时模糊不变。版本 1.0.563→1.0.564。实机复验：弹幕菜单/字幕/选集四角无月牙、四边描边均匀、模糊实时跟随、点击滚动正常；日志 accentBlurBehind ok=true。

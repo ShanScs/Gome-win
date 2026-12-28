@@ -243,3 +243,7 @@
 - [x] WinAcrylic.apply 改 SetWindowCompositionAttribute + ACCENT_ENABLE_BLURBEHIND（accentState=3 纯模糊、无系统白纱层），不用旧 ACRYLICBLURBEHIND=4（整矩形白纱与内容圆角之间白色月牙环带，1.0.558~560 三版治不好）；accentFlags=0（系统边框位全关）、gradientColor=0（系统不叠色层），白纱继续三面板 paint 本地全覆盖贴边绘制（PlayerGlassCard/EpisodePanel/FrostedPopup 已核对）
 - [x] 圆角裁剪保留现有 roundCorners（SetWindowRgn 圆角区域 + DWM 圆角偏好 ROUND + 360ms 后复apply），半径与内容 shape 一致不改；内容圆角半径、PC 布局不动，250ms 步进不回退；失败仍回退 LiveGlass 抓帧
 - [x] 日志区分新路线：WinAcrylic accentBlurBehind ok=（含 state/flags/color）；顶栏胶囊 1:1 条带、首页 Haze 弹窗才捕获等 1.0.562 其他改动一处不动
+
+### 1.0.564 面板四角深色月牙与底边描边不均修复（2026-12-28，James 1.0.563 放大截图）
+- [x] 弹幕菜单面板四角都有深色月牙残留（底部压黑边最明显、顶部高光下较淡）、底边白线描边不均。根因：系统 accent 纯模糊层由 DWM 按其小圆角（约 8）裁剪，三面板 paint 白纱/高光按内容圆角（PlayerGlassCard/EpisodePanel 半径 16、FrostedPopup 半径 8）clip 填充，两弧之间环带只有模糊无白纱，透出背后深色视频呈月牙；描边以内容边界为中心线绘制，外半被窗口区域裁掉，底边只剩内半且抗锯齿不均
+- [x] 改：三面板 paint 白纱/高光/alpha=1 命中填充改整矩形填充盖住环带，圆角外形只由窗口 shape/SetWindowRgn/DWM 裁剪决定，四角一致；描边内缩半线宽全落窗内、弧与外形同心。内容圆角半径、面板位置、实时 accent 纯模糊不变

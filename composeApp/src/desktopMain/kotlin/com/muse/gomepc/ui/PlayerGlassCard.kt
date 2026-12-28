@@ -248,19 +248,15 @@ object PlayerGlassCard {
             override fun paintComponent(g: Graphics) {
                 val g2 = g as Graphics2D
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
-                // 内容全覆盖不留环带：shape 贴窗口边，与 BlurBehind 圆角区域
-                // 同半径同范围，四角无合成器层残留
-                val shape = java.awt.geom.RoundRectangle2D.Float(
-                    0f, 0f, width.toFloat(), height.toFloat(), 32f, 32f
-                )
-                val oldClip = g2.clip
-                g2.clip(shape)
-                // 命中测试保险：透明窗口按像素 alpha 命中，acrylic 是合成器
-                // 视觉层不参与命中；高光渐变下半 alpha=0 的区域点击/滚轮
-                // 会穿透到下层窗口（光标箭头处点不动、变手处才行，James 实机）。
-                // 全形填 alpha=1，视觉无变化，命中全覆盖。
+                // 白纱/高光整矩形填充，不按内容圆角 clip：系统模糊层由
+                // DWM 按其小圆角（约 8）裁、内容 shape 按半径 16 裁，两弧
+                // 之间环带无白纱，四角露深色月牙（底部压黑边最明显，James
+                // 1.0.563 放大截图四角都有）。整矩形填满环带，圆角外形只
+                // 由窗口 shape/SetWindowRgn/DWM 裁剪决定，四角一致。
+                // 命中测试保险：透明窗口按像素 alpha 命中，系统模糊不参与；
+                // alpha=0 区域点击/滚轮穿透（箭头处点不动）。整矩形 alpha=1。
                 g2.color = Color(255, 255, 255, 1)
-                g2.fill(shape)
+                g2.fillRect(0, 0, width, height)
                 if (!acrylic && backdrop != null) {
                     g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
                     g2.drawImage(backdrop, 0, 0, width, height, null)
@@ -270,19 +266,23 @@ object PlayerGlassCard {
                 // 主页海报糊到不可辨）。参数等效说法不算数，以观感为准更糊+更实。
                 // BlurBehind 只模糊无白纱，白纱本地全覆盖绘制
                 g2.color = if (dark) Color(24, 30, 38, 185) else Color(255, 255, 255, 165)
-                g2.fill(shape)
+                g2.fillRect(0, 0, width, height)
                 // 顶部高光
                 val grad = GradientPaint(
                     0f, 0f, if (dark) Color(255, 255, 255, 36) else Color(255, 255, 255, 153),
                     0f, height * 0.4f, Color(255, 255, 255, 0)
                 )
                 g2.paint = grad
-                g2.fill(shape)
-                g2.clip = oldClip
-                // 描边
+                g2.fillRect(0, 0, width, height)
+                // 描边内缩半线宽全落窗内：旧写法描边以内容边界为中心线，
+                // 外半被窗口区域裁掉，底边白线粗细不均（James 1.0.563）。
+                // 外形半径仍 16（窗口裁剪），描边弧与之同心。
+                val strokeShape = java.awt.geom.RoundRectangle2D.Float(
+                    0.75f, 0.75f, width - 1.5f, height - 1.5f, 30.5f, 30.5f
+                )
                 g2.color = if (dark) Color(255, 255, 255, 60) else Color(255, 255, 255, 170)
                 g2.stroke = BasicStroke(1.5f)
-                g2.draw(shape)
+                g2.draw(strokeShape)
                 super.paintComponent(g)
             }
         }

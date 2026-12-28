@@ -92,13 +92,12 @@ class EpisodePanel(
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON)
                 // 磨砂玻璃表面：平滑模糊底（同 PlayerGlassCard.captureBlur）+ 足够不透明的
                 // tint + 顶部高光 + 描边；底下弹幕/视频文字不能透出来干扰集数标题
-                val shape = java.awt.geom.RoundRectangle2D.Float(0f, 0f, width.toFloat(), height.toFloat(), 32f, 32f)
-                val oldClip = g2.clip
-                g2.clip(shape)
-                // 命中测试保险：透明窗口按像素 alpha 命中，acrylic 不参与；
-                // alpha=0 区域点击/滚轮穿透（箭头处点不动）。全形 alpha=1 填满。
+                // 白纱/高光整矩形填充，不按内容圆角 clip：系统模糊层 DWM
+                // 小圆角与内容半径 16 两弧之间环带无白纱，四角露深色月牙
+                // （James 1.0.563）。整矩形填满，圆角外形由窗口裁剪决定。
+                // 命中测试保险：alpha=0 区域点击/滚轮穿透，整矩形 alpha=1。
                 g2.color = Color(255, 255, 255, 1)
-                g2.fill(shape)
+                g2.fillRect(0, 0, width, height)
                 if (!acrylic) {
                     backdrop?.let {
                         g2.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_BILINEAR)
@@ -107,15 +106,18 @@ class EpisodePanel(
                 }
                 // BlurBehind 只模糊无白纱，白纱本地全覆盖绘制
                 g2.color = if (PlayerGlassCard.dark) Color(24, 30, 38, 195) else Color(255, 255, 255, 175)
-                g2.fill(shape)
-                g2.clip = oldClip
+                g2.fillRect(0, 0, width, height)
                 g2.paint = GradientPaint(0f, 0f,
                     if (PlayerGlassCard.dark) Color(255, 255, 255, 36) else Color(255, 255, 255, 153),
                     0f, height * 0.4f, Color(255, 255, 255, 0))
-                g2.fill(shape)
+                g2.fillRect(0, 0, width, height)
+                // 描边内缩半线宽全落窗内，外半不再被窗口区域裁掉致白线不均；
+                // 外形半径仍 16，描边弧同心（James 1.0.563 四角/底边）
+                val strokeShape = java.awt.geom.RoundRectangle2D.Float(
+                    0.75f, 0.75f, width - 1.5f, height - 1.5f, 30.5f, 30.5f)
                 g2.color = if (PlayerGlassCard.dark) Color(255, 255, 255, 60) else Color(255, 255, 255, 170)
                 g2.stroke = BasicStroke(1.5f)
-                g2.draw(shape)
+                g2.draw(strokeShape)
                 super.paintComponent(g)
             }
         }
