@@ -707,6 +707,11 @@ fun PlayerScreen(
     val toolbarVisibleFlag = remember { java.util.concurrent.atomic.AtomicBoolean(true) }
     // 最后交互时间戳，每次鼠标动刷新，3秒无交互自动隐藏
     val lastInteraction = remember { java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis()) }
+    // dragging 按集键控，自动隐藏协程 LaunchedEffect(Unit) 捕获的是首集
+    // 状态，切集后拖进度条时读到的永远是首集 dragging（恒 false），
+    // 控制栏可能在拖动中自动隐藏。用引用现读最新集状态。
+    val draggingRef = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    draggingRef.set(dragging)
     // 显示后3秒自动隐藏（时间戳方式，每次交互重置）
     LaunchedEffect(Unit) {
         var lastPointer: java.awt.Point? = null
@@ -728,7 +733,7 @@ fun PlayerScreen(
             } catch (_: Throwable) { }
             val visible = controlsVisibleState.value
             toolbarVisibleFlag.set(visible)
-            if (visible && !dragging) {
+            if (visible && !draggingRef.get()) {
                 if (System.currentTimeMillis() - lastInteraction.get() > 3000) {
                     com.muse.gomepc.player.DebugLog.d("UI", "controlsVisible 自动隐藏")
                     controlsVisibleState.value = false
@@ -814,6 +819,14 @@ fun PlayerScreen(
         java.util.concurrent.atomic.AtomicReference<java.awt.Canvas?>(null)
     }
     pendingCanvasRef.set(pendingCanvas)
+    // 悬浮按钮签名必须带集号：Canvas 切集不换对象、按钮文案位置不变时
+    // 签名相同会走位置跟随分支，组件不重建，点击动作仍是上一集的闭包
+    // （返回把进度写进上一集、片头提示写进上一集状态）。同步协程是
+    // LaunchedEffect(Unit)，集号同样不能直接捕获，用引用现读。
+    val episodeIdRef = remember {
+        java.util.concurrent.atomic.AtomicReference(episodeId)
+    }
+    episodeIdRef.set(episodeId)
     LaunchedEffect(Unit) {
         while (true) {
             kotlinx.coroutines.delay(300)
@@ -851,7 +864,8 @@ fun PlayerScreen(
                     } + "#" + canvas.width + "x" + canvas.height + "@" + loc.x + "," + loc.y +
                         "#seek" + (seekBounds?.let { "${it.x},${it.y},${it.width}" } ?: "null") +
                         "#row" + (rowBounds?.let { "${it.x},${it.width}" } ?: "null") +
-                        "#anchor" + (anchorBounds?.let { "${it.x},${it.y},${it.width}" } ?: "null")
+                        "#anchor" + (anchorBounds?.let { "${it.x},${it.y},${it.width}" } ?: "null") +
+                        "#ep" + episodeIdRef.get()
                     // 标记按钮（MARK 且非返回钮）定位进度条上方左右端，52x32。
                     // 横向左缘=信息图标左缘、右缘=时长右缘，纵向贴 SeekBar
                     // 上方。锚点直取组件 locationOnScreen（markAnchorBounds），
@@ -1084,7 +1098,10 @@ fun PlayerScreen(
     var mpvInitDone by remember(episodeId) { mutableStateOf(false) }
 
     // D 键直接开关弹幕（1:1 Android；输入框聚焦时不触发）
-    androidx.compose.runtime.DisposableEffect(Unit) {
+    // 按集键控：Unit 只注册一次会捕获首集 toggleDanmaku，切集后按 D
+    // 重开弹幕会按首集剧名/集号重拉，弹幕串集。工具栏开关每集刷新
+    // 回调不受影响，只有 D 键这条。
+    androidx.compose.runtime.DisposableEffect(episodeId, episodeIndex, itemName) {
         val dispatcher = java.awt.KeyEventDispatcher { e ->
             if (e.id == java.awt.event.KeyEvent.KEY_PRESSED &&
                 e.keyCode == java.awt.event.KeyEvent.VK_D &&
