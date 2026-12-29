@@ -954,62 +954,72 @@ private fun VerticalPosterHero(
     bottomAt: Dp? = null,
     keepPrevious: Boolean = false
 ) {
-    Box(
-        Modifier.fillMaxSize()
-            .drawBehind { drawRect(fadeColor.value) }
-            .waveBottomOverlay(
-                color = fadeColor,
-                fadeHeight = fadeHeight,
-                wave = wave,
-                bottomAt = bottomAt
-            )
-    ) {
-        // 背景：同一张竖图小图放大铺满 + 静态模糊压暗（效果图 blur 48）
-        EmbyImage(
-            url = fallbackUrl ?: url,
-            contentDescription = null,
-            modifier = Modifier.fillMaxSize().graphicsLayer {
-                renderEffect = BlurEffect(48f, 48f, TileMode.Clamp)
-                scaleX = 1.15f
-                scaleY = 1.15f
-            },
-            contentScale = ContentScale.Crop,
-            fallbackUrl = url,
-            keepPrevious = keepPrevious
-        )
-        Box(Modifier.fillMaxSize().background(Color(0x2E000000)))
-        // 清晰竖图同高 640、宽按 2:3，居中硬边，左右淡化取消
+    // 只裁图片/模糊/暗角层到 640（窄窗口取实际高），不裁外层：
+    // 轮播实测高宽x9/16（默认窗 675）溢出显示是原版式，标题列底边在
+    // 664 溢出区，裁整个 pager 会改海报显示高并切简介行（1.0.582 教训）。
+    // 图层裁到 640 后模糊背景+暗角不再溢到内容块成黑条，640 以下露出
+    // 内容块同色背景，标题列原位绘制在其上。
+    androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+        val visualHeight = minOf(640.dp, maxHeight)
         Box(
-            Modifier.align(Alignment.TopCenter)
-                .height(640.dp)
-                .aspectRatio(2f / 3f)
+            Modifier.fillMaxWidth()
+                .height(visualHeight)
+                .clipToBounds()
+                .drawBehind { drawRect(fadeColor.value) }
+                .waveBottomOverlay(
+                    color = fadeColor,
+                    fadeHeight = fadeHeight,
+                    wave = wave,
+                    bottomAt = bottomAt?.let { minOf(it, visualHeight) } ?: visualHeight
+                )
         ) {
+            // 背景：同一张竖图小图放大铺满 + 静态模糊压暗（效果图 blur 48）
             EmbyImage(
-                url = url,
+                url = fallbackUrl ?: url,
                 contentDescription = null,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier.fillMaxSize().graphicsLayer {
+                    renderEffect = BlurEffect(48f, 48f, TileMode.Clamp)
+                    scaleX = 1.15f
+                    scaleY = 1.15f
+                },
                 contentScale = ContentScale.Crop,
-                fallbackUrl = fallbackUrl,
+                fallbackUrl = url,
                 keepPrevious = keepPrevious
             )
+            Box(Modifier.fillMaxSize().background(Color(0x2E000000)))
+            // 清晰竖图同高 640、宽按 2:3，居中硬边，左右淡化取消
+            Box(
+                Modifier.align(Alignment.TopCenter)
+                    .height(visualHeight)
+                    .aspectRatio(2f / 3f)
+            ) {
+                EmbyImage(
+                    url = url,
+                    contentDescription = null,
+                    modifier = Modifier.fillMaxSize(),
+                    contentScale = ContentScale.Crop,
+                    fallbackUrl = fallbackUrl,
+                    keepPrevious = keepPrevious
+                )
+            }
+            // 左下暗角（标题/按钮区），不压满整图
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.horizontalGradient(
+                        0f to Color(0x8C000000),
+                        0.45f to Color.Transparent
+                    )
+                )
+            )
+            Box(
+                Modifier.fillMaxSize().background(
+                    Brush.verticalGradient(
+                        0.55f to Color.Transparent,
+                        1f to Color(0xB3000000)
+                    )
+                )
+            )
         }
-        // 左下暗角（标题/按钮区），不压满整图
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.horizontalGradient(
-                    0f to Color(0x8C000000),
-                    0.45f to Color.Transparent
-                )
-            )
-        )
-        Box(
-            Modifier.fillMaxSize().background(
-                Brush.verticalGradient(
-                    0.55f to Color.Transparent,
-                    1f to Color(0xB3000000)
-                )
-            )
-        )
     }
 }
 
@@ -1170,9 +1180,9 @@ private fun BannerCarousel(
             key = { visibleItems[it].id },
             modifier = Modifier
                 .fillMaxWidth()
-                // 实测高宽x9/16 可超过报告高 640dp，溢出裁掉（同详情头图）；
-                // 不裁时竖版模糊背景+暗角溢出到内容块上成底部黑条接缝
-                .clipToBounds()
+                // 实测高宽x9/16（默认窗 675）超过报告高 640 的溢出显示是原版式，
+                // 标题列底边在 664 溢出区：pager 不裁，裁了改海报显示高并切简介行。
+                // 紫条/黑条只靠每页裁页界+竖版图层裁 640 防（见下）。
                 .layout { measurable, constraints ->
                     val posterH = constraints.maxWidth * 9 / 16
                     val placeable = measurable.measure(constraints.copy(minHeight = posterH, maxHeight = posterH))
@@ -1183,8 +1193,9 @@ private fun BannerCarousel(
             androidx.compose.foundation.layout.BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
-                    // 每页裁到页界：竖版模糊背景 graphicsLayer 放大 1.15 不裁会
-                    // 越过页界，beyondViewport 下一页背景透进当前页右侧（紫条）
+                    // 每页裁到页界（宽x实测高，不改显示高）：竖版模糊背景
+                    // graphicsLayer 放大 1.15 不裁会越过页界，beyondViewport
+                    // 下一页背景透进当前页右侧（紫条）；标题列在页界内不切
                     .clipToBounds()
                     .clickable {
                         // 横向翻页拖动松手不误触进详情
@@ -1214,8 +1225,9 @@ private fun BannerCarousel(
                     Modifier.fillMaxSize().waveBottomOverlay(
                         color = fadeColor,
                         fadeHeight = if (GomeTheme.gradient) 220.dp else 140.dp,
-                        wave = GomeTheme.gradient,
-                        bottomAt = 640.dp
+                        wave = GomeTheme.gradient
+                        // bottomAt 不传：淡化贴实测底边（默认窗 675）是原版式，
+                        // 640 处淡满会让海报看着矮一截（1.0.582 教训）
                     )
                 ) {
                     EmbyImage(
