@@ -62,6 +62,8 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
@@ -936,10 +938,11 @@ fun ResumeListScreen(
 
 /**
  * 竖版海报头图（轮播无横图兜底 / 详情只有竖版共用，James 定）：
- * 背景直接 PosterDark 有效底色（渐变主题底板，不用模糊图），
- * 竖图高度与横板一致 640dp 居中完整显示，左右两边向底色淡化渐变
- * （对应横板底部 WaveFade 向下淡化）；底部再叠 WaveFade 接内容块，
+ * 同一张竖图放大模糊铺满背景压暗，清晰竖图高度与横板一致 640dp
+ * 居中完整显示、左右硬边无淡化；底部再叠 WaveFade 接内容块，
  * 左下暗角保证标题白字可读。布局高度/顺序/圆角不动。
+ * 模糊层用 fallbackUrl 小图（Primary 400）静态 BlurEffect，不整屏重录，
+ * 避免加重首页卡死；清晰图仍用大图原图不降。
  */
 @Composable
 private fun VerticalPosterHero(
@@ -961,12 +964,25 @@ private fun VerticalPosterHero(
                 bottomAt = bottomAt
             )
     ) {
-        // 竖图同高 640、宽按 2:3，居中；左右淡化到渐变底
+        // 背景：同一张竖图小图放大铺满 + 静态模糊压暗（效果图 blur 48）
+        EmbyImage(
+            url = fallbackUrl ?: url,
+            contentDescription = null,
+            modifier = Modifier.fillMaxSize().graphicsLayer {
+                renderEffect = BlurEffect(48f, 48f, TileMode.Clamp)
+                scaleX = 1.15f
+                scaleY = 1.15f
+            },
+            contentScale = ContentScale.Crop,
+            fallbackUrl = url,
+            keepPrevious = keepPrevious
+        )
+        Box(Modifier.fillMaxSize().background(Color(0x2E000000)))
+        // 清晰竖图同高 640、宽按 2:3，居中硬边，左右淡化取消
         Box(
             Modifier.align(Alignment.TopCenter)
                 .height(640.dp)
                 .aspectRatio(2f / 3f)
-                .sideFadeOverlay(color = fadeColor)
         ) {
             EmbyImage(
                 url = url,
@@ -1018,7 +1034,7 @@ private fun BannerCarousel(
     if (items.isEmpty()) return
     // 轮播优先横图：Thumb/Backdrop 有横板海报/横板剧照才上横版；
     // 候选全部判定完一张横图都没有时，竖版 Primary 兜底上轮播（James 定，
-    // 背景 PosterDark 渐变、竖图同高 640、左右淡化），不整块消失。
+    // 背景竖图模糊铺满、竖图同高 640 硬边），不整块消失。
     // 横竖要加载后看尺寸才知道：判定在后台做、结果缓存（EmbyImageLoader），
     // 判定通过的条目才进横版列表——未判定/判定不过的先不显示，
     // 不会先闪竖图/空白再消失；判定完的横图条目陆续补上
@@ -1172,7 +1188,7 @@ private fun BannerCarousel(
                 // 信息位置不动：海报变高多少，信息就上移多少，保持在原来640高处
                 val infoLift = (maxWidth * 9f / 16f - 640.dp).coerceAtLeast(0.dp)
                 if (verticalMode) {
-                    // 竖版兜底：PosterDark 渐变底 + 竖图同高 640 居中 + 左右淡化
+                    // 竖版兜底：竖图模糊铺满背景 + 竖图同高 640 居中硬边
                     VerticalPosterHero(
                         url = item.primaryLargeUrl ?: item.imageUrl,
                         fallbackUrl = item.imageUrl,
@@ -5238,7 +5254,7 @@ fun DetailScreen(
                                 )
                             ) {
                             if (it.imageUrl != null && headerLandscape == false) {
-                                // 只有竖版：同轮播竖版版式（渐变底+竖图同高640+左右淡化），
+                                // 只有竖版：同轮播竖版版式（模糊铺满+竖图同高640硬边），
                                 // Primary 2560 原图不降；底部 WaveFade 由外层 Box 统一叠
                                 VerticalPosterHero(
                                     url = YambyClient.imageUrl(it.id, "Primary", 2560),
