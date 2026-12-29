@@ -64,10 +64,14 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
-import dev.chrisbanes.haze.HazeInput
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.blur.HazeBlurStyle
-import dev.chrisbanes.haze.blur.hazeBlur
+import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.layer.GraphicsLayer
+import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.runtime.mutableIntStateOf
 
 /**
  * 磨砂玻璃弹窗卡片（主窗口内 overlay 版）。
@@ -85,8 +89,18 @@ import dev.chrisbanes.haze.blur.hazeBlur
 /** 当前是否在磨砂玻璃卡片内（设置行/卡片等据此切换玻璃配色，全屏页不受影响） */
 val LocalGlassCard = staticCompositionLocalOf { false }
 
-/** Haze 模糊状态：Main 背景层下发，卡片表面 hazeBlur 模糊跟随 */
-val LocalHazeState = staticCompositionLocalOf<HazeState?> { null }
+/** 弹窗卡片区域 backdrop：Main 只把卡片覆盖区（左 460dp×卡高）录进
+ *  GraphicsLayer，卡片表面绘制该层加 BlurEffect(24) 对齐模糊。
+ *  旧版 Haze 源挂整屏背景：2400x1800 全屏离屏纹理约 17MB + 每卡一遍
+ *  模糊，弹窗开时与顶条重录叠加是资源峰值（安卓只糊卡片那块）。
+ *  origin 为录制区左上角在窗口中的像素坐标。 */
+class RegionBackdrop(val layer: GraphicsLayer) {
+    var version by mutableIntStateOf(0)
+    var lastRecordMs: Long = 0L
+    var originX: Float = 0f
+    var originY: Float = 0f
+}
+val LocalCardBackdrop = staticCompositionLocalOf<RegionBackdrop?> { null }
 
 /** 磨砂玻璃表面：阴影 + 圆角裁剪 + 半透明底 + 顶部高光 + 描边，吞掉点击防穿透到遮罩 */
 @Composable
@@ -102,31 +116,20 @@ fun FrostedCardSurface(
     content: @Composable BoxScope.() -> Unit
 ) {
     val shape = RoundedCornerShape(corner)
-    val hazeState = if (useBackdrop) LocalHazeState.current else null
+    val backdrop = if (useBackdrop) LocalCardBackdrop.current else null
+    var cardPos by remember { mutableStateOf(Offset.Zero) }
     // 统一 M 玻璃（对齐安卓 DialogHelper.frostedBg/applyDockFrosted）：
     // 真模糊 radius 24 + #55FFFFFF 底 + 顶部高光 #99FFFFFF→#00FFFFFF + #AAFFFFFF 描边。
     // tint 不走 Haze colorEffect（会把模糊层整体染色），改模糊层上叠 #55 白，
     // 与安卓 LayerDrawable 三层同构。
-    val hazeStyle = remember {
-        HazeBlurStyle {
-            blurRadius(MGlass.BlurRadius)
-            backgroundColor(MGlass.Tint)
-            noiseFactor(0f)
-        }
-    }
     CompositionLocalProvider(LocalGlassCard provides true) {
         Box(
             modifier = modifier
                 // 父卡变暗/关闭动画期间键盘也不能 Tab 进去触发按钮
                 .focusProperties { canFocus = interactive && !dimmed }
+                .onGloballyPositioned { cardPos = it.positionInRoot() }
                 .shadow(24.dp, shape)
                 .clip(shape)
-                .then(
-                    if (hazeState != null) Modifier.hazeBlur(
-                        input = HazeInput.Sources(hazeState),
-                        style = hazeStyle
-                    ) else Modifier
-                )
                 .border(1.dp, GomeTheme.GlassStroke, shape)
                 // 只吞按下/松开（防穿透到遮罩关卡），不跟子控件抢点击：
                 // Main 阶段子控件先于父级，卡内按钮先消费；表面随后吞剩余，
@@ -147,11 +150,25 @@ fun FrostedCardSurface(
                     }
                 }
         ) {
-            if (hazeState == null) {
-                // Dialog 独立窗口无 Haze 源：半透明 tint 底
+            if (backdrop == null) {
+                // Dialog 独立窗口无区域 backdrop：半透明 tint 底
                 Box(Modifier.matchParentSize().background(GomeTheme.DialogBg))
             } else {
-                // M 玻璃底层：#55FFFFFF 压在模糊层上
+                // 区域 backdrop 真模糊（radius 24 对齐安卓）+ #55FFFFFF 压层
+                Box(
+                    Modifier.matchParentSize()
+                        .graphicsLayer {
+                            renderEffect = BlurEffect(24f, 24f, TileMode.Clamp)
+                            clip = true
+                            this.shape = shape
+                        }
+                        .drawWithContent {
+                            backdrop.version
+                            withTransform({
+                                translate(backdrop.originX - cardPos.x, backdrop.originY - cardPos.y)
+                            }) { drawLayer(backdrop.layer) }
+                        }
+                )
                 Box(Modifier.matchParentSize().background(MGlass.Tint))
             }
             // 顶部高光渐变（M 玻璃中层 #99FFFFFF→#00FFFFFF）

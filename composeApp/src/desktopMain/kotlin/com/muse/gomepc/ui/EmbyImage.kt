@@ -11,6 +11,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.toComposeImageBitmap
+import androidx.compose.ui.graphics.asSkiaBitmap
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -40,7 +42,17 @@ object EmbyImageLoader {
     // 192MB 时实机缓存长期钉在 190MB 上限，切页再叠加详情大图/相册
     // 纹理上传，Direct3D flushAndSubmit 停滞（1.0.548/1.0.551 两次画面冻结，
     // 日志缓存均 190-191MB）。降到 128MB 给 GPU 纹理留余量，磁盘缓存兜底重解。
-    private const val MAX_CACHE_BYTES = 128L * 1024 * 1024
+    // 按屏定额（对齐安卓 Glide MemorySizeCalculator：内存缓存 2 屏+位图池 3 屏）：
+    // 上限 = 显示器物理像素*4*5 屏，钳 64~128MB。2400x1800 屏约 86MB，
+    // 不再固定 128MB 贴上限运行（三次卡死缓存全钉 127MB）。
+    private val MAX_CACHE_BYTES: Long by lazy {
+        val px = try {
+            val dm = java.awt.GraphicsEnvironment.getLocalGraphicsEnvironment()
+                .defaultScreenDevice.displayMode
+            dm.width.toLong() * dm.height.toLong()
+        } catch (_: Exception) { 1920L * 1080L }
+        (px * 4L * 5L).coerceIn(64L * 1024 * 1024, 128L * 1024 * 1024)
+    }
     private const val MAX_COLOR_CACHE = 600
     private const val MAX_BANNER_CACHE = 600
     private const val MAX_NEGATIVE_CACHE = 1000
@@ -57,6 +69,32 @@ object EmbyImageLoader {
     private val bmpRefs = java.util.IdentityHashMap<ImageBitmap, Int>()
     private var cacheBytes = 0L
     private val lock = Any()
+    // 显示引用计数：在屏位图淘汰后不 close，等最后显示释放再关（安卓 Glide 引用计数同理）
+    private val displayRefs = java.util.IdentityHashMap<ImageBitmap, Int>()
+    // 待 close 队列：淘汰/替换后延迟 5 秒再关，防 load 返回未上屏就被关；
+    // 到期且无缓存引用、无显示引用才显式 close，不靠 GC Cleaner 在 flush 里 purge。
+    private val pendingClose = java.util.IdentityHashMap<ImageBitmap, Long>()
+    fun retainDisplay(bmp: ImageBitmap) { synchronized(lock) { displayRefs[bmp] = (displayRefs[bmp] ?: 0) + 1; pendingClose.remove(bmp) } }
+    fun releaseDisplay(bmp: ImageBitmap) {
+        synchronized(lock) {
+            val n = (displayRefs[bmp] ?: 1) - 1
+            if (n <= 0) { displayRefs.remove(bmp); if (bmp !in bmpRefs) pendingClose[bmp] = System.currentTimeMillis() }
+            else displayRefs[bmp] = n
+            processPendingCloseLocked()
+        }
+    }
+    private fun processPendingCloseLocked() {
+        val now = System.currentTimeMillis()
+        val it = pendingClose.entries.iterator()
+        while (it.hasNext()) {
+            val e = it.next()
+            if (e.key in bmpRefs || (displayRefs[e.key] ?: 0) > 0) { it.remove(); continue }
+            if (now - e.value >= 5000) {
+                it.remove()
+                try { e.key.asSkiaBitmap().close() } catch (_: Exception) { }
+            }
+        }
+    }
 
     // 并发上限：图片下载+解码最多 4 路、取色采样最多 2 路。
     // 旧版无上限：轮播 12 张 2560 预加载+取色、判定、首页列表图同时解码，
@@ -297,9 +335,12 @@ object EmbyImageLoader {
         if (n <= 0) {
             bmpRefs.remove(bmp)
             cacheBytes -= bmpBytes(bmp)
+            // 淘汰显式 close：进待关队列（显示中/刚 load 未上屏的延迟保护见 pendingClose）
+            if ((displayRefs[bmp] ?: 0) <= 0) pendingClose[bmp] = System.currentTimeMillis()
         } else {
             bmpRefs[bmp] = n
         }
+        processPendingCloseLocked()
     }
 
     /** 超上限时从最久未用开始淘汰（至少留 1 条，单图超限也不自淘汰）。调用方须持 lock。 */
@@ -416,12 +457,15 @@ object EmbyImageLoader {
         if (url.isBlank()) return null
         synchronized(lock) { bgCachedLocked(colorKey(url)) }?.let { return it.takeIf { c -> c != 0 } }
         val bmp = loadForColor(url) ?: return null
-        val c = withContext(Dispatchers.IO) {
-            colorSemaphore.withPermit {
-                activeColors.incrementAndGet()
-                try { PosterDark.darkOf(bmp) } finally { activeColors.decrementAndGet() }
+        retainDisplay(bmp)
+        val c = try {
+            withContext(Dispatchers.IO) {
+                colorSemaphore.withPermit {
+                    activeColors.incrementAndGet()
+                    try { PosterDark.darkOf(bmp) } finally { activeColors.decrementAndGet() }
+                }
             }
-        }
+        } finally { releaseDisplay(bmp) }
         com.muse.gomepc.player.DebugLog.d("PosterDark", "背景色 ${bmp.width}x${bmp.height} -> ${c?.let { "#%06X".format(it and 0xFFFFFF) } ?: "无"}")
         synchronized(lock) {
             val key = colorKey(url)
@@ -460,7 +504,10 @@ object EmbyImageLoader {
                     null,
                     true
                 )
-                surface.makeImageSnapshot()
+                val snap = surface.makeImageSnapshot()
+                try { surface.close() } catch (_: Exception) { }
+                try { srcImage.close() } catch (_: Exception) { }
+                snap
             } catch (_: Exception) { srcImage }
         } else srcImage
         val bmp = scaledImage.toComposeImageBitmap()
@@ -696,6 +743,7 @@ object EmbyImageLoader {
 
     fun clear() {
         synchronized(lock) {
+            cache.values.forEach { e -> if ((displayRefs[e.bmp] ?: 0) <= 0) pendingClose[e.bmp] = 0L }
             cache.clear()
             hashIndex.clear()
             bmpRefs.clear()
@@ -704,6 +752,7 @@ object EmbyImageLoader {
             bgFailureAt.clear()
             bannerLandscapeCache.clear()
             negativeCache.clear()
+            processPendingCloseLocked()
         }
         loadScope.launch {
             try { diskDir.listFiles()?.forEach { it.delete() } } catch (_: Exception) { }
@@ -780,6 +829,11 @@ fun EmbyImage(
         if (bmp != null) bitmap = bmp else if (bitmap == null) failed = true
     }
 
+    val shownBmp = bitmap
+    DisposableEffect(shownBmp) {
+        if (shownBmp != null) EmbyImageLoader.retainDisplay(shownBmp)
+        onDispose { if (shownBmp != null) EmbyImageLoader.releaseDisplay(shownBmp) }
+    }
     if (bitmap != null) {
         Image(
             bitmap = bitmap!!,

@@ -517,7 +517,8 @@ fun HomeScreen(
     onResumeMore: () -> Unit = {},
     onServerIconClick: () -> Unit = {},
     onLibraryClick: (UiLibrary) -> Unit = {},
-    listState: androidx.compose.foundation.lazy.LazyListState? = null
+    listState: androidx.compose.foundation.lazy.LazyListState? = null,
+    onCarouselAnimating: (Boolean) -> Unit = {}
 ) {
     // 主页数据只在第一次启动时后台加载一次，之后切回直接用缓存
     LaunchedEffect(Unit) { HomeDataCache.ensureLoaded() }
@@ -599,13 +600,13 @@ fun HomeScreen(
             val homeTextColors by rememberGradientTextColors(homeDarkColor, homeScrollAlpha)
             val homeFadeHeight = if (GomeTheme.gradient) 220.dp else 140.dp
             val homeContentOverlap = if (bannerItems.isNotEmpty() && heroVisible) homeFadeHeight else 0.dp
-            // 预取限量：卡片图串行预解码最多 48 张、滚动暂停；与 128MB 图片缓存对齐，
-            // 不再全量预取互相淘汰。轮播只预下一页大图，渐变时另预下一页底板色。
+            // 预取限量：在屏量 18 张（继续观看可见+首行），不再预取 48 张把
+            // 缓存主动填到贴上限（安卓绑定才加载、无预取）。轮播只预下一页大图。
             val prefetchUrls = remember(resume, orderedLibs, libItems) {
                 val urls = mutableListOf<String>()
                 resume?.forEach { it.imageUrl?.let(urls::add) }
                 orderedLibs.forEach { lib -> libItems[lib.id]?.forEach { it.imageUrl?.let(urls::add) } }
-                urls.distinct().take(48)
+                urls.distinct().take(18)
             }
             // 538 诊断：首页实际渲染规模（数据变化时记一行，滚动不记）
             LaunchedEffect(orderedLibs, libItems, resume, latest, prefetchUrls) {
@@ -651,7 +652,8 @@ fun HomeScreen(
                             onBannerBgChange = { bannerBg = it; bannerBgDone = true },
                             onHeroVisibleChange = { heroVisible = it },
                             fadeColor = homeEffectiveBgState,
-                            autoAdvancePaused = { homeListState.isScrollInProgress }
+                            autoAdvancePaused = { homeListState.isScrollInProgress },
+                            onAnimatingChange = onCarouselAnimating
                         )
                     }
                 }
@@ -947,7 +949,8 @@ private fun BannerCarousel(
     // 大图底部淡化叠的有效底色（与内容块背景同色，绘制阶段读取）
     fadeColor: androidx.compose.runtime.State<Color>,
     // 纵向滚动中暂停自动翻页，避免翻页动画与滚动叠加掉帧
-    autoAdvancePaused: () -> Boolean = { false }
+    autoAdvancePaused: () -> Boolean = { false },
+    onAnimatingChange: (Boolean) -> Unit = {}
 ) {
     if (items.isEmpty()) return
     // 轮播只上横图（用户规矩）：Thumb/Backdrop 里有横板海报/横板剧照才上；
@@ -1036,6 +1039,10 @@ private fun BannerCarousel(
     androidx.compose.runtime.LaunchedEffect(visibleItems.isEmpty(), checking) {
         onHeroVisibleChange(visibleItems.isNotEmpty() || checking)
         if (visibleItems.isEmpty() && !checking) onBannerBgChange(null)
+    }
+    // 翻页动画状态上报 Main：帧心跳只在动画时预期帧，空闲不强制帧
+    LaunchedEffect(pagerState) {
+        androidx.compose.runtime.snapshotFlow { pagerState.isScrollInProgress }.collect { onAnimatingChange(it) }
     }
     // 用户拖动时暂停自动轮播（否则自动滚动与手动滑动打架）
     var autoPaused by remember { mutableStateOf(false) }

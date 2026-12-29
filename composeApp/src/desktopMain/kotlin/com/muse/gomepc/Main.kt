@@ -45,14 +45,13 @@ import com.muse.gomepc.ui.ResumeListScreen
 import com.muse.gomepc.ui.Screen
 import com.muse.gomepc.ui.SearchScreen
 import com.muse.gomepc.ui.FrostedOverlayCard
-import com.muse.gomepc.ui.LocalHazeState
+import com.muse.gomepc.ui.LocalCardBackdrop
+import com.muse.gomepc.ui.RegionBackdrop
 import com.muse.gomepc.ui.LocalTitleBackdrop
 import com.muse.gomepc.ui.TitleBackdrop
 import androidx.compose.ui.graphics.rememberGraphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.IntSize
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.hazeSource
 import com.muse.gomepc.ui.GlassDialogHostLayer
 import com.muse.gomepc.ui.GlassDialogHostState
 import com.muse.gomepc.ui.LocalGlassDialogHost
@@ -272,8 +271,9 @@ fun GomeApp(
     var overlayCard by remember { mutableStateOf<String?>(null) }
     // 关闭动画期间保留上一张卡内容，避免卡片先塌陷再滑出
     var lastOverlayCard by remember { mutableStateOf("settings") }
-    // Haze 磨砂：背景层标记为模糊源，卡片 hazeBlur 硬件加速模糊跟随
-    val hazeState = remember { HazeState() }
+    // 弹窗卡片区域 backdrop：只录卡片覆盖区，不整屏捕获（见 RegionBackdrop）
+    val cardLayer = rememberGraphicsLayer()
+    val cardBackdrop = remember(cardLayer) { RegionBackdrop(cardLayer) }
     // 顶栏胶囊 backdrop：只录顶部条带，不整屏捕获（见 TitleBackdrop）
     val titleLayer = rememberGraphicsLayer()
     val titleBackdrop = remember(titleLayer) { TitleBackdrop(titleLayer) }
@@ -315,6 +315,10 @@ fun GomeApp(
     // 看门狗测不到（1.0.551 首页画面冻结、内部已切详情组合却无堆栈）。
     val uiBeat = remember { java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis()) }
     val frameBeat = remember { java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis()) }
+    // 帧预期：只有动画中（弹窗/滚动/轮播翻页/播放页）才预期帧；
+    // 空闲不强制帧（旧版每 250ms 请求一帧，idle 永不空闲、连带顶条重录）。
+    val expectFrames = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
+    val carouselAnimating = remember { java.util.concurrent.atomic.AtomicBoolean(false) }
     val screenState = androidx.compose.runtime.rememberUpdatedState(screen)
     val ownerState = androidx.compose.runtime.rememberUpdatedState(owner)
     androidx.compose.runtime.LaunchedEffect(Unit) {
@@ -328,6 +332,8 @@ fun GomeApp(
                 // 窗口最小化/隐藏时帧回调天然停，不误报；恢复显示后重新计时
                 val windowHidden = ownerState.value?.let { !it.isShowing } == true
                 if (windowHidden) frameBeat.set(now)
+                // 空闲无帧是正常（安卓不动就不画），只在动画预期时计帧停滞
+                if (!expectFrames.get()) frameBeat.set(now)
                 val frameStall = now - frameBeat.get()
                 val stall = maxOf(uiStall, frameStall)
                 if (stall <= 3000) {
@@ -354,13 +360,17 @@ fun GomeApp(
             }
         }.apply { isDaemon = true; name = "ui-watchdog" }.start()
     }
-    // 帧心跳：全页面常开，每 250ms 请求一帧确认渲染链还活着。
-    // 只请求一帧就等，不连续 withFrameNanos 空转——旧版首页每 5 秒
-    // 连续采样 2 秒，vsync 节流失效时 2 秒能刷出 2127 帧，
-    // 诊断本身把渲染/GPU 打满，反而制造卡死诱因。
+    // 帧心跳：真实帧更新 frameBeat（背景 drawWithContent 每帧打点），
+    // 不再每 250ms 强制请求帧。动画状态每 250ms 汇总到 expectFrames，
+    // 看门狗只在动画预期时判帧停滞，空闲零帧不误报也不空转 GPU。
+    val anyPopupState = androidx.compose.runtime.rememberUpdatedState(anyPopupOpen)
+    val screenForAnim = androidx.compose.runtime.rememberUpdatedState(screen)
     androidx.compose.runtime.LaunchedEffect(Unit) {
         while (true) {
-            androidx.compose.runtime.withFrameNanos { frameBeat.set(System.currentTimeMillis()) }
+            expectFrames.set(
+                anyPopupState.value || carouselAnimating.get() ||
+                    screenForAnim.value is Screen.Player
+            )
             kotlinx.coroutines.delay(250)
         }
     }
@@ -483,7 +493,8 @@ fun GomeApp(
                     onResumeMore = { screen = Screen.ResumeList },
                     onServerIconClick = { openCard("settings") },
                     onLibraryClick = { lib -> screen = Screen.Library(lib.id, lib.name) },
-                    listState = homeListState
+                    listState = homeListState,
+                    onCarouselAnimating = { carouselAnimating.set(it) }
                 )
                 is Screen.ResumeList -> ResumeListScreen(
                     onItemClick = { openDetail(it, "resume-list") { s -> screen = s } },
@@ -608,17 +619,19 @@ fun GomeApp(
     BoxWithConstraints(Modifier.fillMaxSize().background(GomeTheme.Bg)) {
         androidx.compose.runtime.CompositionLocalProvider(
             // 源不活跃时不下发 state：胶囊/卡片不空跑 hazeBlur 渲染效应
-            LocalHazeState provides if (hazeActive) hazeState else null,
+            LocalCardBackdrop provides if (hazeActive) cardBackdrop else null,
             LocalTitleBackdrop provides if (screen !is Screen.Player && !hazeSuppressedForPlayer) titleBackdrop else null,
             LocalGlassDialogHost provides glassDialogHost
         ) {
         // 背景层：Haze 模糊源
         Box(
             Modifier.fillMaxSize()
-                .then(if (hazeActive) Modifier.hazeSource(state = hazeState) else Modifier)
                 .then(
                     if (screen !is Screen.Player && !hazeSuppressedForPlayer) {
                         Modifier.drawWithContent {
+                            // 真实帧打点（帧心跳）：有动画才有帧，空闲不强制
+                            frameBeat.set(System.currentTimeMillis())
+                            if (homeListState.isScrollInProgress) expectFrames.set(true)
                             // 只录顶部条带（80dp）1:1 供顶栏胶囊模糊（降采样 scale
                             // 变换会让右侧胶囊模糊滤镜偏移失效，见 TitleBackdrop），
                             // 捕获量约整屏 1/9，不整屏离屏（卡死红线）
@@ -644,6 +657,28 @@ fun GomeApp(
                                 this@drawWithContent.drawContent()
                             }
                             titleBackdrop.version++
+                            }
+                            // 弹窗开时只录卡片覆盖区（左 460dp、顶 48dp 起），
+                            // 不整屏捕获；限频 66ms 与顶条同帧错峰不了就同批提交，
+                            // 区域约整屏 1/3 宽。卡片表面按 origin 对齐模糊。
+                            if (hazeActive) {
+                                val now2 = System.currentTimeMillis()
+                                if (now2 - cardBackdrop.lastRecordMs >= 66) {
+                                    cardBackdrop.lastRecordMs = now2
+                                    val originY = 48.dp.toPx()
+                                    val regionW = minOf(size.width, 460.dp.toPx())
+                                    val regionH = (size.height - originY - 24.dp.toPx()).coerceAtLeast(1f)
+                                    cardBackdrop.originX = 0f
+                                    cardBackdrop.originY = originY
+                                    cardLayer.record(IntSize(regionW.toInt().coerceAtLeast(1), regionH.toInt().coerceAtLeast(1))) {
+                                        with(drawContext.transform) {
+                                            translate(0f, -originY)
+                                            clipRect(0f, originY, regionW, originY + regionH)
+                                        }
+                                        this@drawWithContent.drawContent()
+                                    }
+                                    cardBackdrop.version++
+                                }
                             }
                             drawContent()
                         }
