@@ -19,6 +19,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.lerp
@@ -416,6 +417,42 @@ fun Modifier.waveBottomOverlay(
                 dstOffset = IntOffset(0, (bottomPx - fadePx).coerceAtLeast(0)),
                 dstSize = IntSize(size.width.roundToInt(), fadePx),
                 colorFilter = ColorFilter.tint(color.value)
+            )
+        }
+    }
+}
+
+/**
+ * 竖版海报左右淡化：对应横板底部 WaveFade 向下淡化，竖版改左右两边
+ * 向有效底色（PosterDark 渐变底）淡隐。fadeWidth 内底色 alpha 1→0，
+ * 绘制阶段读 color State，滚动/换色不重组。无离屏层。
+ */
+@Composable
+fun Modifier.sideFadeOverlay(
+    color: State<Color>,
+    fadeWidth: Dp = 96.dp
+): Modifier {
+    val density = LocalDensity.current
+    val fadePx = with(density) { fadeWidth.toPx() }
+    return this.drawWithContent {
+        drawContent()
+        if (fadePx > 0f && size.width > 0f) {
+            val c = color.value
+            val w = minOf(fadePx, size.width / 2f)
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(c, c.copy(alpha = 0f)),
+                    startX = 0f, endX = w
+                ),
+                size = Size(w, size.height)
+            )
+            drawRect(
+                brush = Brush.horizontalGradient(
+                    colors = listOf(c.copy(alpha = 0f), c),
+                    startX = size.width - w, endX = size.width
+                ),
+                topLeft = Offset(size.width - w, 0f),
+                size = Size(w, size.height)
             )
         }
     }

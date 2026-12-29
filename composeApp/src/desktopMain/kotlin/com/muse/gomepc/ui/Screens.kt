@@ -935,6 +935,69 @@ fun ResumeListScreen(
 }
 
 /**
+ * 竖版海报头图（轮播无横图兜底 / 详情只有竖版共用，James 定）：
+ * 背景直接 PosterDark 有效底色（渐变主题底板，不用模糊图），
+ * 竖图高度与横板一致 640dp 居中完整显示，左右两边向底色淡化渐变
+ * （对应横板底部 WaveFade 向下淡化）；底部再叠 WaveFade 接内容块，
+ * 左下暗角保证标题白字可读。布局高度/顺序/圆角不动。
+ */
+@Composable
+private fun VerticalPosterHero(
+    url: String?,
+    fallbackUrl: String?,
+    fadeColor: androidx.compose.runtime.State<Color>,
+    fadeHeight: Dp,
+    wave: Boolean,
+    bottomAt: Dp? = null,
+    keepPrevious: Boolean = false
+) {
+    Box(
+        Modifier.fillMaxSize()
+            .drawBehind { drawRect(fadeColor.value) }
+            .waveBottomOverlay(
+                color = fadeColor,
+                fadeHeight = fadeHeight,
+                wave = wave,
+                bottomAt = bottomAt
+            )
+    ) {
+        // 竖图同高 640、宽按 2:3，居中；左右淡化到渐变底
+        Box(
+            Modifier.align(Alignment.TopCenter)
+                .height(640.dp)
+                .aspectRatio(2f / 3f)
+                .sideFadeOverlay(color = fadeColor)
+        ) {
+            EmbyImage(
+                url = url,
+                contentDescription = null,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+                fallbackUrl = fallbackUrl,
+                keepPrevious = keepPrevious
+            )
+        }
+        // 左下暗角（标题/按钮区），不压满整图
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.horizontalGradient(
+                    0f to Color(0x8C000000),
+                    0.45f to Color.Transparent
+                )
+            )
+        )
+        Box(
+            Modifier.fillMaxSize().background(
+                Brush.verticalGradient(
+                    0.55f to Color.Transparent,
+                    1f to Color(0xB3000000)
+                )
+            )
+        )
+    }
+}
+
+/**
  * 顶部轮播大图（全宽横幅，对齐用户截图样式）。
  * 全宽 backdrop 大图，底部渐变叠加标题/评分/年份/类型/简介，圆点指示器，自动轮播。
  */
@@ -953,21 +1016,27 @@ private fun BannerCarousel(
     onAnimatingChange: (Boolean) -> Unit = {}
 ) {
     if (items.isEmpty()) return
-    // 轮播只上横图（用户规矩）：Thumb/Backdrop 里有横板海报/横板剧照才上；
-    // 只有竖版、什么图都没有、图加载失败的条目一律不上，不留空白/占位页。
+    // 轮播优先横图：Thumb/Backdrop 有横板海报/横板剧照才上横版；
+    // 候选全部判定完一张横图都没有时，竖版 Primary 兜底上轮播（James 定，
+    // 背景 PosterDark 渐变、竖图同高 640、左右淡化），不整块消失。
     // 横竖要加载后看尺寸才知道：判定在后台做、结果缓存（EmbyImageLoader），
-    // 判定通过的条目才进轮播列表——未判定/判定不过的先不显示，
+    // 判定通过的条目才进横版列表——未判定/判定不过的先不显示，
     // 不会先闪竖图/空白再消失；判定完的横图条目陆续补上
     var verdicts by remember { mutableStateOf<Map<String, Boolean>>(emptyMap()) }
-    // 可见列表 = 判定通过的前 12 条（候选池 40 条最新入库，最新优先）；
+    // 横版列表 = 判定通过的前 12 条（候选池 40 条最新入库，最新优先）；
     // 判定缓存里已有的（换批/重进首页）同步命中不等待
     fun bannerChain(item: UiMediaItem) = listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
-    val visibleItems = items.filter {
+    val landscapeItems = items.filter {
         verdicts[it.id] == true || EmbyImageLoader.cachedBannerLandscape(bannerChain(it)) == true
     }.take(12)
-    val checking = visibleItems.size < 12 && items.any {
+    val checking = landscapeItems.size < 12 && items.any {
         it.id !in verdicts && EmbyImageLoader.cachedBannerLandscape(bannerChain(it)) == null
     }
+    // 竖版兜底只在判定全部完成且零横图时启用；有横图保持现状只上横图
+    val verticalMode = landscapeItems.isEmpty() && !checking
+    val visibleItems = if (verticalMode)
+        items.filter { !it.primaryLargeUrl.isNullOrBlank() || !it.imageUrl.isNullOrBlank() }.take(12)
+    else landscapeItems
     // 后台判定：4 条并行判定（判定用 800 小图，见
     // EmbyImageLoader.checkBannerLandscape），按候选顺序收结果保持最新优先，
     // 凑满 12 条横图就停、后面的不再判定省流量。已知没 Thumb/Backdrop 的条目
@@ -1011,27 +1080,30 @@ private fun BannerCarousel(
     // pager 状态在提前 return 之前声明，避免条件组合让 remember 槽位错位
     val pagerState = androidx.compose.foundation.pager.rememberPagerState(pageCount = { visibleItems.size })
     // 安卓换色时机：滑动途中保持上一张底板色，停稳到新页才瞬时换色。原版不取色。
-    androidx.compose.runtime.LaunchedEffect(pagerState, visibleItems, GomeTheme.gradient) {
+    androidx.compose.runtime.LaunchedEffect(pagerState, visibleItems, verticalMode, GomeTheme.gradient) {
         if (!GomeTheme.gradient) return@LaunchedEffect
         androidx.compose.runtime.snapshotFlow { pagerState.settledPage }.collect { page ->
             val item = visibleItems.getOrNull(page) ?: return@collect
-            val urls = listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
+            // 竖版兜底取色用 Primary（landscapeOnly=false）；横版照旧只认横图
+            val urls = if (verticalMode) listOfNotNull(item.primaryLargeUrl, item.imageUrl).distinct()
+                else listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
             if (urls.isEmpty()) {
                 onBannerBgChange(null)
             } else {
-                val cached = EmbyImageLoader.cachedFirstBg(urls, landscapeOnly = true)
+                val cached = EmbyImageLoader.cachedFirstBg(urls, landscapeOnly = !verticalMode)
                 if (cached != null) onBannerBgChange(cached.takeIf { it != 0 })
-                else onBannerBgChange(EmbyImageLoader.firstBg(urls, landscapeOnly = true))
+                else onBannerBgChange(EmbyImageLoader.firstBg(urls, landscapeOnly = !verticalMode))
             }
         }
     }
     // 预取只预目标页下一页：大图两主题都预（翻页不闪），底板色只渐变预；
     // 不再全 12 页预缓存，避免 2560 大图挤爆图片缓存互相淘汰。
-    androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, visibleItems, GomeTheme.gradient) {
+    androidx.compose.runtime.LaunchedEffect(pagerState.targetPage, visibleItems, verticalMode, GomeTheme.gradient) {
         if (visibleItems.size > 1) {
             val next = visibleItems[(pagerState.targetPage + 1) % visibleItems.size]
-            val nextUrls = listOfNotNull(next.thumbUrl, next.backdropUrl).distinct()
-            if (GomeTheme.gradient) EmbyImageLoader.firstBg(nextUrls, landscapeOnly = true)
+            val nextUrls = if (verticalMode) listOfNotNull(next.primaryLargeUrl, next.imageUrl).distinct()
+                else listOfNotNull(next.thumbUrl, next.backdropUrl).distinct()
+            if (GomeTheme.gradient) EmbyImageLoader.firstBg(nextUrls, landscapeOnly = !verticalMode)
             nextUrls.firstOrNull()?.let { EmbyImageLoader.load(it) }
         }
     }
@@ -1068,7 +1140,8 @@ private fun BannerCarousel(
     }
     if (visibleItems.isEmpty()) {
         // 还在判定且一页都没通过：先占住轮播高度，判定出横图后原地出现、不顶动下面内容；
-        // 全部判定完都没有横图（全竖版/无图）则整块不显示
+        // 全部判定完零横图走竖版兜底（visibleItems 非空到不了这里），
+        // 连竖版图都没有才整块不显示
         if (checking) Box(modifier = Modifier.fillMaxWidth().height(640.dp))
         return
     }
@@ -1098,8 +1171,19 @@ private fun BannerCarousel(
             ) {
                 // 信息位置不动：海报变高多少，信息就上移多少，保持在原来640高处
                 val infoLift = (maxWidth * 9f / 16f - 640.dp).coerceAtLeast(0.dp)
-                // 背景大图：只上横板海报(Thumb) → 横板剧照(Backdrop)，不拿竖版海报兜底；
-                // 能进轮播的条目判定阶段已确认其中一张是横图且已进缓存
+                if (verticalMode) {
+                    // 竖版兜底：PosterDark 渐变底 + 竖图同高 640 居中 + 左右淡化
+                    VerticalPosterHero(
+                        url = item.primaryLargeUrl ?: item.imageUrl,
+                        fallbackUrl = item.imageUrl,
+                        fadeColor = fadeColor,
+                        fadeHeight = if (GomeTheme.gradient) 220.dp else 140.dp,
+                        wave = GomeTheme.gradient,
+                        keepPrevious = true
+                    )
+                } else {
+                // 背景大图：横板海报(Thumb) → 横板剧照(Backdrop)；
+                // 能进横版轮播的条目判定阶段已确认其中一张是横图且已进缓存
                 val bannerUrls = listOfNotNull(item.thumbUrl, item.backdropUrl).distinct()
                 // 大图底部按 WaveFade 模板渐隐，露出内容块同色背景；标题在遮罩外。
                 Box(
@@ -1119,6 +1203,7 @@ private fun BannerCarousel(
                         landscapeOnly = true,
                         keepPrevious = true
                     )
+                }
                 }
                 // 剧名/评分/年份/类型/简介（左下角一列，左对齐）
                 Column(
@@ -4945,6 +5030,16 @@ fun DetailScreen(
             YambyClient.imageUrl(itemId, "Primary", 2560)
         ).distinct()
     }
+    // 详情只有竖版判定：Thumb/Backdrop 判定链无横图（null=未判定，先按横版渲染，
+    // 判定出无横图再切竖版版式；判定结果缓存，进过轮播的条目同步命中）
+    var headerLandscape by remember(itemId) {
+        mutableStateOf(EmbyImageLoader.cachedBannerLandscape(headerUrls.dropLast(1)))
+    }
+    LaunchedEffect(itemId) {
+        if (headerLandscape == null) {
+            headerLandscape = EmbyImageLoader.checkBannerLandscape(headerUrls.dropLast(1))
+        }
+    }
     val cachedHeaderBg = remember(itemId) { EmbyImageLoader.cachedFirstBg(headerUrls, landscapeOnly = true) }
     var headerBg by remember(itemId) { mutableStateOf<Int?>(cachedHeaderBg?.takeIf { it != 0 }) }
     var headerBgDone by remember(itemId) { mutableStateOf(cachedHeaderBg != null) }
@@ -5142,7 +5237,17 @@ fun DetailScreen(
                                     bottomAt = 640.dp
                                 )
                             ) {
-                            if (it.imageUrl != null) {
+                            if (it.imageUrl != null && headerLandscape == false) {
+                                // 只有竖版：同轮播竖版版式（渐变底+竖图同高640+左右淡化），
+                                // Primary 2560 原图不降；底部 WaveFade 由外层 Box 统一叠
+                                VerticalPosterHero(
+                                    url = YambyClient.imageUrl(it.id, "Primary", 2560),
+                                    fallbackUrl = it.imageUrl,
+                                    fadeColor = detailEffectiveBgState,
+                                    fadeHeight = 0.dp,
+                                    wave = GomeTheme.gradient
+                                )
+                            } else if (it.imageUrl != null) {
                                 // 头图：横板海报(Thumb) → 剧照(Backdrop) → 竖版海报(Primary)
                                 val headerUrls = listOf(
                                     YambyClient.imageUrl(it.id, "Thumb", 2560),

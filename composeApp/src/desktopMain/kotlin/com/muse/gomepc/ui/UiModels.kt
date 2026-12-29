@@ -36,6 +36,8 @@ data class UiMediaItem(
     val backdropUrl: String? = null,
     /** 横板海报 URL（Emby Thumb，轮播/详情头图优先用，无则回退 Backdrop→Primary） */
     val thumbUrl: String? = null,
+    /** 竖版大图 URL（Primary 1280，轮播无横图兜底用；卡片 imageUrl 400 不够高） */
+    val primaryLargeUrl: String? = null,
     val hue: Float = 210f,
     /** 继续观看进度 0..1（无则 null） */
     val progress: Float? = null,
@@ -95,6 +97,7 @@ fun YambyClient.Item.toUi(libName: String = ""): UiMediaItem {
         overview = overview,
         libName = libName,
         imageUrl = YambyClient.imageUrl(posterId, "Primary", 400),
+        primaryLargeUrl = YambyClient.imageUrl(posterId, "Primary", 1280),
         // 背景大图用剧的 Backdrop（单集自己通常没有 Backdrop）
         // 已知服务器没这张图（ImageTags 里没有）就不构造 URL，免得判定/展示逐个试 404；
         // 单集的图在剧身上、自己的 ImageTags 不作数，不拦
