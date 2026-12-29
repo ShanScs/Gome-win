@@ -33,7 +33,7 @@ object MGlass {
     val Stroke = Color(0xAAFFFFFF)
     val HighlightTop = Color(0x99FFFFFF)
     val HighlightBottom = Color(0x00FFFFFF)
-    val BlurRadius: Dp = 24.dp
+    val BlurRadius: Dp = 30.dp
 }
 
 /**

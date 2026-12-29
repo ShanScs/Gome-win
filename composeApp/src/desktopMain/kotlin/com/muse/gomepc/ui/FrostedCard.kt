@@ -90,7 +90,7 @@ import androidx.compose.runtime.mutableIntStateOf
 val LocalGlassCard = staticCompositionLocalOf { false }
 
 /** 弹窗卡片区域 backdrop：Main 只把卡片覆盖区（左 460dp×卡高）录进
- *  GraphicsLayer，卡片表面绘制该层加 BlurEffect(24) 对齐模糊。
+ *  GraphicsLayer，卡片表面绘制该层加 BlurEffect(30) 对齐模糊。
  *  旧版 Haze 源挂整屏背景：2400x1800 全屏离屏纹理约 17MB + 每卡一遍
  *  模糊，弹窗开时与顶条重录叠加是资源峰值（安卓只糊卡片那块）。
  *  origin 为录制区左上角在窗口中的像素坐标。 */
@@ -119,7 +119,7 @@ fun FrostedCardSurface(
     val backdrop = if (useBackdrop) LocalCardBackdrop.current else null
     var cardPos by remember { mutableStateOf(Offset.Zero) }
     // 统一 M 玻璃（对齐安卓 DialogHelper.frostedBg/applyDockFrosted）：
-    // 真模糊 radius 24 + #55FFFFFF 底 + 顶部高光 #99FFFFFF→#00FFFFFF + #AAFFFFFF 描边。
+    // 真模糊 radius 30 + #55FFFFFF 底 + 顶部高光 #99FFFFFF→#00FFFFFF + #AAFFFFFF 描边。
     // tint 不走 Haze colorEffect（会把模糊层整体染色），改模糊层上叠 #55 白，
     // 与安卓 LayerDrawable 三层同构。
     CompositionLocalProvider(LocalGlassCard provides true) {
@@ -154,11 +154,11 @@ fun FrostedCardSurface(
                 // Dialog 独立窗口无区域 backdrop：半透明 tint 底
                 Box(Modifier.matchParentSize().background(GomeTheme.DialogBg))
             } else {
-                // 区域 backdrop 真模糊（radius 24 对齐安卓）+ #55FFFFFF 压层
+                // 区域 backdrop 真模糊（radius 30）+ #55FFFFFF 压层
                 Box(
                     Modifier.matchParentSize()
                         .graphicsLayer {
-                            renderEffect = BlurEffect(24f, 24f, TileMode.Clamp)
+                            renderEffect = BlurEffect(30f, 30f, TileMode.Clamp)
                             clip = true
                             this.shape = shape
                         }

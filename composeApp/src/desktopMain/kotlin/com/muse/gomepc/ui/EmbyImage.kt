@@ -380,6 +380,20 @@ object EmbyImageLoader {
         hashIndex[hashKey]?.let { cache[it]?.bmp }
     }
 
+    /**
+     * 哈希命中宽度门控：服务器不理 maxWidth 时同图各档字节相同，先按小档
+     * （判定 800/取色 320）解码缩放进缓存后，大档（详情/轮播 2560）哈希命中
+     * 会拿小图顶替大图上屏像素化。命中位图宽须 >= min(请求宽, 原图宽)，
+     * 否则不算命中，按请求宽重新解码原字节。
+     */
+    private fun getByHashSized(hashKey: String, bytes: ByteArray, url: String): ImageBitmap? {
+        val bmp = getByHash(hashKey) ?: return null
+        val reqW = maxWidthValueRegex.find(url)?.value?.substringAfter('=')?.toIntOrNull() ?: return bmp
+        if (bmp.width >= reqW) return bmp
+        val srcW = try { SkiaImage.makeFromEncoded(bytes).use { it.width } } catch (_: Exception) { return bmp }
+        return if (bmp.width >= minOf(reqW, srcW)) bmp else null
+    }
+
     private fun putCached(url: String, bmp: ImageBitmap, hashKey: String? = null) {
         synchronized(lock) {
             val old = cache[url]
@@ -397,7 +411,10 @@ object EmbyImageLoader {
             }
             cache[url] = CacheEntry(bmp, hashKey)
             retain(bmp)
-            if (hashKey != null && hashKey !in hashIndex) hashIndex[hashKey] = url
+            if (hashKey != null) {
+                val aliased = hashIndex[hashKey]?.let { cache[it]?.bmp }
+                if (aliased == null || bmp.width > aliased.width) hashIndex[hashKey] = url
+            }
             evictLocked()
         }
     }
@@ -645,7 +662,7 @@ object EmbyImageLoader {
                 val diagDiskT0 = System.nanoTime()
                 readDisk(url)?.let { diskBytes ->
                     val hashKey = "sha256:${sha256Hex(diskBytes)}"
-                    getByHash(hashKey)?.let {
+                    getByHashSized(hashKey, diskBytes, url)?.let {
                         diagImage(url, diskBytes, it, -1)
                         diagSource("磁盘哈希命中", (System.nanoTime() - diagDiskT0) / 1_000_000)
                         putCached(url, it, hashKey)
@@ -692,7 +709,7 @@ object EmbyImageLoader {
                     // hash 只做别名索引不占缓存条目名额（旧版双存把实际容量砍半）
                     diagSource("网络下载", (System.nanoTime() - diagNetT0) / 1_000_000)
                     val hashKey = "sha256:${sha256Hex(bytes)}"
-                    getByHash(hashKey)?.let {
+                    getByHashSized(hashKey, bytes, url)?.let {
                         diagImage(url, bytes, it, -1)
                         diagSource("网络哈希命中", (System.nanoTime() - diagNetT0) / 1_000_000)
                         putCached(url, it, hashKey)

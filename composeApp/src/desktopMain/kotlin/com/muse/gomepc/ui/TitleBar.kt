@@ -416,7 +416,7 @@ private fun GlassPill(
             Box(
                 Modifier.matchParentSize()
                     .graphicsLayer {
-                        renderEffect = BlurEffect(24f, 24f, TileMode.Clamp)
+                        renderEffect = BlurEffect(30f, 30f, TileMode.Clamp)
                         clip = true
                         this.shape = shape
                     }
