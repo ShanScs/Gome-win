@@ -1170,6 +1170,9 @@ private fun BannerCarousel(
             key = { visibleItems[it].id },
             modifier = Modifier
                 .fillMaxWidth()
+                // 实测高宽x9/16 可超过报告高 640dp，溢出裁掉（同详情头图）；
+                // 不裁时竖版模糊背景+暗角溢出到内容块上成底部黑条接缝
+                .clipToBounds()
                 .layout { measurable, constraints ->
                     val posterH = constraints.maxWidth * 9 / 16
                     val placeable = measurable.measure(constraints.copy(minHeight = posterH, maxHeight = posterH))
@@ -1180,6 +1183,9 @@ private fun BannerCarousel(
             androidx.compose.foundation.layout.BoxWithConstraints(
                 modifier = Modifier
                     .fillMaxSize()
+                    // 每页裁到页界：竖版模糊背景 graphicsLayer 放大 1.15 不裁会
+                    // 越过页界，beyondViewport 下一页背景透进当前页右侧（紫条）
+                    .clipToBounds()
                     .clickable {
                         // 横向翻页拖动松手不误触进详情
                         if (!pagerState.isScrollInProgress) onItemClick(item)
@@ -1195,6 +1201,8 @@ private fun BannerCarousel(
                         fadeColor = fadeColor,
                         fadeHeight = if (GomeTheme.gradient) 220.dp else 140.dp,
                         wave = GomeTheme.gradient,
+                        // 淡化在报告高 640 处淡满接内容块同色，不贴实测底边
+                        bottomAt = 640.dp,
                         keepPrevious = true
                     )
                 } else {
@@ -1206,7 +1214,8 @@ private fun BannerCarousel(
                     Modifier.fillMaxSize().waveBottomOverlay(
                         color = fadeColor,
                         fadeHeight = if (GomeTheme.gradient) 220.dp else 140.dp,
-                        wave = GomeTheme.gradient
+                        wave = GomeTheme.gradient,
+                        bottomAt = 640.dp
                     )
                 ) {
                     EmbyImage(
